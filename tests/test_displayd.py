@@ -725,9 +725,11 @@ class Service(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "the socket appeared")
             time.sleep(0.05)
         control = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(control.close)
         control.connect(self.sock)
         control.settimeout(5)
         replies = control.makefile("r")
+        self.addCleanup(replies.close)
 
         def ask(request):
             control.sendall(json.dumps(request).encode() + b"\n")
@@ -735,6 +737,7 @@ class Service(unittest.TestCase):
 
         def game(path):
             conn = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            self.addCleanup(conn.close)
             conn.settimeout(5)
             conn.connect(path)
             return conn

@@ -4624,7 +4624,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}], settings=last.format("ed-another-northline"))
     at = (probes.get("home") or {}).get("home") or {}
     checks.expect(name, "a game of the same title and version but another edition is not the last game",
-                  at.get("mode") == "insert" and at.get("title") == "Northline" and at.get("action") == "Open Games", at)
+                  at.get("mode") == "unavailable" and at.get("title") == "Northline" and at.get("action") == "Open Games"
+                  and at.get("note") == "This game is not available.", at)
 
     # A launch that ended before the game started (its medium taken out
     # while it was prepared) is not the last game played; and a launch or
@@ -4686,7 +4687,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
 
     # A game that cannot be opened (the card in the reader could not be let
     # go, or a reason this shell does not know): said from the code.
-    for name, code, text in (("stage-select-refused", "unmount_failed", "The card could not be unmounted safely."),
+    for name, code, text in (("stage-select-refused", "unmount_failed", "The game package could not be closed safely."),
                              ("stage-select-refused-unknown", "a_code_of_tomorrow", "The console could not do that.")):
         def not_opened(service, cardd, message, code=code):
             if message.get("type") != "select":

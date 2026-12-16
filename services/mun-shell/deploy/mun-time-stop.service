@@ -1,0 +1,18 @@
+# As the system stops (power-off, restart), the time is kept as the clock's
+# floor once more (deploy/mun-time save): active from boot, it does it as it
+# is stopped, after the services that may still set the time.
+[Unit]
+Description=MUN: keep the time to start from, as the system stops
+DefaultDependencies=no
+After=local-fs.target systemd-timesyncd.service
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/local/libexec/mun-time save
+
+[Install]
+WantedBy=multi-user.target

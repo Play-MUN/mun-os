@@ -17,7 +17,8 @@ Type=simple
 User=mun-shell
 Group=mun-shell
 # audio: the interface sounds, played through ALSA (src/systemsounds.h).
-SupplementaryGroups=video input render audio
+# mun-display: the front display's control socket (src/frontdisplay.cpp).
+SupplementaryGroups=video input render audio mun-display
 RuntimeDirectory=mun-shell
 # Kept across the launcher's stop/start around each game, cleared at boot: the
 # shell marks there that the start-up sequence has played (src/main.cpp).

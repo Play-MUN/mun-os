@@ -7,7 +7,7 @@ import MUN.Shell
 // The orbital design's icons on a 24-unit grid at `size` pixels: "disk" (a
 // MUN Disk: its hole, its key notch, its label's ring), "universe",
 // "settings", "power", and Settings' sections, "display", "sound",
-// "appearance", "language", "network", "system". One stroke for all, round
+// "appearance", "language", "network", "controllers", "system". One stroke for all, round
 // at its ends and joints; `style` "duotone" also fills their key areas at a
 // fifth of the colour. An unknown name draws nothing.
 //
@@ -182,6 +182,23 @@ Item {
                 layers: [4.4, 8.6, 12.8].map((r, i) => ({
                     draw: (ctx) => { ctx.beginPath(); ctx.arc(12, 19.6, r, Math.PI * 1.25, Math.PI * 1.75); ctx.stroke() },
                     opacity: () => 1 - 0.6 * bump(i * 0.2, 0.55) }))
+            }
+        case "controllers":
+            return {
+                base: (ctx, fill) => {
+                    ctx.beginPath()
+                    ctx.moveTo(7.2, 7.5); ctx.lineTo(16.8, 7.5)
+                    ctx.bezierCurveTo(20.2, 7.5, 21.6, 10.5, 21.8, 14.6)
+                    ctx.bezierCurveTo(22, 18, 19.4, 18.8, 17.6, 16.4)
+                    ctx.lineTo(16.2, 14.6); ctx.lineTo(7.8, 14.6); ctx.lineTo(6.4, 16.4)
+                    ctx.bezierCurveTo(4.6, 18.8, 2, 18, 2.2, 14.6)
+                    ctx.bezierCurveTo(2.4, 10.5, 3.8, 7.5, 7.2, 7.5)
+                    ctx.closePath(); fill(); ctx.stroke()
+                    ctx.beginPath(); ctx.moveTo(5.6, 11.2); ctx.lineTo(9.4, 11.2); ctx.moveTo(7.5, 9.3); ctx.lineTo(7.5, 13.1); ctx.stroke()
+                },
+                layers: [[15.6, 12.2], [18.2, 10.4]].map((at, i) => ({
+                    draw: (ctx) => { ctx.fillStyle = ctx.strokeStyle; circle(ctx, at[0], at[1], 1.05); ctx.fill() },
+                    opacity: () => 1 - 0.7 * bump(i * 0.3, 0.45) }))
             }
         case "system":
             return {

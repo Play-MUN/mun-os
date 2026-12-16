@@ -12,7 +12,8 @@
 #    and the hardening its executable must carry (tests/ci/hardening_check.py).
 # 4. qmllint over its QML, failing on a warning not already known
 #    (tests/ci/qmllint_check.py).
-# 5. Its behaviour harness on the real binary: the settings file and Home,
+# 5. Its behaviour harness on the real binary: the longest line a service
+#    may send, the settings file and Home,
 #    which runs Home's three ways (the previous design on the software
 #    renderer, the orbital menu on it and on OpenGL through Xvfb). Durations
 #    are recorded, not judged: a shared runner is no measurement
@@ -46,6 +47,6 @@ python3 services/mun-shell/tests/ci/hardening_check.py "$WORK/shell/mun-shell" -
 echo "== qmllint, against the warnings already known (tests/ci/qmllint-baseline.txt)"
 cmake --build "$WORK/shell" --target all_qmllint > "$WORK/qmllint.log" 2>&1 || { cat "$WORK/qmllint.log" >&2; exit 1; }
 python3 services/mun-shell/tests/ci/qmllint_check.py "$WORK/qmllint.log" services/mun-shell/tests/ci/qmllint-baseline.txt
-echo "== behaviour: settings, home"
+echo "== behaviour: frames, settings, stage, home"
 python3 services/mun-shell/tests/behaviour.py "$WORK/shell/mun-shell" --work "$WORK/behaviour" \
-    --only settings --only home --timing record
+    --only frames --only settings --only stage --only home --timing record

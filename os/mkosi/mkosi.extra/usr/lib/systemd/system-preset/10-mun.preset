@@ -4,16 +4,40 @@ enable run-mun-launch.mount
 enable mun-cardd.service
 enable mun-launchd.service
 enable mun-shell.service
+# The front display's service (services/mun-displayd): it starts only where
+# the panel's SPI device is (its unit's condition), on the Q6A with 3MB1 wired.
+enable mun-displayd.service
 # The shell's standby picture on the display while the console starts.
 enable mun-standby.service
 # Carries out a console reset at boot, only when one was asked for.
 enable mun-reset.service
+# The clock: set from the internet when a network is up (Settings › Language
+# and time, Automatic), and its floor kept for a power cut.
+enable systemd-timesyncd.service
+enable mun-time-save.timer
+enable mun-time-stop.service
 # The shell owns tty1: no login prompt there.
 disable getty@.service
-# MUN OS has no network configuration: nothing waits for a network.
-disable systemd-networkd.service
-disable systemd-networkd.socket
+# The network (docs/architecture.md, Offline): nothing connects until the
+# player allows it (mun-internet.service keeps the wired links down until
+# then); a cable is then configured by itself (systemd-networkd), Wi-Fi
+# joins only the networks the player chose (mun-wifi.service,
+# services/mun-network), names resolve through the local resolver. Nothing
+# waits for a network.
+enable systemd-networkd.service
+enable systemd-networkd.socket
+enable systemd-resolved.service
+enable mun-internet.service
+enable mun-wifi.service
 disable systemd-networkd-wait-online.service
+# Bluetooth controllers (Settings › Controllers, services/mun-bluetooth):
+# bluetoothd keeps the pairings and connects a controller again as it wakes;
+# without an adapter it does not start (its unit's condition). Its links are
+# held out of Sniff, so that a controller's input arrives on time
+# (mun-bluetooth-links, which has no such condition: it waits for the adapter
+# itself, because the kernel registers Bluetooth after the unit is started).
+enable bluetooth.service
+enable mun-bluetooth-links.service
 disable systemd-network-generator.service
 # The restart chord's target is masked (etc/systemd/system/ctrl-alt-del.target).
 # reboot.target carries it as an Alias=, so enabling reboot.target, as the

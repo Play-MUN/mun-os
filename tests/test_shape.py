@@ -12,7 +12,6 @@ import re
 import shutil
 import socket
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -1164,7 +1163,11 @@ class ShellAgreementTests(unittest.TestCase):
         for menu in dressed:
             self.assertIn("entries: window.mainEntries", menu, "the dressed one is the main menu")
         self.assertEqual(main.count("dressed: true"), 2)
-        self.assertIn('dressed: window.focusedEntry.key === "card" && !window.inSettings', main)
+        self.assertIn('dressed: window.focusedEntry.key === window.gameEntry && !window.inSettings', main)
+        # The active card's entry: its own, or Games when it was chosen from the library.
+        self.assertIn('readonly property string gameEntry: hasLibrary ? "library" : "card"', main)
+        # and there Games takes MUN Disk's place on Home: never both.
+        self.assertIn('.concat(homeEntries.filter(e => e.key !== "card"))', main)
         self.assertIn("property color focusColour: Theme.accent", self.source("qml/OptionRow.qml"))
         arc = self.source("qml/ArcNode.qml")
         self.assertIn("readonly property bool gameFocus: shaped ? look.game : dressed && !Shape.plated", arc)

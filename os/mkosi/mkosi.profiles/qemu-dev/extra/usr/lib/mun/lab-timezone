@@ -3,9 +3,18 @@
 # laboratory passes from the host computer (vm/munvm.py, QEMU
 # `-fw_cfg name=opt/mun/timezone`), so the clock and the time-of-day light of
 # MUN Shell match the person in front of it. Without that entry the zone
-# stays as it is. The name is checked before it is used: letters, digits and
+# stays as it is, as it does once the player has chosen one in Settings.
+# The name is checked before it is used: letters, digits and
 # `_+-/`, an existing file under /usr/share/zoneinfo.
 set -eu
+# The zone this script set last time. If the zone is another now, the
+# player chose it in Settings (services/mun-shell/deploy/mun-time), and it
+# stays.
+applied=/var/lib/mun-lab/timezone-applied
+current="$(readlink /etc/localtime 2>/dev/null || true)"
+if [ -r "$applied" ] && [ "../usr/share/zoneinfo/$(cat "$applied")" != "$current" ]; then
+    exit 0
+fi
 modprobe qemu_fw_cfg 2>/dev/null || true
 entry=/sys/firmware/qemu_fw_cfg/by_name/opt/mun/timezone/raw
 [ -r "$entry" ] || exit 0
@@ -14,7 +23,13 @@ case "$zone" in
     ""|/*|*..*|*[!A-Za-z0-9_+/-]*) echo "lab-timezone: ignoring an invalid zone name" >&2; exit 0 ;;
 esac
 [ -f "/usr/share/zoneinfo/$zone" ] || { echo "lab-timezone: unknown zone $zone" >&2; exit 0; }
-[ "$(readlink /etc/localtime || true)" = "../usr/share/zoneinfo/$zone" ] && exit 0
+if [ "$current" = "../usr/share/zoneinfo/$zone" ]; then
+    mkdir -p "$(dirname "$applied")"
+    printf '%s\n' "$zone" > "$applied"
+    exit 0
+fi
 ln -sfn "../usr/share/zoneinfo/$zone" /etc/localtime
 printf '%s\n' "$zone" > /etc/timezone
+mkdir -p "$(dirname "$applied")"
+printf '%s\n' "$zone" > "$applied"
 echo "lab-timezone: $zone"

@@ -5,8 +5,6 @@
 #include <QJsonObject>
 
 namespace {
-// Shared with mun-cardd (MAX_FRAME_BYTES) and mun-launchd: one line, cover included.
-const int kMaxFrameBytes = 2 * 1024 * 1024;
 const QString kResultFile = QStringLiteral("/run/mun/launch/last-result.json");
 }
 
@@ -16,13 +14,17 @@ LaunchClient::LaunchClient(QObject *parent) : QObject(parent)
     m_lastResult = readPersistedResult();
 
     connect(&m_socket, &QLocalSocket::readyRead, this, &LaunchClient::readLines);
-    connect(&m_socket, &QLocalSocket::connected, this, [this] { m_buffer.clear(); emit changed(); });
+    connect(&m_socket, &QLocalSocket::connected, this, [this] { m_frames.clear(); emit changed(); });
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
         m_snapshotSeen = false;
         m_requestPending = false;
         if (m_releasePending) {
             m_releasePending = false;
             emit releaseFinished(false, QStringLiteral("launcher_unavailable"), QStringLiteral("Se perdió la conexión con el lanzador"));
+        }
+        if (m_selectPending) {
+            m_selectPending = false;
+            emit selectFinished(false, QStringLiteral("launcher_unavailable"), QStringLiteral("Se perdió la conexión con el lanzador"));
         }
         m_reconnect.start();
         emit changed();
@@ -64,7 +66,7 @@ void LaunchClient::connectToService()
     m_socket.connectToServer(m_path);
 }
 
-void LaunchClient::launch(const QString &slot, const QString &serial, const QString &version)
+void LaunchClient::launch(const QString &slot, const QString &serial, const QString &version, const QString &entry)
 {
     // One request at a time; the UI disables the button, this is the backstop.
     if (!available() || m_requestPending || m_state != QLatin1String("idle"))
@@ -72,7 +74,10 @@ void LaunchClient::launch(const QString &slot, const QString &serial, const QStr
     m_requestPending = true;
     m_lastError.clear();
     emit changed();
-    send({{"type", "launch"}, {"slot", slot}, {"serial", serial}, {"version", version}});
+    QJsonObject request{{"type", "launch"}, {"slot", slot}, {"serial", serial}, {"version", version}};
+    if (!entry.isEmpty())
+        request.insert(QStringLiteral("entry"), entry);
+    send(request);
 }
 
 void LaunchClient::acknowledge()
@@ -83,13 +88,22 @@ void LaunchClient::acknowledge()
         send({{"type", "ack"}});
 }
 
-void LaunchClient::release(const QString &serial)
+void LaunchClient::release(const QString &serial, const QString &insertion)
 {
     if (m_releasePending || m_socket.state() != QLocalSocket::ConnectedState)
         return;
     m_releasePending = true;
     emit changed();
-    send({{"type", "release"}, {"serial", serial}});
+    send({{"type", "release"}, {"serial", serial}, {"insertion", insertion}});
+}
+
+void LaunchClient::select(const QString &key, const QString &edition)
+{
+    if (m_selectPending || m_socket.state() != QLocalSocket::ConnectedState)
+        return;
+    m_selectPending = true;
+    emit changed();
+    send({{"type", "select"}, {"key", key}, {"edition", edition}});
 }
 
 void LaunchClient::send(const QJsonObject &message)
@@ -100,21 +114,23 @@ void LaunchClient::send(const QJsonObject &message)
 
 void LaunchClient::readLines()
 {
-    m_buffer += m_socket.readAll();
-    int newline;
-    while ((newline = m_buffer.indexOf('\n')) >= 0) {
-        const QByteArray line = m_buffer.left(newline);
-        m_buffer.remove(0, newline + 1);
+    const QByteArray arrived = m_socket.readAll();
+    m_frames.feed(std::string_view(arrived.constData(), std::size_t(arrived.size())));
+    std::string_view held;
+    LineFrames::Next next;
+    while ((next = m_frames.next(held)) == LineFrames::Next::Line) {
+        // Copied: handling a message can end the connection, and with it
+        // what the view points into.
+        const QByteArray line(held.data(), qsizetype(held.size()));
         const QJsonDocument document = QJsonDocument::fromJson(line);
         if (document.isObject())
             handleMessage(document.object());
     }
-    if (m_buffer.size() > kMaxFrameBytes) {
+    if (next == LineFrames::Next::TooLong) {
         // The service never sends a longer line (a 1 MiB cover as base64 plus
         // metadata fits in the budget), so this is a protocol break: do not
         // guess where the next line starts, reconnect and take a fresh snapshot.
-        qWarning("%s: unfinished line over %d bytes; reconnecting", "launchclient", kMaxFrameBytes);
-        m_buffer.clear();
+        qWarning("%s: a line over %zu bytes; reconnecting", "launchclient", kServiceFrameMaxBytes);
         m_snapshotSeen = false;
         m_requestPending = false;
         m_socket.abort();
@@ -154,6 +170,12 @@ void LaunchClient::handleMessage(const QJsonObject &message)
             m_launchSession.clear();
             emit launchFailed(m_lastResult.value("reason").toString());
         }
+    } else if (type == QLatin1String("selected")) {
+        m_selectPending = false;
+        const bool ok = message.value("ok").toBool();
+        const QJsonObject error = message.value("error").toObject();
+        emit selectFinished(ok, error.value("code").toString(), ok ? QString() : error.value("message").toString());
+        emit changed();
     } else if (type == QLatin1String("released")) {
         m_releasePending = false;
         const bool ok = message.value("ok").toBool();

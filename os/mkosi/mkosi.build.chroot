@@ -31,9 +31,51 @@ cp "$BUILDDIR/shell-behaviour/report.json" "$ART/shell-behaviour.json"
 python3 "$MUN/services/mun-shell/deploy/standby-frame.py" "$BUILDDIR/mun-shell/mun-shell" \
     "$BUILDDIR/mun-shell/standby-1920x1080.xrgb"
 sh "$MUN/services/mun-shell/deploy/stage.sh" "$MUN/services/mun-shell" "$BUILDDIR/mun-shell" "$DESTDIR"
+# The start-up's sound, when the host gave the build one (./mun dev build
+# --startup-sound): it is not part of this repository (NAME-AND-LOGO.txt),
+# so its digest is recorded. An image without it starts with no intro.
+if [ -f "$SRCDIR/assets/startup.wav" ]; then
+    install -D -m 0644 "$SRCDIR/assets/startup.wav" "$DESTDIR/usr/share/mun-shell/startup.wav"
+    printf '{"file": "/usr/share/mun-shell/startup.wav", "size": %s, "sha256": "%s", "source": "outside this repository"}\n' \
+        "$(stat -c %s "$SRCDIR/assets/startup.wav")" "$(sha256sum "$SRCDIR/assets/startup.wav" | cut -c1-64)" \
+        > "$ART/startup-sound.json"
+fi
 sh "$MUN/services/mun-cardd/deploy/stage.sh" "$MUN/services/mun-cardd" "$MUN/tools/mun-card/mun_card" "$DESTDIR"
 sh "$MUN/services/mun-launchd/deploy/stage.sh" "$MUN/services/mun-launchd" "$DESTDIR"
+sh "$MUN/services/mun-displayd/deploy/stage.sh" "$MUN/services/mun-displayd" "$DESTDIR"
 sh "$MUN/services/mun-reset/deploy/stage.sh" "$MUN/services/mun-reset" "$DESTDIR"
+sh "$MUN/services/mun-network/deploy/stage.sh" "$MUN/services/mun-network" "$DESTDIR"
+sh "$MUN/services/mun-bluetooth/deploy/stage.sh" "$MUN/services/mun-bluetooth" "$DESTDIR"
+
+# A board's radio whose driver is not in its kernel: a profile that pins the
+# driver's source (Radxa's aic8800 DKMS package for the Q6A's FCU760K) and
+# its kernel's headers has the modules built here, against those headers
+# exactly, and placed where the kernel finds them by the radio's USB
+# identifiers (the profile's postinst runs depmod). Neither package is
+# installed: the image carries the modules and the firmware, no compiler.
+RADIO_SRC="$(ls "$SRCDIR"/pinned/aic8800-usb-dkms_*.deb 2>/dev/null || true)"
+if [ -n "$RADIO_SRC" ]; then
+    echo "== the board's radio"
+    HEADERS="$(ls "$SRCDIR"/pinned/linux-headers-*_arm64.deb)"
+    rm -rf "$BUILDDIR/radio"
+    mkdir -p "$BUILDDIR/radio/headers" "$BUILDDIR/radio/driver"
+    dpkg-deb -x "$HEADERS" "$BUILDDIR/radio/headers"
+    dpkg-deb -x "$RADIO_SRC" "$BUILDDIR/radio/driver"
+    KDIR="$(echo "$BUILDDIR"/radio/headers/usr/src/linux-headers-*)"
+    KVER="${KDIR##*/linux-headers-}"
+    DRIVERS="$(echo "$BUILDDIR"/radio/driver/usr/src/aic8800-usb-*/USB/driver_fw/drivers)"
+    make -s -j"$(nproc)" -C "$KDIR" M="$DRIVERS/aic8800" modules
+    make -s -j"$(nproc)" -C "$KDIR" M="$DRIVERS/aic_btusb" modules
+    install -d "$DESTDIR/usr/lib/modules/$KVER/updates/aic8800" "$DESTDIR/usr/share/doc/aic8800-usb"
+    for ko in "$DRIVERS/aic8800/aic_load_fw/aic_load_fw.ko" "$DRIVERS/aic8800/aic8800_fdrv/aic8800_fdrv.ko" \
+              "$DRIVERS/aic_btusb/aic_btusb.ko"; do
+        magic="$(modinfo -F vermagic "$ko" | cut -d' ' -f1)"
+        [ "$magic" = "$KVER" ] || { echo "$ko is built for $magic, not $KVER" >&2; exit 1; }
+        install -m 0644 "$ko" "$DESTDIR/usr/lib/modules/$KVER/updates/aic8800/"
+    done
+    install -m 0644 "$BUILDDIR"/radio/driver/usr/share/doc/aic8800-usb-dkms/copyright "$DESTDIR/usr/share/doc/aic8800-usb/copyright"
+    echo "radio: aic_load_fw, aic8800_fdrv, aic_btusb for $KVER"
+fi
 
 echo "== licences"
 # MUN OS's own licence, its notice and the terms of the MUN and Play MUN names

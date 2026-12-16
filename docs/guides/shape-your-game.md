@@ -2,7 +2,7 @@
 
 **English** · [Español](../es/guides/shape-your-game.md)
 
-While your Game Card is in the console, MUN can take your game's identity:
+While your card is in the console, MUN can take your game's identity:
 its colours on the menu, glass or paper under the words, the card object
 showing your art, a world moving behind Home, a transition that brings it
 in and takes it away, and your game's sounds on the menus. This is MUN
@@ -25,10 +25,10 @@ number, are the contract: [MUN Shape](../shape.md).
   (`./mun dev build`). Earlier previews, v0.1.0-dev.2 and before, do not
   show MUN Shape (a card with a package is valid and playable there, in
   MUN's look). `./mun dev list` says which images do: `shape mun-shape/1`.
-- e2fsprogs 1.47 or later for the card tool ([create a Game
-  Card](create-game-card.md#before-you-start)).
-- A game on a card, or MUN Collect as in [create a Game
-  Card](create-game-card.md) (sections 1 to 3). The preview below needs none:
+- e2fsprogs 1.47 or later for the card tool ([create a
+  card](create-game-card.md#before-you-start)).
+- A game on a card, or MUN Collect as in [create a
+  card](create-game-card.md) (sections 1 to 3). The preview below needs none:
   it dresses MUN Collect for you.
 
 ## 1. Create a package
@@ -157,7 +157,7 @@ transition and hear your cue every time.
 - Without `--window` the console runs without one (look at it with
   `./mun dev vm shape screenshot`), and Ctrl-C ends the preview: the card
   leaves safely, the console stays on (`./mun dev vm shape stop` turns it
-  off). With a window, *Turn off* in the console ends it.
+  off). With a window, *Power off* in the console ends it.
   `./mun dev vm shape destroy --yes` removes the console.
 
 ## 6. Make the card
@@ -205,7 +205,7 @@ in action](see-shape-in-action.md) walks through it).
   under the *Session ended* dialog.
 - **Eject.** *Eject safely* keeps your identity until the console has
   finished with the card and released it; only then does the identity
-  leave, with your out transition, and "You can remove the Game Card"
+  leave, with your out transition, and "You can remove the card"
   appears. If the console cannot release the card, the identity stays.
 - **Pull it out** without ejecting, even halfway through a transition: MUN
   comes back within half a second, the way your identity came in. In the
@@ -300,5 +300,5 @@ one small defective package per case, to see them in the console.
 - [MUN Shape](../shape.md), the contract: every field, rule and code.
 - [The sample packages](../../examples/shape/README.md) and how their art is
   made.
-- [Create a Game Card](create-game-card.md) and [bring a game to
+- [Create a card](create-game-card.md) and [bring a game to
   MUN](port-a-game.md).

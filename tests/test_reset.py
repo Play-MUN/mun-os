@@ -85,7 +85,7 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_stays_in_var_and_never_names_a_card(self):
         for pattern, how in reset.PLAN:
-            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/cache/mun-shell", "var/log/")), pattern)
+            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/lib/mun-wifi", "var/lib/mun-internet", "var/lib/bluetooth", "var/cache/mun-shell", "var/log/")), pattern)
             self.assertNotIn("..", pattern)
             self.assertIn(how, ("file", "contents", "truncate"))
         self.assertEqual(reset.MARK, "var/lib/mun-reset/pending")
@@ -140,7 +140,7 @@ class ApplyTest(unittest.TestCase):
                 calls = {"n": 0}
                 real_remove, real_truncate = reset.remove, reset.truncate
 
-                def counted(real):
+                def counted(real, calls=calls, cut=cut):
                     def step(path):
                         if calls["n"] == cut:
                             raise OSError("power lost")

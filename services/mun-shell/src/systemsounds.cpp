@@ -32,6 +32,13 @@ bool g_leftBehind = false;
 
 // Gains in quarters: the mock-up's level for the menus' sounds, leaving
 // headroom when they overlap; the start-up sound as it was mastered.
+// The start-up's sound: read from the image, not compiled in.
+constexpr qint64 kStartupMaxBytes = 4 * 1024 * 1024;
+QString startupSoundPath()
+{
+    const QByteArray named = qgetenv("MUN_SHELL_STARTUP_SOUND");
+    return named.isEmpty() ? QStringLiteral("/usr/share/mun-shell/startup.wav") : QString::fromLocal8Bit(named);
+}
 constexpr int kQuarters = 4;
 constexpr int kMenuGain = 3;
 constexpr int kStartupGain = 4;
@@ -148,7 +155,7 @@ SystemSounds::SystemSounds(QObject *parent) : QObject(parent)
     for (const char *name : {"move", "enter", "back", "launch", "game_return", "shape_exit", "eject", "shutdown",
                              "success", "warning", "error", "controller_connect", "controller_disconnect"})
         load(QString::fromLatin1(name), kMenuGain);
-    load(QStringLiteral("startup"), kStartupGain);
+    loadFile(QStringLiteral("startup"), startupSoundPath(), kStartupGain, kStartupMaxBytes);
     m_worker = std::thread(&SystemSounds::run, this);
 }
 
@@ -231,6 +238,30 @@ void SystemSounds::load(const QString &name, int gain)
         return;
     }
     m_sounds.push_back(std::move(sound));
+}
+
+void SystemSounds::loadFile(const QString &name, const QString &path, int gain, qint64 maxBytes)
+{
+    QFile file(path);
+    if (!file.exists()) {
+        qInfo("mun-shell: no %s sound at %s: it is left out", qPrintable(name), qPrintable(path));
+        return;
+    }
+    QByteArray wav;
+    if (file.open(QIODevice::ReadOnly) && file.size() <= maxBytes)
+        wav = file.read(maxBytes);
+    SoundPtr sound = parse(wav, name, gain, 0);
+    if (!sound) {
+        qWarning("mun-shell: the %s sound at %s is unreadable, larger than %lld bytes or not 16-bit %d Hz stereo PCM; "
+                 "it is left out", qPrintable(name), qPrintable(path), maxBytes, kRate);
+        return;
+    }
+    m_sounds.push_back(std::move(sound));
+}
+
+bool SystemSounds::has(const QString &name) const
+{
+    return std::any_of(m_sounds.cbegin(), m_sounds.cend(), [&](const SoundPtr &sound) { return sound->name == name; });
 }
 
 void SystemSounds::useGameSounds(const QVariantMap &files)
@@ -363,6 +394,22 @@ void SystemSounds::stop(const QString &name)
         m_wake.notify_one();
         return;
     }
+}
+
+std::chrono::milliseconds SystemSounds::fadeAll(std::chrono::milliseconds fade)
+{
+    const size_t frames = std::max<size_t>(1, size_t(fade.count()) * size_t(kRate) / 1000);
+    bool sounding = false;
+    {
+        std::lock_guard lock(m_mutex);
+        sounding = m_sounding || !m_requests.empty();
+        if (sounding)
+            m_fadeAll = frames;
+    }
+    if (!sounding)
+        return std::chrono::milliseconds(0);
+    m_wake.notify_one();
+    return fade + std::chrono::milliseconds(kLatencyMicroseconds / 1000) + std::chrono::milliseconds(20);
 }
 
 void SystemSounds::run()
@@ -510,7 +557,7 @@ void SystemSounds::run()
             while (!m_requests.empty()) {
                 if (voices.size() == kVoices)
                     voices.erase(voices.begin());  // the oldest makes room
-                voices.push_back({m_requests.front(), 0, 0});
+                voices.push_back({m_requests.front(), 0, 0, kFadeFrames});
                 m_requests.pop_front();
             }
             while (!m_stops.empty()) {
@@ -519,6 +566,18 @@ void SystemSounds::run()
                         voice.fade = kFadeFrames;
                 m_stops.pop_front();
             }
+            if (m_fadeAll > 0) {
+                // Every voice, from where it is, over the length asked for;
+                // one already fading ends no later than it would have.
+                for (Voice &voice : voices) {
+                    if (voice.fade == 0 || voice.fade > m_fadeAll) {
+                        voice.fade = m_fadeAll;
+                        voice.fadeLength = m_fadeAll;
+                    }
+                }
+                m_fadeAll = 0;
+            }
+            m_sounding = !voices.empty();
         }
 
         const auto now = Clock::now();
@@ -615,7 +674,7 @@ void SystemSounds::run()
             for (size_t i = 0; i < count; ++i) {
                 int value = samples[voice.sample + i] * voice.sound->gain;
                 if (voice.fade > 0)  // linear, frame by frame, to silence
-                    value = int(qint64(value) * qint64(voice.fade - i / kChannels) / qint64(kFadeFrames));
+                    value = int(qint64(value) * qint64(voice.fade - i / kChannels) / qint64(voice.fadeLength));
                 mix[i] += value;
             }
             voice.sample += count;
@@ -627,6 +686,10 @@ void SystemSounds::run()
         voices.erase(std::remove_if(voices.begin(), voices.end(),
                                     [](const Voice &voice) { return voice.sample >= voice.sound->samples.size(); }),
                      voices.end());
+        {
+            std::lock_guard lock(m_mutex);
+            m_sounding = !voices.empty();
+        }
         if (moved.empty()) {
             // Nothing sounding: a noise far below hearing (at most 2 of
             // 32768) rather than exact zeros (see systemsounds.h).

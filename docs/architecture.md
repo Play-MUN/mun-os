@@ -7,10 +7,10 @@ are in [game-cards.md](game-cards.md), [saves.md](saves.md) and
 
 ## Product boundary
 
-MUN -1 will have one officially supported physical hardware configuration.
-It is being designed around the Radxa Dragon Q8B, on which MUN OS has not
-run. The assembled console and a DIY installation on that same
-configuration will use the same official MUN OS image. Ports to other
+MUN will have one officially supported physical hardware configuration,
+built on the Radxa Dragon Q6A, the board MUN OS's development profile runs
+on ([MUN Dev](mun-dev.md)). The assembled console and a DIY installation on
+that same configuration will use the same official MUN OS image. Ports to other
 hardware are welcome as independently maintained forks; they do not extend
 the official support.
 
@@ -25,7 +25,7 @@ as a release.
 ## Components
 
 ```
-Game Card ──► mun-cardd ── card states (cardd.sock) ──────────► mun-shell, mun-launchd
+Card ───────► mun-cardd ── card states (cardd.sock) ──────────► mun-shell, mun-launchd
                   ▲
                   └── stage · save · release (cardd-control.sock, root only) ── mun-launchd
 
@@ -35,10 +35,12 @@ mun-launchd ── systemd-run ──► mun-game-<session>   runs the copy in /
 
 | Component | Language | Role |
 | --- | --- | --- |
-| [MUN Shell](../services/mun-shell/README.md) (`mun-shell`) | C++ and Qt 6 QML | The interface on tty1: home, card states and options, Play, session results, safe eject, settings and system information, power off; it draws a card's [MUN Shape](shape.md) while the card is in. Unprivileged; it reads the system, never changes it, except through two root helpers with a fixed vocabulary (`mun-power poweroff|reboot`, `mun-reset request`) |
+| [MUN Shell](../services/mun-shell/README.md) (`mun-shell`) | C++ and Qt 6 QML | The interface on tty1: home, card states and options, Play, session results, safe eject, settings and system information, power off; it draws a card's [MUN Shape](shape.md) while the card is in. Unprivileged; it reads the system, never changes it, except through root helpers with fixed vocabularies, each named word for word in its sudoers rule: power (`mun-power poweroff|reboot`), reset (`mun-reset request`), the clock (`mun-time`), the network (`mun-network`) and Bluetooth controllers (`mun-bluetooth`) |
 | [Card service](../services/mun-cardd/README.md) (`mun-cardd`) | Python | Mounts cards for the console and is the only process that writes to one: detects eligible media, checks the file system and mounts it read-only in its private mount namespace, validates the manifest, publishes states, stages a game's entry, writes saves, and copies a valid card's MUN Shape package, checked, to RAM for the shell ([shape](shape.md)) |
 | [Launcher](../services/mun-launchd/README.md) (`mun-launchd`) | Python | Authorises and supervises game sessions: re-checks the card, has the entry staged, stops the shell, runs the game as a sandboxed transient unit, coordinates saves, records the result and restores the shell whatever happened |
 | [Console reset](../services/mun-reset/README.md) (`mun-reset`) | Python | *Reset console*: refuses while a card is in the slot or a game runs; otherwise marks the reset and restarts, and at the next boot, before the journal and the console's services, deletes exactly its plan (settings, the system's history, the shell's caches) and nothing of a card |
+| [Network](../services/mun-network/README.md) (`mun-network`) | Python | The console's Wi-Fi for Settings › Network: the radio's state, a scan, joining and forgetting a network the player chose, Wi-Fi on or off, through wpa_supplicant's control socket; run by the shell through sudo, as the clock's helper |
+| [Bluetooth](../services/mun-bluetooth/README.md) (`mun-bluetooth`) | Python | The console's Bluetooth controllers for Settings › Controllers: the adapter, the controllers paired, a scan, pairing (Just Works, then trusted, so it connects again by itself) and forgetting, through BlueZ over D-Bus; run by the shell through sudo. Beside it `mun-bluetooth-links`, a root service that requests active mode on this adapter's classic ACL links and checks the resulting link policies |
 | [`mun_card`](../tools/mun-card/README.md) | Python | The card format: strict TOML subset, validation, save bounds and the envelope rule. Shared by the card service and the host tool, so both apply the same rules |
 | [`mun-card`](../tools/mun-card/README.md) | Python | Host tool: creates, inspects offline, hashes and converts card images; checks and packages MUN Shape |
 | [Image build](../os/README.md) (`os/`) | shell, mkosi | Composes the image from pinned inputs in a disposable builder and records BUILD-INFO |
@@ -85,8 +87,18 @@ units and privileges.
 - **Recovery does not depend on the launcher.** Each game unit has its own
   cleanup unit, the launcher restarts and adopts a running game, and a
   restore unit brings the shell back if nothing else does.
-- **Offline.** The image has no network configuration and no network
-  service; playing, saving and restoring need no account and no server.
+- **Offline.** Playing, saving and restoring need no account, no server
+  and no network, and nothing waits for one. Nothing connects, cable or
+  Wi-Fi, until the player allows the console online: the welcome asks at
+  the first start and after a console reset, and Settings › Network
+  changes the answer (`mun-network`). Then a cable is configured by itself
+  when one is in (DHCP, `systemd-networkd`), and Wi-Fi joins only the
+  networks the player chose in Settings › Network;
+  names resolve through a local resolver that announces nothing and asks
+  no server the network did not give. MUN OS's one network client is the
+  clock's (`systemd-timesyncd`), which asks a time server only while a
+  network is up and the player leaves the time to the internet (Settings ›
+  Language and time). MUN Dev's profile adds SSH for the laboratory.
 
 ## Development and release
 
@@ -129,12 +141,14 @@ operation or a runtime profile rather than wrapping hardware generally.
 
 ## Not implemented
 
-- Supported hardware of any kind: MUN Dev's profile is a development
-  environment, and the console's board has not run MUN OS.
+- A supported console: on the Radxa Dragon Q6A, the board MUN is built
+  on, MUN OS runs as [MUN Dev](mun-dev.md), a development profile with no
+  published image.
 - Versioned content and updates on the card, and the object store they need.
 - OS updates, rollback and recovery.
-- Controllers in games: the shell's menus take them
-  ([MUN Shell, Controls](../services/mun-shell/README.md#controls)); a game
-  gets the keyboard and the pointer. No pairing in the system.
+- A controller layer of the console's own for games: a game reads the
+  console's input devices, controllers among them, as they are (read-only
+  evdev); the shell's menus take controllers through their own
+  ([MUN Shell, Controls](../services/mun-shell/README.md#controls)).
 - Emulators and imported game collections.
 - A published release image.

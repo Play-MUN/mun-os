@@ -22,7 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import card_link  # noqa: E402
+import directory_saves as session_saves  # noqa: E402
 import launchd  # noqa: E402
+import save_units  # noqa: E402
 import test_directory_saves as directory_saves  # noqa: E402
 from test_directory_saves import SLOT, envelope  # noqa: E402
 from test_launchd import Harness, game_card  # noqa: E402
@@ -123,6 +126,40 @@ class ShellSocketTests(unittest.TestCase):
         self.assertNotIn(self.conn, self.server.clients)
 
 
+class ReleaseRequestTests(ShellSocketTests):
+    """What the card service is asked when a client asks for a safe release."""
+
+    def setUp(self):
+        super().setUp()
+        self.asked = []
+        FakeManager.release_request = lambda manager, serial: None
+        self.addCleanup(delattr, FakeManager, "release_request")
+        original, launchd.stage_via_cardd = launchd.stage_via_cardd, lambda request, reply: self.asked.append(request)
+        self.addCleanup(setattr, launchd, "stage_via_cardd", original)
+
+    def asked_for(self, line: bytes) -> list:
+        del self.asked[:]
+        self.shell.sendall(line)
+        self.assertTrue(self.server.handle(self.conn))
+        return list(self.asked)
+
+    def test_the_insertion_the_shell_names_reaches_the_card_service(self):
+        asked = self.asked_for(b'{"type":"release","serial":"NPT-game","insertion":"0123456789abcdef"}\n')
+        self.assertEqual(asked, [{"type": "release", "serial": "NPT-game", "insertion": "0123456789abcdef"}])
+
+    def test_a_request_without_one_asks_for_the_serial_alone(self):
+        for line in (b'{"type":"release","serial":"NPT-game"}\n', b'{"type":"release","serial":"NPT-game","insertion":""}\n',
+                     b'{"type":"release","serial":"NPT-game","insertion":7}\n'):
+            with self.subTest(line):
+                self.assertEqual(self.asked_for(line), [{"type": "release", "serial": "NPT-game"}])
+
+    def test_the_command_line_names_an_insertion_only_when_told_to(self):
+        self.assertEqual(card_link.release_for({"serial": "NPT-game", "insertion": None}),
+                         {"type": "release", "serial": "NPT-game"})
+        self.assertEqual(card_link.release_for({"serial": "NPT-game", "insertion": "ab12"}),
+                         {"type": "release", "serial": "NPT-game", "insertion": "ab12"})
+
+
 class CardEnvelopeTests(directory_saves.SyncCase):
     def test_an_envelope_nested_beyond_the_bound_is_a_damaged_save_not_a_failure_of_the_launch(self):
         for hostile in (b"[" * 70000, nested(70000), b'{"format":' + nested(5000, b'{"a":', b"}") + b"}"):
@@ -155,9 +192,9 @@ class SaveUnitEncodingTests(unittest.TestCase):
         for check, wrap in (("xml", bytes), ("zlib-xml", zlib.compress)):
             for encoding in UNREADABLE:
                 with self.subTest(check=check, encoding=encoding):
-                    self.assertIn("codificación", launchd.unit_check(check, wrap(xml_unit(encoding))))
+                    self.assertIn("codificación", save_units.unit_check(check, wrap(xml_unit(encoding))))
             with self.subTest(check=check, encoding="a real Shift-JIS document"):
-                self.assertIn("codificación", launchd.unit_check(check, wrap(JAPANESE)))
+                self.assertIn("codificación", save_units.unit_check(check, wrap(JAPANESE)))
 
     def test_the_encodings_the_parser_reads_still_pass(self):
         accented = '<Nombre jugador="Iván Peña"/>'
@@ -165,9 +202,9 @@ class SaveUnitEncodingTests(unittest.TestCase):
                                 ("windows-1252", "cp1252")):
             body = (accented if codec != "ascii" else '<Nombre jugador="Ivan"/>').encode(codec)
             with self.subTest(encoding=encoding):
-                self.assertIsNone(launchd.unit_check("xml", xml_unit(encoding, body)))
-                self.assertIsNone(launchd.unit_check("zlib-xml", zlib.compress(xml_unit(encoding, body) + b"\0")))
-        self.assertIsNotNone(launchd.unit_check("xml", xml_unit("UTF-8", accented.encode("latin-1"))),
+                self.assertIsNone(save_units.unit_check("xml", xml_unit(encoding, body)))
+                self.assertIsNone(save_units.unit_check("zlib-xml", zlib.compress(xml_unit(encoding, body) + b"\0")))
+        self.assertIsNotNone(save_units.unit_check("xml", xml_unit("UTF-8", accented.encode("latin-1"))),
                              "bytes that are not the declared encoding are still a damaged unit")
 
 
@@ -232,7 +269,7 @@ class SaveUnitCostTests(directory_saves.SyncCase):
         tracemalloc.start()
         started = time.monotonic()
         try:
-            problem = launchd.unit_check(check, unit, *limit)
+            problem = save_units.unit_check(check, unit, *limit)
             return problem, tracemalloc.get_traced_memory()[1], time.monotonic() - started
         finally:
             tracemalloc.stop()
@@ -245,39 +282,43 @@ class SaveUnitCostTests(directory_saves.SyncCase):
         self.assertLess(peak, 64 * MIB, f"peak {peak / MIB:.0f} MiB in {seconds:.1f} s")
 
     def test_the_largest_xml_a_unit_may_hold_is_checked_without_building_a_document(self):
-        body = self.MARKUP * (launchd.XML_INFLATE_LIMIT // len(self.MARKUP))
+        body = self.MARKUP * (save_units.XML_INFLATE_LIMIT // len(self.MARKUP))
         plain = self.MARKUP * (8 * MIB // len(self.MARKUP))        # the most a card may declare
         for check, unit in (("zlib-xml", zlib.compress(body, 1)), ("xml", plain)):
             with self.subTest(check):
                 problem, peak, seconds = self.checked(check, unit)
                 self.assertIsNone(problem)
-                self.assertLess(peak, 3 * launchd.XML_INFLATE_LIMIT, f"peak {peak / MIB:.0f} MiB in {seconds:.1f} s")
-        self.assertIn("XML incompleto", launchd.unit_check("zlib-xml", zlib.compress(plain + b"<a><b></a>", 1)),
+                self.assertLess(peak, 3 * save_units.XML_INFLATE_LIMIT, f"peak {peak / MIB:.0f} MiB in {seconds:.1f} s")
+        self.assertIn("XML incompleto", save_units.unit_check("zlib-xml", zlib.compress(plain + b"<a><b></a>", 1)),
                       "and what it holds is still read to its end")
-        self.assertIn("límite", launchd.unit_check("zlib-xml", zlib.compress(body + self.MARKUP, 1)))
+        self.assertIn("límite", save_units.unit_check("zlib-xml", zlib.compress(body + self.MARKUP, 1)))
 
     def test_saves_of_the_size_real_engines_write_still_pass(self):
         rows = "".join(f'<Entity id="{n}" x="{n * 3.5:.2f}" y="{n * 1.25:.2f}" state="idle"><Flag name="seen{n}" v="1"/>'
                        f"<Note>caf\u00e9 &amp; t\u00e9 {n}</Note></Entity>\n" for n in range(4000)).encode("utf-8")
         save = b"<?xml version='1.0' encoding='UTF-8'?>\n<Version major='1'/>\n<World>" + rows + b"</World>\n\0"
         self.assertGreater(len(save), 400 * 1024)
-        self.assertIsNone(launchd.unit_check("zlib-xml", zlib.compress(save)))
-        self.assertIsNone(launchd.unit_check("xml", save))
+        self.assertIsNone(save_units.unit_check("zlib-xml", zlib.compress(save)))
+        self.assertIsNone(save_units.unit_check("xml", save))
         thumbnail = zlib.compress(bytes(4 * MIB + 18))            # a 1024x1024 RGBA picture, all black
         self.assertLess(len(thumbnail), 8192)
-        self.assertIsNone(launchd.unit_check("zlib", thumbnail))
+        self.assertIsNone(save_units.unit_check("zlib", thumbnail))
 
     def test_a_unit_may_inflate_only_so_far_beyond_what_the_card_declared_for_its_saves(self):
-        self.assertEqual(launchd.inflate_limit(8 * MIB), launchd.INFLATE_LIMIT, "the absolute bound")
-        small = launchd.inflate_limit(4096)
+        self.assertEqual(save_units.inflate_limit(8 * MIB), save_units.INFLATE_LIMIT, "the absolute bound")
+        small = save_units.inflate_limit(4096)
         self.assertLess(small, MIB)
-        self.assertIsNone(launchd.unit_check("zlib", zlib.compress(bytes(small)), small))
-        self.assertIn("límite", launchd.unit_check("zlib", zlib.compress(bytes(small + 1)), small))
+        self.assertIsNone(save_units.unit_check("zlib", zlib.compress(bytes(small)), small))
+        self.assertIn("límite", save_units.unit_check("zlib", zlib.compress(bytes(small + 1)), small))
         # In a session: the unit is not complete, so it is left out and reported.
-        self.sync = launchd.DirectorySync("s1", dict(directory_saves.SPEC, max_bytes=4096), self.dest, os.getuid(),
-                                          os.getgid(), self.host, lambda *sent: self.sent.append(sent),
-                                          wall=lambda: self.clock[0], inotify_factory=lambda: self.watch,
-                                          root_ids=(os.getuid(), os.getgid()), lease=self.host.lease)
+        directory = launchd.SaveDirectory("s1", self.dest, uid=os.getuid(), gid=os.getgid())
+        platform = session_saves.CapturePlatform(wall=lambda: self.clock[0], inotify_factory=lambda: self.watch,
+                                           root_ids=(os.getuid(), os.getgid()), lease=self.host.lease)
+        self.sync = launchd.DirectorySync(
+            directory, dict(directory_saves.SPEC, max_bytes=4096), self.host,
+            lambda *sent: self.sent.append(sent),
+            asker=lambda done: None, platform=platform, log=launchd.log,
+        )
         self.prepare()
         self.game_writes("screen-0000.zsc", zlib.compress(bytes(small + 1)))
         self.sync.poll()
@@ -308,7 +349,7 @@ class EnvelopeCostTests(directory_saves.SyncCase):
     def setUp(self):
         super().setUp()
         self.sync.max_bytes = 8 * 1024 * 1024
-        self.sync.inflate_limit = launchd.inflate_limit(self.sync.max_bytes)
+        self.sync.inflate_limit = save_units.inflate_limit(self.sync.max_bytes)
 
     def test_an_envelope_of_countless_small_values_is_refused_cheaply(self):
         size = self.sync.max_bytes * 2 + 128 * 1024
@@ -316,7 +357,7 @@ class EnvelopeCostTests(directory_saves.SyncCase):
                         b'{"format":"neptune-save/1","x":{' + b'"a":0,' * (size // 6) + b'"a":0}}'):
             with self.subTest(hostile[:14]):
                 self.setUp()
-                _, seconds, peak = traced(lambda: self.prepare(card_save=hostile))
+                _, seconds, peak = traced(lambda data=hostile: self.prepare(card_save=data))
                 self.assertEqual(self.sync.restore["state"], "damaged")
                 self.assertLess(peak, 64 * 1024 * 1024, "parsed into objects")
                 self.assertLess(seconds, 1.0)
@@ -339,8 +380,8 @@ class EnvelopeCostTests(directory_saves.SyncCase):
         self.assertEqual(self.sync.restore["state"], "damaged")
         self.assertIn("límite", self.sync.restore["detail"])
         self.assertLess(seconds, 4.0)
-        self.assertEqual(launchd.inflate_share(self.sync.inflate_limit, 64), self.sync.inflate_limit * 4 // 64)
-        self.assertEqual(launchd.inflate_share(self.sync.inflate_limit, 2), self.sync.inflate_limit)
+        self.assertEqual(save_units.inflate_share(self.sync.inflate_limit, 64), self.sync.inflate_limit * 4 // 64)
+        self.assertEqual(save_units.inflate_share(self.sync.inflate_limit, 2), self.sync.inflate_limit)
 
     def test_units_that_do_not_inflate_take_no_share_of_the_budget(self):
         # Only units checked by inflating them share it: 32 units the card
@@ -386,7 +427,7 @@ class ForwardedSaveTests(unittest.TestCase):
 
         request = {"type": "save", "session": "s1", "schema": 1, "data": data}
         with unittest.mock.patch.object(launchd.socket, "socket", Socket):
-            launchd.stage_via_cardd(request, replies.append)
+            card_link.stage_via_cardd(request, replies.append)
             deadline = time.monotonic() + 5
             while not replies and time.monotonic() < deadline:
                 time.sleep(0.01)

@@ -59,10 +59,23 @@ class MountTimeoutTests(unittest.TestCase):
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def started(self, count):
+        """The calls, once the stand-ins have written `count` of them. A
+        command the service gave up waiting for may not have written its
+        line yet (on a busy machine a shell takes longer to start than
+        MOUNT_TIMEOUT here), and a count taken before it does would take
+        that line for a new command."""
+        deadline = time.monotonic() + 10
+        while len(self.calls()) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        calls = self.calls()
+        self.assertEqual(len(calls), count, calls)
+        return calls
+
     def finish(self):
         for _, proc in getattr(self.mounter, "stalled", {}).values():
-            proc.kill()
-            proc.wait()
+            with proc:
+                proc.kill()
 
     def test_a_mount_that_does_not_answer_fails_in_time_and_is_kept(self):
         self.does("mount", "sleep 5")
@@ -74,7 +87,7 @@ class MountTimeoutTests(unittest.TestCase):
         target = str(self.root / "c1")
         self.assertIn(target, self.mounter.stalled, "the process is kept, not abandoned")
         self.assertIsNone(self.mounter.stalled[target][1].poll(), "and is still running")
-        count = len(self.calls())
+        count = len(self.started(1))
         with self.assertRaises(CardError):          # nothing more is started on that mount point
             self.mounter.mount(Card(), "/dev/vdb")
         self.assertEqual(len(self.calls()), count)
@@ -153,7 +166,7 @@ class MountTimeoutTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 0.55, "the service waited on the card")
         self.assertEqual(failed.exception.code, "unmount_failed")
         self.assertEqual(card.mount, target, "still tracked: the caller must not tell anyone to unplug")
-        count = len(self.calls())
+        count = len(self.started(1))
         with self.assertRaises(CardError):           # a retry while it runs is refused, nothing new started
             self.mounter.unmount(card, strict=True)
         self.assertEqual(len(self.calls()), count)
@@ -246,18 +259,23 @@ exit 0
     def finish(self):
         self.gate.touch()
         for _, proc in self.h.manager.mounter.stalled.values():
-            proc.kill()
-            proc.wait()
+            with proc:
+                proc.kill()
 
     def let_the_late_remount_end(self):
         """Open the gate, then wait until the service sees nothing running on
         the card any more (its own `settled`), as the kernel's table would
         after a remount ends. Bounded: a remount that never ends fails here."""
+        # Keep a reference so collection cannot hide an unclosed pipe.
+        mounter = self.h.manager.mounter
+        _, process = mounter.stalled[self.card.mount]
         self.gate.touch()
         deadline = time.monotonic() + 30
         while not self.h.manager.mounter.settled(self.card.mount):
             self.assertLess(time.monotonic(), deadline, "the late remount did not end")
             time.sleep(0.02)
+        self.assertTrue(process.stdout.closed)
+        self.assertTrue(process.stderr.closed)
 
     def save(self):
         replies = []

@@ -100,6 +100,30 @@ struct Cap {
 // "1920x1080@60"; nothing for anything else.
 std::optional<Cap> parseCap(std::string_view text);
 
+// The refresh rates the display lists at a size, progressive modes only, in
+// millihertz, highest first, each once (60.000 and 59.940 stay two): what
+// the player may choose among for that size. With a cap, none above its
+// rate. Empty when the display lists no progressive mode of that size.
+std::vector<std::uint32_t> ratesAt(const std::vector<Timing> &modes, int width, int height,
+                                   const std::optional<Cap> &cap);
+
+// The progressive mode of that size at that rate (in millihertz, within the
+// kernel's rounding), its index in `modes`: the display's preferred one of
+// equals, else the first.
+std::optional<size_t> modeAtRate(const std::vector<Timing> &modes, int width, int height, std::uint32_t milliHz);
+
+// Whether a size may be offered to the player under a board's cap: with a
+// cap, nothing wider or taller than it; without one, anything. The cap bounds
+// what the player can choose, not only the first mode under Automatic: a
+// board capped at 1080p does not offer 1440p because a display lists it.
+bool withinCap(int width, int height, const std::optional<Cap> &cap);
+
+// Whether the display lists a progressive mode of that size at the rate
+// `hz` (60 or 60/1.001 Hz for 60), and which: the index in `modes`. A
+// board offers a size only at the rate its output is qualified for; a mode
+// the kernel filtered for the link's bandwidth is not in `modes` at all.
+std::optional<size_t> listedAtRate(const std::vector<Timing> &modes, int width, int height, int hz);
+
 enum class Pick {
     Target,   // the cap's size at its rate (60 or 60/1.001 Hz for 60)
     Fallback, // within the cap, but not the target: logged as such

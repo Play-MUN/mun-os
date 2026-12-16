@@ -18,7 +18,7 @@ needs no rule of its own to read it.
 """
 
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NoReturn, Tuple
 
 from . import shape
 
@@ -74,7 +74,7 @@ MAX_SCREENS_DRAWN = 24
 # drawn ten times at most.
 TILE_MIN_WIDTH = 240
 
-LOOKS = {
+LOOKS: Dict[str, Dict[str, Any]] = {
     "pixel": {"resolution": [640, 360], "colour": 15, "dither": "bayer4", "sampling": "nearest"},
     "native": {"resolution": None, "colour": 24, "dither": "none", "sampling": "smooth"},
 }
@@ -111,7 +111,7 @@ NOT_DRAWN = {
 }
 
 
-def _fail(code: str, detail: str, where: str):
+def _fail(code: str, detail: str, where: str) -> NoReturn:
     raise shape._Invalid(code, detail, where)
 
 
@@ -343,7 +343,8 @@ def _tiles(details: Dict[str, Any], drift: Dict[str, float], look: Dict[str, Any
 
 def _look(value, where: str) -> Dict[str, Any]:
     if isinstance(value, str):
-        return dict(_enum(value, tuple(LOOKS), where) and LOOKS[value])
+        _enum(value, tuple(LOOKS), where)
+        return dict(LOOKS[value])
     _keys(value, ("resolution", "colour", "dither"), where)
     if "resolution" not in value:
         _fail("shape_motion_field", "falta resolution", where)
@@ -471,7 +472,8 @@ def check(document: Dict[str, Any], package, stats, cache,
     answering = set()
     focus = raw_react.get("focus.play")
     if isinstance(focus, dict):
-        answering = set((focus.get("do") if isinstance(focus.get("do"), dict) else focus).keys())
+        answer = focus.get("do")
+        answering = set(answer if isinstance(answer, dict) else focus)
     if len(raw_actors) > MAX_ACTORS:
         _fail("shape_motion_count", f"{len(raw_actors)} personajes; máximo {MAX_ACTORS}", "actors")
     actors: Dict[str, Any] = {}
@@ -539,7 +541,7 @@ def check(document: Dict[str, Any], package, stats, cache,
                       "depth": _number(c.get("depth", 0), 0, 1, f"{where}.copies.depth"), "places": places,
                       "lag": _number(c.get("lag", 0), 0, 1, f"{where}.copies.lag"),
                       "wobble": wobble, "clips": copy_clips}
-            copies_total += copies["count"]
+            copies_total += count
         else:
             copies_total += 1
         face = _enum(actor.get("face", "fixed"), ("fixed", "mirror", "views"), f"{where}.face")
@@ -877,10 +879,10 @@ def check(document: Dict[str, Any], package, stats, cache,
     if drawn > MAX_SCREENS_DRAWN:
         _fail("shape_motion_count", f"un fotograma dibuja hasta {drawn:.1f} veces la pantalla; máximo {MAX_SCREENS_DRAWN} "
               "(menos figuras o planos, más pequeños o a menor escala)", "motion")
-    findings = []
-    for kind, places in unseen.items():
-        more = f" y {len(places) - 3} más" if len(places) > 3 else ""
-        findings.append((kind, places[0], f"{NOT_DRAWN[kind]}: {', '.join(places[:3])}{more}"))
+    findings: List[Tuple[str, str, str]] = []
+    for kind, wheres in unseen.items():
+        more = f" y {len(wheres) - 3} más" if len(wheres) > 3 else ""
+        findings.append((kind, wheres[0], f"{NOT_DRAWN[kind]}: {', '.join(wheres[:3])}{more}"))
     return out, files.found, findings
 
 

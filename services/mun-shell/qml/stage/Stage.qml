@@ -1,0 +1,614 @@
+import QtQuick
+import MUN.Shell
+
+// The interface's stage: the night sky and the horizon behind everything,
+// the top bar, the navigation arc and the button hints around the screen
+// in use. Nothing here moves by itself: a frame is drawn when the
+// controller, the clock or the console's state changes something.
+Window {
+    id: stage
+    visible: true
+    visibility: Window.FullScreen
+    color: Tokens.night
+    title: "MUN Shell"
+
+    // The colour of the horizon's light: the console's own until a game's
+    // look gives another.
+    property color glow: Tokens.glow
+    readonly property string destination: arc.openedKey
+
+    // The start-up plays once per boot (SystemInfo.firstStart: the binary
+    // tells); the launcher restarts the shell around every game, and coming
+    // back from one lands on the stage at once. Until the start-up has
+    // handed the screen over, the stage takes no input of its own.
+    readonly property bool firstStart: SystemInfo.firstStart
+    property bool powered: !firstStart
+
+    Binding {
+        target: Tokens
+        property: "unit"
+        value: stage.height / 1080
+        when: stage.height > 0
+    }
+
+    // Navigation first (src/framewatch.h): this window's frames and the
+    // time from each key to the frame that shows it are timed, and while a
+    // game's world is drawn strain steps that world down (GameWorld).
+    // Nothing is asked of the stage for it: it draws what it draws, the
+    // same with the laboratory's log (MUN_SHELL_TIMING) or without.
+    Binding {
+        target: FrameWatch
+        property: "window"
+        value: stage
+    }
+
+    // The interface sounds' device is held while they are on.
+    Binding {
+        target: SystemSounds
+        property: "awake"
+        value: ShellSettings.systemSounds
+    }
+
+    Image {
+        objectName: "stageBackdrop"
+        anchors.fill: parent
+        sourceSize: Qt.size(stage.width, stage.height)
+        source: stage.width > 0 && stage.height > 0 ? "image://stage/backdrop/" + Tokens.hex(stage.glow) : ""
+    }
+
+    // Where the controller is: on the navigation arc, or in the screen above
+    // it. A dialog or the keyboard, while shown, takes it from both.
+    property string zone: "arc"
+    property var modal: null
+    property int modalIndex: 0
+    readonly property alias keyboard: keyboardLayer
+    readonly property alias now: bar.now
+    function tick() { bar.now = new Date() }
+
+    function sound(name) {
+        if (ShellSettings.systemSounds)
+            SystemSounds.play(name)
+    }
+    // Turning off sounds "shutdown" and lets it play out, the screen dark
+    // and the keys left alone, before the system is asked to go down.
+    // Without a sound device open there is nothing to wait for. A refusal
+    // brings the screen back (SettingsScreen explains it).
+    property bool goingDown: false
+    function powerOff() {
+        goingDown = true
+        if (ShellSettings.systemSounds && SystemSounds.deviceOpen()) {
+            sound("shutdown")
+            shutdownSound.start()
+        } else {
+            PowerControl.powerOff()
+        }
+    }
+    Timer {
+        id: shutdownSound
+        interval: 3500
+        onTriggered: PowerControl.powerOff()
+    }
+    // A game's world is entered (GamesScreen): Games is the destination and
+    // holds the controller, wherever the player was.
+    function enterWorld() {
+        arc.show("games")
+        zone = "content"
+    }
+    // From Home: to Games, in its grid.
+    function openGames() {
+        sound("enter")
+        arc.show("games")
+        games.arrive()
+        zone = "content"
+    }
+    // From a screen back to the arc, the controller on the destination open.
+    function backToArc() {
+        zone = "arc"
+        arc.current = arc.opened
+    }
+    // From Games' last tile, and from Home without a game: to Universe.
+    function openUniverse() {
+        sound("enter")
+        arc.show("universe")
+        universe.arrive()
+        zone = "content"
+    }
+    function openModal(content) {
+        modalIndex = content.initial || 0
+        modal = content
+    }
+    function closeModal() {
+        modal = null
+        Qt.callLater(showResult)
+        Qt.callLater(showRefusal)
+    }
+    // The screen of the destination shown, if it has one yet.
+    readonly property var screen: destination === "settings" ? settings : destination === "games" ? games
+                                 : destination === "universe" ? universe : null
+    // A game is being started or is running: the controller is the game's.
+    readonly property bool starting: LaunchClient.requestPending || (LaunchClient.available && LaunchClient.state !== "idle")
+
+    // How a game's session ended, once it has: shown when no other dialog
+    // is, and acknowledged only when the player has seen it.
+    function resultKey(result) {
+        const copy = Object.assign({}, result)
+        delete copy.acknowledged
+        return JSON.stringify(copy)
+    }
+    property string soundedResult: ""
+    // Not during the start-up: told once it is over (afterStart()).
+    function showResult() {
+        if (!LaunchClient.hasUnacknowledgedResult || !powered)
+            return
+        const result = LaunchClient.lastResult
+        const key = resultKey(result)
+        if (key !== soundedResult) {
+            soundedResult = key
+            sound("game_return")
+        }
+        if (modal && (modal.resultKey === undefined || modal.resultKey === key))
+            return
+        // The launcher's `detail` is for its journal, which has it.
+        const facts = [I18n.savesText(result.saves), I18n.platformText(result.platform)]
+        openModal({ title: I18n.sessionTitle(result.reason, result.where === "console"), text: I18n.sessionText(result), facts: facts.filter(f => f !== ""),
+                    actions: [{ label: I18n.t("OK", "Aceptar"), run: dismissResult }], dismiss: dismissResult, resultKey: key })
+    }
+    function dismissResult() {
+        if (modal && modal.resultKey === resultKey(LaunchClient.lastResult))
+            LaunchClient.acknowledge()
+        closeModal()
+    }
+    Connections {
+        target: LaunchClient
+        function onHasUnacknowledgedResultChanged() { stage.showResult() }
+    }
+
+    // A whole card the console refused has no cover and no world: the
+    // player is told why in the dialog, once for an insertion, however
+    // often the card service repeats it and wherever the player is. The
+    // dialog takes the keys and gives them back where they were. Another
+    // dialog, the keyboard, a game starting or the start-up is not
+    // interrupted: it is said when they are done, if that card is still in.
+    // A game of the library that was refused is the Games screen's to
+    // explain.
+    readonly property string refusedInsertion: CardClient.readerAvailable && CardClient.state === "invalid"
+                                               && !CardClient.card.library ? String(CardClient.card.insertion || "") : ""
+    property string refusalSaid: ""
+    function showRefusal() {
+        if (modal && modal.refusal !== undefined && modal.refusal !== refusedInsertion) {
+            closeModal()                    // the card it spoke of is gone
+            return
+        }
+        if (refusedInsertion === "" || refusedInsertion === refusalSaid || modal || keyboard.shown || starting || goingDown
+            || !powered)
+            return
+        refusalSaid = refusedInsertion
+        sound("error")
+        const error = CardClient.error
+        openModal({ title: I18n.t("Card not valid", "Tarjeta no válida"), text: I18n.cardError(error),
+                    facts: [I18n.t("Code: ", "Código: ") + (error.code || "—")],
+                    actions: [{ label: I18n.t("Close", "Cerrar"), run: closeModal }], refusal: refusedInsertion })
+    }
+    onRefusedInsertionChanged: showRefusal()
+    onStartingChanged: showRefusal()
+    Connections {
+        target: keyboardLayer
+        function onShownChanged() { stage.showRefusal() }
+    }
+
+    // At rest: ten minutes after the last input the interface dims a
+    // little. The next input only brings it back, and the key that did it
+    // does nothing more until it is let go. The medium changing brings it
+    // back too. QML timers count on the monotonic clock: setting the time
+    // does not move them.
+    property bool dimmed: false
+    property int wakeKey: -1
+    Timer {
+        id: dimTimer
+        interval: 10 * 60 * 1000
+        running: stage.powered && !stage.starting && !stage.goingDown
+        onTriggered: stage.dimmed = true
+    }
+    // The automatic power off counts time without input on these screens.
+    // While a game starts or runs it does not count (the shell is stopped
+    // while one runs), so a game in course is never turned off.
+    Timer {
+        id: autoOff
+        interval: Math.max(1, ShellSettings.autoPowerOffHours) * 3600 * 1000
+        running: ShellSettings.autoPowerOffHours > 0 && stage.powered && !stage.starting && !stage.goingDown
+        onTriggered: stage.powerOff()
+    }
+    // True when the interface was dimmed: the input that woke it is spent.
+    function wake() {
+        const was = dimmed
+        dimmed = false
+        dimTimer.restart()
+        if (autoOff.running)
+            autoOff.restart()
+        return was
+    }
+    function keyReleased(code) {
+        pairing.keyReleased(code)
+        if (code === wakeKey)
+            wakeKey = -1
+    }
+    readonly property string cardMode: !CardClient.readerAvailable ? "offline" : CardClient.state
+    onCardModeChanged: wake()
+
+    // Every key, from the keyboard or a controller (src/gamepads.h); `repeated`:
+    // held down. True: the key was the interface's.
+    function key(code, text, repeated) {
+        FrameWatch.keyObserved()
+        // The start-up: A (or Enter, or Space) skips it once the system is
+        // ready and its hint shows; until then, and for any other key,
+        // nothing.
+        if (boot.playing) {
+            if (!repeated && boot.canSkip && [Qt.Key_A, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].indexOf(code) >= 0)
+                boot.skip()
+            return true
+        }
+        // A controller being paired takes every key: A and B held together
+        // keep it (Pairing.qml), before anything else reads them.
+        if (pairing.shown)
+            return pairing.key(code, repeated)
+        if (code === wakeKey)
+            return true
+        if (wake()) {
+            wakeKey = code
+            return true
+        }
+        if (!powered || ShellSettings.restarting || starting || goingDown)
+            return true
+        if (welcome.shown)
+            return welcome.key(code, repeated)
+        if (keyboardLayer.shown)
+            return keyboardLayer.handle(code, text)
+        const step = code === Qt.Key_Up || code === Qt.Key_Left ? -1 : code === Qt.Key_Down || code === Qt.Key_Right ? 1 : 0
+        const vertical = code === Qt.Key_Up || code === Qt.Key_Down
+        const accept = [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_A].indexOf(code) >= 0
+        const cancel = [Qt.Key_Escape, Qt.Key_Backspace, Qt.Key_Back, Qt.Key_B].indexOf(code) >= 0
+        if (step === 0 && !accept && !cancel)
+            return false
+        if (modal) {
+            const count = modal.actions.length
+            if (step !== 0) {
+                modalIndex = (modalIndex + step + count) % count
+                if (count > 1)
+                    sound("move")
+            } else if (accept) {
+                const action = modal.actions[modalIndex]
+                if (action.sound !== "")
+                    sound(action.sound !== undefined ? action.sound : "enter")
+                action.run()
+            } else {
+                sound("back")
+                const dismiss = modal.dismiss || closeModal
+                dismiss()
+            }
+            return true
+        }
+        // On the arc, left and right only move along it; the screen shown
+        // stays until A (or up) opens the destination the controller is on.
+        // Power off opens no screen: A asks the question. Home holds no
+        // controller: the A that opens it shows it, the next one is its action.
+        if (zone === "arc") {
+            if (step !== 0 && !vertical) {
+                if (arc.move(step))
+                    sound("move")
+            } else if (accept || code === Qt.Key_Up) {
+                const key = arc.currentKey
+                if (key === "power") {
+                    if (accept) {
+                        sound("enter")
+                        settings.askPowerOff()
+                    }
+                } else if (key === "home") {
+                    if (arc.opened !== arc.current) {
+                        sound("enter")
+                        arc.opened = arc.current
+                    } else if (accept) {
+                        home.enter()
+                    }
+                } else {
+                    sound("enter")
+                    arc.opened = arc.current
+                    screen.arrive()
+                    zone = "content"
+                }
+            }
+            return true
+        }
+        // In the screen: each has the same four answers.
+        if (step !== 0 && vertical) {
+            if (!screen.move(step))
+                backToArc()
+        } else if (step !== 0) {
+            screen.side(step)
+        } else if (accept) {
+            screen.enter()
+        } else if (!screen.back()) {
+            sound("back")
+            backToArc()
+        }
+        return true
+    }
+
+    // The network's state is read again every ten seconds, as the top bar
+    // and Settings show it.
+    Timer {
+        interval: 10000
+        running: true
+        repeat: true
+        onTriggered: SystemInfo.refreshNetwork()
+    }
+
+    Component.onCompleted: {
+        // A restart the settings asked for comes back where the player was.
+        if (ShellSettings.resume !== "") {
+            arc.show("settings")
+            settings.resume(ShellSettings.resume)
+            zone = "content"
+        }
+        if (firstStart)
+            bootDelay.start()
+        else
+            afterStart()
+    }
+    Timer { id: bootDelay; interval: 250; onTriggered: boot.start() }
+    // After the start-up, or at once: the memory freed from now on goes back
+    // to the system (src/memory.h); a display mode on trial asks at once
+    // whether to keep it, then a session's result and a card that was
+    // already in and refused are told.
+    function afterStart() {
+        Memory.settle()
+        if (ShellSettings.resolutionOnTrial)
+            settings.askKeepResolution()
+        else
+            showResult()
+        showRefusal()
+    }
+
+    Item {
+        id: keys
+        anchors.fill: parent
+        focus: true
+        Keys.onPressed: event => { event.accepted = stage.key(event.key, event.text, event.isAutoRepeat) }
+        Keys.onReleased: event => { if (!event.isAutoRepeat) stage.keyReleased(event.key) }
+    }
+
+    GameWorld {
+        id: gameWorld
+        anchors.fill: parent
+        open: games.worldOpen
+        // The motion's `disc` anchor: the cover tile's place, or in the
+        // game's pre-screen, which draws no card object, the middle of the
+        // screen between its title and its row (960, 470 of the 1920 x 1080
+        // canvas, docs/shape-motion.md).
+        orb: games.worldOpen ? Qt.point(width / 2, height * 470 / 1080) : Qt.point(Tokens.px(320), Tokens.px(640))
+        glow: stage.glow
+        playFocused: games.worldOpen && games.worldIndex === 0 && !stage.modal
+        starting: stage.starting
+        covered: !!stage.modal
+    }
+    Connections {
+        target: LaunchClient
+        function onLaunchRejected(code, message) { gameWorld.refused() }
+        function onLaunchFailed(reason) { gameWorld.refused() }
+    }
+
+    // What the player reads and uses stays within the safe area of a
+    // display that cuts its edges: the title, the screens, the top bar and
+    // the hints draw in towards the centre. The landscape and the arc are
+    // the stage and do not move.
+    Item {
+        id: content
+        objectName: "stageContent"
+        anchors.fill: parent
+        scale: ShellSettings.safeArea / 100
+        ScreenHeader {
+            objectName: "stageHeader"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Tokens.px(160)
+            // Games keeps its search and its filters beside the title.
+            anchors.rightMargin: Tokens.px(stage.destination === "games" ? 942 : 154)
+            y: Tokens.px(100)
+            visible: stage.destination !== "home" && stage.destination !== "power" && !games.worldOpen
+            title: I18n.t(arc.destinations[arc.opened].en, arc.destinations[arc.opened].es)
+        }
+
+        SettingsScreen {
+            id: settings
+            objectName: "stageSettings"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            y: Tokens.px(196)
+            height: Tokens.px(660)
+            host: stage
+            shown: stage.destination === "settings"
+            active: shown && stage.zone === "content"
+            visible: shown
+        }
+
+        GamesScreen {
+            id: games
+            objectName: "stageGames"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            y: Tokens.px(196)
+            height: Tokens.px(720)
+            host: stage
+            shown: stage.destination === "games"
+            active: shown && stage.zone === "content"
+            visible: shown
+        }
+
+        UniverseScreen {
+            id: universe
+            objectName: "stageUniverse"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            y: Tokens.px(196)
+            height: Tokens.px(560)
+            host: stage
+            shown: stage.destination === "universe"
+            active: shown && stage.zone === "content"
+            visible: shown
+        }
+
+        HomeScreen {
+            id: home
+            objectName: "stageHome"
+            anchors.fill: parent
+            host: stage
+            library: games
+            visible: stage.destination === "home" && !games.worldOpen
+            chosen: visible && stage.zone === "arc" && arc.current === arc.opened && !stage.modal
+        }
+
+        WorldScreen {
+            objectName: "stageWorldPanel"
+            anchors.fill: parent
+            visible: games.worldOpen
+            title: games.worldGame ? games.worldGame.title : ""
+            origin: games.worldGame ? games.worldGame.origin : ""
+            cover: games.worldGame ? games.worldGame.cover : ""
+            actions: games.worldActions
+            index: games.worldIndex
+            worldShown: gameWorld.present
+            bar: bar
+        }
+
+        // In the pre-screen of a game whose world is on screen the game has
+        // the screen: the bar's time, network and moon move into it
+        // (WorldTop), the bar keeps them. A game without a world is laid out
+        // as Home lays one out, under the bar (WorldScreen).
+        TopBar {
+            id: bar
+            objectName: "stageBar"
+            visible: !games.worldOpen || !gameWorld.present
+            anchors.left: parent.left
+            anchors.right: parent.right
+        }
+
+        Hints {
+            objectName: "stageHints"
+            // Not over a game's world, but for a dialog over it.
+            visible: !games.worldOpen || !gameWorld.present || stage.modal
+            anchors.right: parent.right
+            anchors.rightMargin: Tokens.px(44)
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Tokens.px(40)
+            // In Universe A opens nothing yet: only B is offered.
+            hints: (universe.active && !stage.modal ? [] : [
+                { button: "A", text: stage.modal ? I18n.t("Select", "Elegir")
+                                   : stage.zone === "arc" && arc.currentKey === "power" ? I18n.t("Power off", "Apagar")
+                                   : stage.zone === "arc" && arc.current !== arc.opened ? I18n.t("Open", "Abrir")
+                                   : settings.active && settings.level === 2 ? I18n.t("Change", "Cambiar")
+                                   : home.chosen ? home.action
+                                   : games.worldOpen ? (games.worldIndex === 0 ? I18n.t("Play", "Jugar") : I18n.t("Select", "Elegir"))
+                               : games.active && games.area === "grid" ? I18n.t("Open", "Abrir") : I18n.t("Select", "Elegir") }
+            ]).concat([{ button: "B", text: I18n.t("Back", "Atrás") }])
+        }
+    }
+
+    NavArc {
+        id: arc
+        objectName: "stageArc"
+        // A game's pre-screen is the game's: the dashboard's arc waits outside it.
+        visible: !games.worldOpen
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        active: stage.zone === "arc"
+    }
+
+
+    StageDialog {
+        objectName: "stageDialog"
+        anchors.fill: parent
+        content: stage.modal
+        selected: stage.modalIndex
+    }
+
+    // The on-screen keyboard is still the one of the interface before,
+    // drawn for a 1920x1080 canvas: scaled to this screen.
+    Item {
+        width: 1920
+        height: 1080
+        scale: Tokens.unit
+        transformOrigin: Item.TopLeft
+        KeyboardLayer {
+            id: keyboardLayer
+            onSound: name => stage.sound(name)
+        }
+    }
+    // At rest: a veil over everything, in slowly, out quickly; at once
+    // with Reduce motion.
+    Rectangle {
+        id: veil
+        objectName: "stageVeil"
+        anchors.fill: parent
+        color: "black"
+        opacity: 0
+        visible: opacity > 0
+        states: State {
+            name: "dimmed"
+            when: stage.dimmed
+            PropertyChanges { veil.opacity: 0.5 }
+        }
+        transitions: [
+            Transition {
+                to: "dimmed"
+                enabled: !ShellSettings.reduceMotion
+                NumberAnimation { property: "opacity"; duration: 2000; easing.type: Easing.InOutQuad }
+            },
+            Transition {
+                from: "dimmed"
+                enabled: !ShellSettings.reduceMotion
+                NumberAnimation { property: "opacity"; duration: 250; easing.type: Easing.OutQuad }
+            }
+        ]
+    }
+    // The welcome, at the console's first start and after a console reset;
+    // then, over it and everything else but the start-up, a controller
+    // paired while nothing can drive the console (src/controllers.h).
+    Welcome {
+        id: welcome
+        anchors.fill: parent
+        wanted: stage.powered && !ShellSettings.welcomed
+        onSound: name => stage.sound(name)
+    }
+    Pairing {
+        id: pairing
+        anchors.fill: parent
+        wanted: stage.powered && Controllers.known && Controllers.pads === 0 && Controllers.keyboards === 0
+        bilingual: !ShellSettings.welcomed
+        onSound: name => stage.sound(name)
+    }
+
+    // The console turning on (BootLayer: MUN's short intro), over
+    // everything until it hands the screen over; drawn for a 1920x1080
+    // canvas, as the keyboard is.
+    Item {
+        width: 1920
+        height: 1080
+        scale: Tokens.unit
+        transformOrigin: Item.TopLeft
+        visible: boot.visible
+        BootLayer {
+            id: boot
+            shown: stage.firstStart
+            onFinished: {
+                stage.powered = true
+                stage.afterStart()
+            }
+        }
+    }
+    Rectangle {
+        objectName: "stageDark"
+        anchors.fill: parent
+        visible: stage.goingDown
+        color: "black"
+    }
+}

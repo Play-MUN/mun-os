@@ -63,6 +63,24 @@ class BoardSoundTests(unittest.TestCase):
         # wrote something after boot; the file is read there, never written.
         self.assertTrue(written.startswith("/run/"))
 
+    def test_each_image_declares_an_output_the_settings_name(self):
+        # Settings › Sound › Output names the output the image declares in
+        # the shell's unit; a value the panel does not know would show the
+        # card's raw name instead, so each profile's value must be one of
+        # the panel's cases, and the shell must read the variable it is in.
+        panel = source("qml/Panels.qml").split("function soundOutput()", 1)[1].split("\n    }\n", 1)[0]
+        known = set(re.findall(r'case "([a-z]+)":', panel))
+        units = {
+            "q6a-dev": self.BOARD / "systemd/system/mun-shell.service.d/70-board-audio.conf",
+            "qemu-dev": ROOT / "os/mkosi/mkosi.profiles/qemu-dev/extra/usr/lib/systemd/system/mun-shell.service.d/70-lab-audio.conf",
+        }
+        declared = {name: re.findall(r"(?m)^Environment=MUN_SHELL_SOUND_OUTPUT=(\S+)$", unit.read_text(encoding="utf-8"))
+                    for name, unit in units.items()}
+        self.assertEqual(declared, {"q6a-dev": ["hdmi"], "qemu-dev": ["virtual"]})
+        self.assertLessEqual({"hdmi", "virtual"}, known)
+        self.assertIn('qEnvironmentVariable("MUN_SHELL_SOUND_OUTPUT")', source("src/systeminfo.cpp"))
+        self.assertIn('readFile(QStringLiteral("/proc/asound/cards"))', source("src/systeminfo.cpp"))
+
 
 class SettingsTests(unittest.TestCase):
     def test_a_failed_write_does_not_fail_every_write_after_it(self):
@@ -99,6 +117,25 @@ class DisplayLinkTests(unittest.TestCase):
         for way_out in re.finditer(r"\{([^{}]*)return 0;\s+\}", cap):
             self.assertRegex(way_out.group(1), r"q(Info|Warning)\(", way_out.group(0))
         self.assertEqual(len(re.findall(r"\{[^{}]*return 0;\s+\}", cap)), 4)
+
+
+class IconAtlasTests(unittest.TestCase):
+    def test_the_atlas_is_the_one_made_from_the_icons(self):
+        # The atlas is committed so that building needs no SVG renderer
+        # (tools/icon_atlas.py makes it); its index records what each
+        # picture was made from, and a changed or new icon must be rendered
+        # again before it is built in.
+        import hashlib
+        import json
+        index = json.loads(source("images/stage/icons.json"))
+        icons = {path.stem: hashlib.sha256(path.read_bytes()).hexdigest() for path in (SHELL / "icons").glob("*.svg")}
+        self.assertEqual({name: entry["sha256"] for name, entry in index.items()}, icons,
+                         "run tools/icon_atlas.py after changing an icon")
+        # Every icon the stage names exists.
+        named = set(re.findall(r'"((?:nav|set)-[a-z]+|mun-wordmark)"', "".join(
+            path.read_text(encoding="utf-8") for path in (SHELL / "qml" / "stage").glob("*.qml"))))
+        self.assertTrue(named, "the stage names its icons")
+        self.assertLessEqual(named, set(index), "an icon the stage names is not in the atlas")
 
 
 class CommentTests(unittest.TestCase):

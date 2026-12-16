@@ -1,0 +1,11 @@
+# Keeps the current time as the clock's floor (deploy/mun-time save): the
+# system starts from it after a power cut, a board without a clock battery
+# from about when it was last on. Run by mun-time-save.timer; at every stop
+# of the system mun-time-stop.service does the same.
+[Unit]
+Description=MUN: keep the time to start from after a power cut
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/mun-time save

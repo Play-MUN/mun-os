@@ -1,0 +1,91 @@
+#!/bin/sh
+# Privileged helper for MUN Shell's clock (Settings › Language and time).
+# A fixed vocabulary, every value checked here before timedatectl sees it,
+# so the sudoers rule (deploy/mun-shell.sudoers) can name the words:
+#
+#   mun-time zone AREA/CITY     the time zone (an IANA name under zoneinfo)
+#   mun-time automatic on|off   the time set from the internet, or by hand
+#   mun-time set YYYY-MM-DDTHH:MM
+#                               the wall-clock time in the current zone, by
+#                               hand only (refused while automatic)
+#   mun-time save               keep the current time as the clock's floor
+#                               (mun-time-save.service runs it)
+#
+# Run by the shell through sudo, it runs inside the shell's own sandbox
+# (deploy/mun-shell.service: a read-only system but /run/mun-shell). So it
+# writes nothing itself: timedatectl asks systemd-timedated, which runs
+# outside it, and the floor is kept by starting mun-time-save.service, which
+# runs `mun-time save` outside it too.
+#
+# A zone only changes how the time is shown: the instant does not move.
+# `set` and `save` keep the time as the floor the system starts from after a
+# power cut (systemd reads the modification time of the time client's clock
+# file at boot), so a console without a clock battery starts again from
+# about when it was last on, not from when its image was built.
+#
+# Exit status: 0 done; 64 refused (a word or a value not accepted); the
+# status of timedatectl when it fails.
+set -eu
+TIMEDATECTL=${MUN_TIME_TIMEDATECTL:-/usr/bin/timedatectl}
+SYSTEMCTL=${MUN_TIME_SYSTEMCTL:-/usr/bin/systemctl}
+ZONEINFO=${MUN_TIME_ZONEINFO:-/usr/share/zoneinfo}
+CLOCK=${MUN_TIME_CLOCK:-/var/lib/systemd/timesync/clock}
+
+refuse() {
+    echo "mun-time: $*" >&2
+    exit 64
+}
+
+# Keeps the floor from outside the caller's sandbox: the service runs
+# `mun-time save`, which writes it.
+keep_floor() {
+    "$SYSTEMCTL" start mun-time-save.service
+}
+
+case "${1:-}" in
+    zone)
+        [ $# -eq 2 ] || refuse "usage: zone AREA/CITY"
+        zone=$2
+        case "$zone" in
+            ""|/*|*/|*..*|-*|*//*|*[!A-Za-z0-9_+/-]*) refuse "not a time zone name: '$zone'" ;;
+        esac
+        [ ${#zone} -le 64 ] || refuse "not a time zone name: too long"
+        # A zone file: a file starting with the TZif magic, not a directory
+        # or one of the tables beside the zones. The name cannot leave the
+        # tree (no "..", no leading "/"); links inside it are the tree's own.
+        file=$ZONEINFO/$zone
+        [ -f "$file" ] || refuse "unknown time zone '$zone'"
+        [ "$(head -c 4 "$file" 2>/dev/null)" = TZif ] || refuse "unknown time zone '$zone'"
+        "$TIMEDATECTL" set-timezone "$zone"
+        ;;
+    automatic)
+        [ $# -eq 2 ] || refuse "usage: automatic on|off"
+        case "$2" in
+            on) "$TIMEDATECTL" set-ntp true ;;
+            off) "$TIMEDATECTL" set-ntp false; keep_floor ;;
+            *) refuse "automatic takes on or off, not '$2'" ;;
+        esac
+        ;;
+    set)
+        [ $# -eq 2 ] || refuse "usage: set YYYY-MM-DDTHH:MM"
+        value=$2
+        case "$value" in
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]) ;;
+            *) refuse "not a time: '$value' (YYYY-MM-DDTHH:MM)" ;;
+        esac
+        year=${value%%-*}
+        [ "$year" -ge 2025 ] && [ "$year" -le 2099 ] || refuse "the year $year is out of range (2025 to 2099)"
+        # timedatectl checks the calendar (month, day, hour, minute) itself,
+        # and refuses while the time is set from the internet.
+        "$TIMEDATECTL" set-time "${value%T*} ${value#*T}:00"
+        keep_floor
+        ;;
+    save)
+        [ $# -eq 1 ] || refuse "usage: save"
+        mkdir -p "$(dirname "$CLOCK")"
+        touch "$CLOCK"
+        ;;
+    *)
+        refuse "unsupported action '${1:-}' (zone, automatic, set, save)"
+        ;;
+esac

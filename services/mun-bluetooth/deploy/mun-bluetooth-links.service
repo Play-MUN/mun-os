@@ -1,0 +1,36 @@
+# The console's Bluetooth links held out of Sniff (links.py): a controller's
+# input arrives as it is sent. Installed by deploy/stage.sh, enabled by the
+# image's preset (10-mun.preset).
+[Unit]
+Description=MUN Bluetooth links out of Sniff
+Documentation=file:/opt/mun/bluetooth/README.md
+After=bluetooth.service
+# No Condition*= on the adapter. systemd checks a condition once, when the
+# unit is started at boot, and a unit skipped that way is not started again:
+# the kernel registers Bluetooth after that moment, so the service never ran.
+# links.py waits for an adapter by itself, also for one that comes late or
+# comes back (tests/test_bluetooth_links.py reads this unit).
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/mun-bluetooth-links
+Restart=always
+RestartSec=2
+# A raw HCI socket that sends Link Policy commands needs CAP_NET_RAW; reading
+# the adapter's state and links (HCIGETDEVINFO, HCIGETCONNLIST) needs none.
+# Bluetooth sockets exist only in the host's network namespace, so no
+# PrivateNetwork.
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_BLUETOOTH AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -177,7 +177,7 @@ def motion_notice(guest: str, build_dir: Path, summary: dict) -> Optional[str]:
     played = build_motion(build_dir)
     if played == draft:
         return None
-    what = (f"plays no Shape motion" if played is None
+    what = ("plays no Shape motion" if played is None
             else f"plays Shape motion draft {played}, and the package is written for draft {draft}")
     return (f"guest {guest} runs build {build_dir.name}, whose BUILD-INFO says it {what}: that console shows the "
             f"package's v1 look "

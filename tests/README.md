@@ -8,6 +8,29 @@ Collect's C save tests (`examples/mun-collect/tests`) when a C compiler is
 present. No network, QEMU installation, root or VM boot is needed: the tests
 use temporary directories and fake process, protocol and device boundaries.
 
+## One component at a time
+
+While working on one component, run its modules alone.
+[`components.json`](components.json) says which module checks what, and
+`test_components.py` fails when a module is in no component or in two, so
+the four together are `make test`:
+
+| Target | Modules | Checks | About |
+| --- | --- | --- | --- |
+| `make check-card` | 11 | the card tool: manifests, images, editions, MUN Shape packages | 105 s |
+| `make check-services` | 38 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
+| `make check-shell` | 4, and the shell's host tests in C++ and JavaScript | what the shell's checks rest on, its display rules and its interface logic | 3 s, its C++ tests once built |
+| `make check-host` | 23, and the documentation check | the image composition, `./mun dev`, the laboratory tool, staging, this repository's own rules | 55 s |
+
+The times are of one ARM64 laptop in December 2026, for comparison with
+each other; the whole `make check` took 6 min there. These are the quick
+loop, not the gate. A change is held to `make check`, which runs every
+module. The shell's behaviour on its compiled binary
+(`make shell-check`, or one group with `behaviour.py --only`) is run whole
+by every image build.
+
+## What each file covers
+
 | File | Covers |
 | --- | --- |
 | `test_card.py` | Manifest validation, both naming generations, image creation and variants, offline inspection, conversion |
@@ -17,8 +40,13 @@ use temporary directories and fake process, protocol and device boundaries.
 | `test_cardd.py` | The card service: eligibility, states, framing, staging, single-object saves and their failures, safe release |
 | `test_cardd_shape.py` | The card service's MUN Shape export: after `valid`, whole or nothing, links and FIFOs, Play and saves during a copy, safe release within a chunk or pending past a stuck read, a release meeting a save and a copy in either order, removal, replacement and late completions, a retry beside a deferred cleanup, failures on the way to publication, start/stop cleanup |
 | `test_directory_saves.py` | Directory saves: checks, capture rule, carried units, restore, adoption, failure cases |
+| `test_save_gate.py` | Delayed replies across sessions and cleanup after a socket registration failure |
 | `test_launchd.py` | The launcher: launch flow, identity, runtime profiles, environment, results, cleanup, recovery |
 | `test_launch_cleanup.py` | The cleanup helper and unit |
+| `test_launch_record.py` | The durable record of launch stages: order, syncing, bounds, sessions cut short |
+| `test_system_button.py` | The system button during a game: the hold, devices that come and go, what it ends in each state of a launch |
+| `test_first_image.py` | A game's first picture: when the launcher can tell it, the stage it records, the end of a session that shows none |
+| `test_preflight.py` | What refuses a launch before the dashboard stops: no display plugged in, a thermal zone at its limit; the limits read from the kernel's trip points |
 | `test_deploy.py` | The services' staging scripts, run into temporary roots |
 | `test_reset.py` | The console reset: its plan against its README, a reset run twice and cut short after each step, links not followed, a card's files untouched, the mark written whole, the refusals |
 | `test_os.py` | The image composition, pinned inputs, a profile's image format and pinned packages, BUILD-INFO and the `./mun` entry point |

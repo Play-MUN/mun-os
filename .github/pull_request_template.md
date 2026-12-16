@@ -12,7 +12,7 @@
 
 ## Cards, saves and games
 
-- [ ] Existing Game Cards, their saves and the games on them keep working, or the change comes with a new contract version (CONTRIBUTING.md)
+- [ ] Existing cards, their saves and the games on them keep working, or the change comes with a new contract version (CONTRIBUTING.md)
 
 ## Rights
 

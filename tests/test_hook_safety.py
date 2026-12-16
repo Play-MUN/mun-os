@@ -40,7 +40,7 @@ def git(repo, environment, *args):
                           env=environment).stdout
 
 
-@unittest.skipUnless(GIT, "needs git")
+@gitenv.needs_git
 class HookEnvironmentTests(unittest.TestCase):
     def test_the_tests_that_make_repositories_leave_the_committing_one_alone(self):
         with tempfile.TemporaryDirectory(prefix="mun-hook-") as tmp:
@@ -61,7 +61,7 @@ class HookEnvironmentTests(unittest.TestCase):
             before = state()
             environment = clean_environment()
             environment.update(GIT_DIR=str(sentinel / ".git"), GIT_INDEX_FILE=str(sentinel / ".git" / "index"))
-            run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_mundev.SourceTests", "tests.test_recipes",
+            run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_mundev.SourceTests", "tests.test_mundev.ShellLoopTests", "tests.test_recipes",
                                   "tests.test_shape_export"],
                                  cwd=ROOT, env=environment, capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr[-2000:])
@@ -113,7 +113,7 @@ class HookEnvironmentTests(unittest.TestCase):
             environment.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                                GIT_CONFIG_SYSTEM=str(hostile / "system.gitconfig"),
                                PATH=f"{machine}{os.pathsep}{environment.get('PATH', '')}")
-            run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_mundev.SourceTests", "tests.test_recipes",
+            run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_mundev.SourceTests", "tests.test_mundev.ShellLoopTests", "tests.test_recipes",
                                   "tests.test_shape_export"],
                                  cwd=ROOT, env=environment, capture_output=True, text=True)
             ran = sorted({line.split()[0] for line in log.read_text().splitlines()}) if log.exists() else []

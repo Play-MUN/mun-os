@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español**
 
-Juegos que se ejecutan desde una Game Card, y recetas para integrar uno. La
+Juegos que se ejecutan desde una tarjeta, y recetas para integrar uno. La
 construcción de la imagen compila los dos juegos de ejemplo contra las
 bibliotecas de la propia imagen y los deja en
 `.local/mun/builds/<name>/games/`, junto a la imagen, nunca dentro
@@ -14,6 +14,10 @@ bibliotecas de la propia imagen y los deja en
 - [`mun-gl-probe`](mun-gl-probe/README.md) (en inglés): SDL2, OpenGL y
   OpenAL, enlazado contra las bibliotecas de la imagen; una prueba del perfil
   `linux-arm64-gl-v0` y del acceso al contenido durante la partida.
+- [`front-display`](front-display/README.md) (en inglés): C11; un cliente de
+  referencia del contrato de la pantalla frontal (`mun-display/1`,
+  [docs/front-display.md](../docs/front-display.md), en inglés) y una muestra
+  que enseña su rampa de 16 niveles.
 
 - [`shape`](shape/README.es.md): dos paquetes de MUN Shape, `sea` y
   `paper`, dibujados y sintetizados por un script de aquí; el mismo contrato,

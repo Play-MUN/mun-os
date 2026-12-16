@@ -1,0 +1,21 @@
+# The console is offline by design (docs/architecture.md, Offline): before
+# systemd-networkd reads its files, the wired links are let come up by
+# themselves only if the player has allowed the console to connect
+# (/var/lib/mun-internet/allowed, mun-internet-switch@.service). Without
+# the answer they stay down, a cable in or not.
+[Unit]
+Description=MUN OS: the wired network only with the player's leave
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-networkd.service network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/mun-network internet-boot
+StateDirectory=mun-internet
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

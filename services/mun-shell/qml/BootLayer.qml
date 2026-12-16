@@ -1,12 +1,10 @@
 pragma ComponentBehavior: Bound
-// Bound: the Loader's component and the parts' delegate read `root`, this
-// file's id; the delegate takes its part as a required property.
+// Bound: the Loader's component reads `root`, this file's id.
 import QtQuick
 import MUN.Shell
 
-// The console turning on, once per boot: MUN's start-up, the console waking
-// in the dark (BootIntro draws it, part by part), over the start-up sound
-// (sounds/startup.wav, 13.05 s); and off.
+// The console turning on, once per boot: MUN's short intro (ShortIntro,
+// src/shortintro.h), 5 s over the start-up sound; and off.
 //
 // One clock, t, in seconds of the sound (BootClock, src/startupclock.h). While
 // the sound plays and can be trusted, t is what has been heard of it
@@ -24,20 +22,24 @@ import MUN.Shell
 // The system loads meanwhile. Once the card service and the launcher have
 // answered (`ready`), "A Skip" shows at the bottom right, and A (or Enter,
 // or Space) ends the start-up: the sound fades out in 0.1 s and Home comes
-// in. Until then no key does anything. When the picture has faded
-// (BootIntro's `faded`), Home comes in if the system is ready, while the
-// sound rings on; if it is not, the LED stays, breathing, until it is, or
-// kReady after the start whatever it does. powerOff() brings the black back
-// while the system shuts down.
+// in. Until then no key does anything. When the intro is over (its sound's
+// length, ShortIntro.end), Home comes in if the system is ready; if it is
+// not, the mark stays, still, until it is, or kReady after the start
+// whatever it does. powerOff() brings the black back while the system shuts
+// down.
 //
-// Before the start-up begins, the console is in standby: its LED lit, as
-// the picture the system shows before the shell runs has it (that picture is
-// this layer's first frame, made at build time: deploy/standby-frame.py), so
-// nothing changes on screen when the shell takes the display over.
+// The start-up's sound comes with the image, not with MUN OS's source
+// (SystemSounds reads it from a file: src/systemsounds.h). Without it there
+// is no intro: the screen stays black until the system is ready, or kReady
+// after the start, and Home comes in. The intro never holds the console
+// back beyond its own 5 s.
 //
-// Everything drawn (the parts, the waiting LED, the flash, the tube, the
-// hint) exists only while the layer is visible: once it has faded out, the
-// loader below lets it all go, images and textures with it, and powerOff()
+// Before the start-up begins the screen is black, as the intro begins (the
+// picture the system shows before the shell runs is this layer's first
+// frame, made at build time: deploy/standby-frame.py).
+//
+// The picture exists only while the layer is visible: once it has faded
+// out, the loader below lets it go, its frames with it, and powerOff()
 // brings it back for the black.
 Rectangle {
     id: root
@@ -45,8 +47,8 @@ Rectangle {
     property bool shown: true
     // Seconds into the start-up sound; below 0, nothing is lit yet.
     property real t: -1
-    // The start-up is on screen, its LED waits for the sound device before
-    // it, or waits for the system after it.
+    // The intro is on screen, waits for the sound device before it, or its
+    // mark waits for the system after it.
     readonly property bool playing: running || waiting || warming
     property bool running: false
     property bool waiting: false
@@ -55,10 +57,10 @@ Rectangle {
     // starts (on a board's HDMI display, about two seconds), and the
     // sound's first notes would be lost while the picture moved. main.cpp
     // opens the device as the shell starts, so this is usually over before
-    // the interface has loaded; otherwise the LED breathes in the dark.
-    // Played well, not just open (SystemSounds.playingFor()). While a device
-    // is expected (SystemSounds.expecting()) the start-up waits for it to
-    // come; once it has (opened at least once), for it to play well, up to
+    // the interface has loaded; otherwise the screen stays black. Played
+    // well, not just open (SystemSounds.playingFor()). While a device is
+    // expected (SystemSounds.expecting()) the start-up waits for it to come;
+    // once it has (opened at least once), for it to play well, up to
     // kWarm + kWarmLimit from then. Without a device, and none expected, it
     // does not wait; for one that is open but does not play well, up to
     // kWarmLimit.
@@ -67,17 +69,15 @@ Rectangle {
     property bool warming: false
     // When start() was called (the wall clock, in milliseconds).
     property double warmFrom: 0
-    // Standby: the console on, before its start-up begins (the layer shown
-    // at the first start of a boot, until the sound or the picture starts).
-    // The LED is lit from the first frame, as the picture the system shows
-    // before the shell runs has it (deploy/mun-standby, made from this
-    // frame), held 0.4 s, then breathing; it fades as the start-up begins.
-    property bool before: true
-    readonly property bool standby: shown && before && !leaving
     property bool leaving: false
+    // Standby: shown before the intro begins, the screen black (the
+    // standby frame's scene grabs it: deploy/standby.qml).
+    readonly property bool standby: shown && !leaving && !running && !waiting && t < 0
     property bool late: false
     readonly property bool ready: CardClient.readerAvailable && LaunchClient.available
     readonly property bool canSkip: playing && ready && !leaving
+    // The image carries the start-up's sound: there is an intro.
+    readonly property bool hasIntro: SystemSounds.has("startup")
     signal finished()
 
     readonly property int kReady: 20000
@@ -93,8 +93,12 @@ Rectangle {
         // Before soundReady() is asked: it counts its wait for an open
         // device from here, and from zero that wait would be over already.
         warmFrom = Date.now()
-        if (!ShellSettings.systemSounds) {
-            before = false
+        if (!hasIntro) {
+            // No intro: black until the system is ready.
+            waiting = true
+            if (ready)
+                leave()
+        } else if (!ShellSettings.systemSounds) {
             running = true
             clock.begin(false, 0)
         } else if (soundReady()) {
@@ -118,21 +122,21 @@ Rectangle {
         return Date.now() - warmFrom >= kWarmLimit
     }
     function begin() {
-        before = false
         running = true
         clock.begin(true, SystemSounds.recoveries())
         SystemSounds.play("startup")
     }
     function tick() {
         t = clock.tick(SystemSounds.heard("startup"), SystemSounds.recoveries())
-        if (t >= times.faded && running && !waiting && !leaving) {
-            if (ready || late)
+        if (t >= times.end && running && !waiting && !leaving) {
+            if (ready || late) {
                 leave()
-            else
+            } else {
+                // The mark stays, still, until the system is ready.
                 waiting = true
+                running = false
+            }
         }
-        if (waiting && t >= times.end + 1)
-            running = false   // the sound is over: only the LED's breath moves
     }
     function skip() {
         if (!canSkip)
@@ -142,7 +146,6 @@ Rectangle {
     }
     function leave() {
         leaving = true
-        before = false
         waiting = false
         warming = false
         running = false
@@ -192,7 +195,7 @@ Rectangle {
     Connections {
         target: SystemSounds
         // The sound started after the picture had gone on alone (a slow
-        // device): followed again while the screen is still black.
+        // device): followed again.
         function onStarted(name) {
             if (name === "startup" && root.running)
                 clock.started()
@@ -219,105 +222,30 @@ Rectangle {
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: 500; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.ease } }
 
-    // The start-up's times, from a part that never paints.
-    BootIntro { id: times; visible: false }
+    // The intro's length, from one that never paints.
+    ShortIntro { id: times; visible: false }
 
     Loader {
         anchors.fill: parent
         active: root.visible
         sourceComponent: Component {
             Item {
-                // The screen: its gradient and the picture on it shake
-                // together on the hit; the picture fades at the end. Parts
-                // paint over their own areas, in canvas coordinates.
-                Item {
-                    id: screen
-                    width: Theme.canvasWidth
-                    height: Theme.canvasHeight
-                    transform: Translate { x: background.shake.x; y: background.shake.y }
-
-                    BootIntro {
-                        id: background
-                        part: BootIntro.Screen
-                        t: root.t
-                        reduceMotion: ShellSettings.reduceMotion
-                        x: area.x; y: area.y; width: area.width; height: area.height
-                    }
-                    Item {
-                        anchors.fill: parent
-                        opacity: background.fade
-                        visible: opacity > 0 && root.t >= 0
-                        Repeater {
-                            model: [BootIntro.Silhouette, BootIntro.Engraving, BootIntro.Mark, BootIntro.Led]
-                            BootIntro {
-                                required property int modelData
-                                part: modelData
-                                t: root.t
-                                reduceMotion: ShellSettings.reduceMotion
-                                x: area.x; y: area.y; width: area.width; height: area.height
-                            }
-                        }
-                    }
-                    // The LED in standby (before the start-up: lit at once,
-                    // held, then breathing) or waiting for the system after
-                    // it (coming in from dark), breathing.
-                    BootIntro {
-                        id: waitingLed
-                        objectName: "standbyLed"
-                        part: BootIntro.Led
-                        opacity: root.waiting || root.standby ? 1 : 0
-                        visible: opacity > 0
-                        Behavior on opacity { NumberAnimation { duration: 600 } }
-                        // Lit at once (breath 1, not BootIntro's -1, which
-                        // draws the start-up's LED instead): set once, not
-                        // bound, as the two animations below write breath.
-                        // Both begin with a pause or from 0, so the first
-                        // frames show it whole.
-                        Component.onCompleted: breath = 1
-                        x: area.x; y: area.y; width: area.width; height: area.height
-                        // Two ways of breathing, never at once (standby ends
-                        // as the start-up begins, waiting comes after it):
-                        // animations aimed at breath, not two value sources
-                        // on one property.
-                        SequentialAnimation {
-                            running: root.standby
-                            PauseAnimation { duration: 400 }
-                            SequentialAnimation {
-                                loops: Animation.Infinite
-                                NumberAnimation { target: waitingLed; property: "breath"; from: 1; to: 0; duration: 1200; easing.type: Easing.InOutSine }
-                                NumberAnimation { target: waitingLed; property: "breath"; from: 0; to: 1; duration: 1200; easing.type: Easing.InOutSine }
-                            }
-                        }
-                        SequentialAnimation {
-                            running: root.waiting
-                            loops: Animation.Infinite
-                            NumberAnimation { target: waitingLed; property: "breath"; from: 0; to: 1; duration: 1200; easing.type: Easing.InOutSine }
-                            NumberAnimation { target: waitingLed; property: "breath"; from: 1; to: 0; duration: 1200; easing.type: Easing.InOutSine }
-                        }
-                    }
-                }
-                // The flash of the two hits.
-                Rectangle {
-                    anchors.fill: screen
-                    color: "#FFFFFF"
-                    opacity: background.flash
-                    visible: opacity > 0.002
-                }
-                // The tube's vignette over everything.
-                BootIntro {
-                    part: BootIntro.Tube
-                    x: area.x; y: area.y; width: area.width; height: area.height
+                ShortIntro {
+                    objectName: "shortIntro"
+                    anchors.fill: parent
+                    visible: root.hasIntro
+                    t: root.t
                 }
 
                 // A Skip, once the system is ready: as Home's key hints are.
                 Row {
                     objectName: "skipHint"
-                    anchors.right: screen.right
+                    anchors.right: parent.right
                     anchors.rightMargin: Theme.gutter
-                    anchors.bottom: screen.bottom
+                    anchors.bottom: parent.bottom
                     anchors.bottomMargin: 60
                     spacing: 12
-                    opacity: root.canSkip ? 1 : 0
+                    opacity: root.canSkip && root.hasIntro ? 1 : 0
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: 400; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.ease } }
                     Rectangle {

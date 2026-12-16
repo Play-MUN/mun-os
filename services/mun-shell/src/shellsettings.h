@@ -22,6 +22,7 @@
 #include <QSettings>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 #include <memory>
@@ -49,6 +50,15 @@ class ShellSettings : public QObject {
     // A game's own sounds on the menus: on (the default) or off. "System
     // sounds" off silences them too.
     Q_PROPERTY(bool gameSounds READ gameSounds WRITE setGameSounds NOTIFY changed)
+    // The welcome has been taken through (qml/stage/Welcome.qml): false at the
+    // console's first start and after a console reset, which removes this
+    // file; not a preference, so Settings' reset keeps it.
+    Q_PROPERTY(bool welcomed READ welcomed WRITE setWelcomed NOTIFY changed)
+    // The last game that got to start, for Home: { title, version, edition,
+    // key } (edition and key empty for a medium that is itself the game),
+    // or empty when there is none. Not a setting: it is kept in the same
+    // file so that it goes with it when the console is reset.
+    Q_PROPERTY(QVariantMap lastGame READ lastGame NOTIFY changed)
     // Hours without input on the console's menus before it turns itself off:
     // 0 (never), 1 (the default), 3 or 6. A game in progress does not count.
     Q_PROPERTY(int autoPowerOffHours READ autoPowerOffHours WRITE setAutoPowerOffHours NOTIFY changed)
@@ -58,6 +68,12 @@ class ShellSettings : public QObject {
     Q_PROPERTY(QString activeResolution READ activeResolution CONSTANT)
     Q_PROPERTY(QStringList resolutions READ resolutions CONSTANT)
     Q_PROPERTY(QString nativeResolution READ nativeResolution CONSTANT)
+    // The refresh rate in use and the ones offered at the size in use, in
+    // millihertz ("60000", "59940"); empty when the display says nothing.
+    Q_PROPERTY(QString activeRate READ activeRate CONSTANT)
+    Q_PROPERTY(QStringList refreshRates READ refreshRates CONSTANT)
+    // The size in use, the player's or Automatic's ("1920x1080").
+    Q_PROPERTY(QString currentResolution READ currentResolution CONSTANT)
     // The active resolution is new and waits for keepResolution().
     Q_PROPERTY(bool resolutionOnTrial READ resolutionOnTrial NOTIFY changed)
     // The colour range this start set: "auto", "full" or "limited".
@@ -90,10 +106,25 @@ public:
     bool reduceMotion() const { return m_reduceMotion; }
     void setReduceMotion(bool on);
     bool gameSounds() const { return m_gameSounds; }
+    bool welcomed() const { return m_welcomed; }
+    void setWelcomed(bool done);
+    QVariantMap lastGame() const { return m_lastGame; }
+    // Keeps `title` as the last game; nothing changes for a title that is
+    // empty or longer than a title may be. The other fields are cut to
+    // what they may hold.
+    // `session` is the session that says so: kept with the game, so that
+    // the same session is not noted again by a shell started later, when
+    // the console may no longer hold the game (sessionNoted()).
+    Q_INVOKABLE void rememberGame(const QString &title, const QString &version, const QString &edition, const QString &where,
+                                  const QString &session);
+    Q_INVOKABLE bool sessionNoted(const QString &session) const { return !session.isEmpty() && session == m_lastSession; }
     void setGameSounds(bool on);
     QString activeResolution() const;
     QStringList resolutions() const;
     QString nativeResolution() const;
+    QString activeRate() const;
+    QStringList refreshRates() const;
+    QString currentResolution() const;
     bool resolutionOnTrial() const { return m_resolutionOnTrial; }
     QString colourRange() const;
     QString resume() const;
@@ -109,6 +140,8 @@ public:
 
     // "auto" is kept at once; a mode is tried. Either restarts the shell.
     Q_INVOKABLE void changeResolution(const QString &resolution);
+    // A rate of refreshRates at the size in use, tried as a resolution is.
+    Q_INVOKABLE void changeRate(const QString &milliHz);
     // The mode on trial becomes the choice.
     Q_INVOKABLE void keepResolution();
     // Restarts with the choice before the trial.
@@ -139,6 +172,9 @@ private:
     QString m_shapeMode;
     bool m_reduceMotion = false;
     bool m_gameSounds = true;
+    bool m_welcomed = false;
+    QVariantMap m_lastGame;
+    QString m_lastSession;   // the session the last game was noted for
     bool m_resolutionOnTrial = false;
     bool m_restarting = false;
     QString m_lastError;

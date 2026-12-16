@@ -22,6 +22,15 @@ exit 0
 """
 
 
+# coreutils' timeout, which the console has and a host may lack (the macOS
+# 15 runners of CI): the limit is not what these tests check, so the command runs
+# as given, and the fake systemctl records it.
+FAKE_TIMEOUT = """#!/bin/sh
+shift
+exec "$@"
+"""
+
+
 class CleanupHelperTests(unittest.TestCase):
     def setUp(self):
         base = Path(tempfile.mkdtemp())
@@ -32,6 +41,9 @@ class CleanupHelperTests(unittest.TestCase):
         fake = bin_dir / "systemctl"
         fake.write_text(FAKE_SYSTEMCTL)
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        timeout = bin_dir / "timeout"
+        timeout.write_text(FAKE_TIMEOUT)
+        timeout.chmod(timeout.stat().st_mode | stat.S_IXUSR)
         self.log = base / "systemctl.log"
         self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", MUN_LAUNCH_ROOT=str(self.root),
                         FAKE_LOG=str(self.log), FAKE_LAUNCHD="inactive", FAKE_GAMES="")
@@ -62,6 +74,14 @@ class CleanupHelperTests(unittest.TestCase):
             self.assertFalse((dest / "game").exists(), "the staged copy is removed")
             self.assertTrue((dest / "session.json").exists(), "the record the next launcher reports from stays")
             self.assertEqual((dest / "work" / ".Sample" / "save" / "save-0000.sav").read_bytes(), b"slot")
+
+    def test_restore_releases_performance_before_home_unless_a_game_survived(self):
+        code, calls = self.run_helper("--restore-only", FAKE_GAMES="mun-game-running.service")
+        self.assertEqual(code, 0)
+        self.assertFalse(any("mun-performance" in x for x in calls))
+        code, calls = self.run_helper("--restore-only")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[-2:], ["stop mun-performance.service", "start --no-block mun-shell.service"])
 
     def test_with_a_launcher_running_the_shell_is_left_to_it(self):
         dest = self.session("slive")

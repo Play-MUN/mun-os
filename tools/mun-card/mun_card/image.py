@@ -16,8 +16,9 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from . import validate
 from .errors import CardError
@@ -275,12 +276,40 @@ def copy_content_tree(source: Path, content: Path) -> int:
     return count
 
 
+@dataclass(frozen=True)
+class CardSpec:
+    variant: str = "valid"
+    title: str = "MUN Test Card"
+    naming: str = "mun"
+    card_id: Optional[str] = None
+    version: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class GameFiles:
+    binary: Optional[Path] = None
+    directory: Optional[Path] = None
+    access: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Presentation:
+    cover: Optional[Path] = None
+    accent: Optional[str] = None
+    background: Optional[str] = None
+    # The game's menu: (id, label, icon or None) for each [menu.ID] table, in order.
+    menu: Tuple[Tuple[str, str, Optional[str]], ...] = ()
+    # The front display's API the game declares ([front_display] api), or None.
+    front_display: Optional[str] = None
+
+
 def populate(staging: Path, variant: str = "valid", title: str = "MUN Test Card",
              game_binary: Optional[Path] = None, content_dir: Optional[Path] = None,
              access: Optional[str] = None, cover: Optional[Path] = None,
              accent: Optional[str] = None, background: Optional[str] = None,
              saves: Optional[Dict[str, object]] = None, naming: str = "mun",
-             card_id: Optional[str] = None, version: Optional[str] = None) -> None:
+             card_id: Optional[str] = None, version: Optional[str] = None,
+             menu: Tuple[Tuple[str, str, Optional[str]], ...] = ()) -> None:
     """Write the staging tree for a variant. `staging` must be empty.
 
     `content_dir` (game-gl only) copies a data tree into content/ and
@@ -292,7 +321,16 @@ def populate(staging: Path, variant: str = "valid", title: str = "MUN Test Card"
     (docs/saves.md). `naming` picks the card's names (docs/game-cards.md): "mun" writes
     mun.toml, "earlier" writes neptune.toml, as cards made before it.
     `card_id` and `version` replace the variant's card.id and
-    content.version; they are checked by the console's own rules first."""
+    content.version; they are checked by the console's own rules first.
+    `menu` writes the game's menu, a [menu.ID] table for each entry."""
+    stage_card(staging, CardSpec(variant, title, naming, card_id, version),
+               GameFiles(game_binary, content_dir, access), Presentation(cover, accent, background, tuple(menu)), saves)
+
+
+def stage_card(staging: Path, spec: CardSpec, game: GameFiles = GameFiles(),
+               presentation: Presentation = Presentation(), saves: Optional[Dict[str, object]] = None) -> None:
+    """Populate an empty staging directory. Apply overrides after the variant's defaults."""
+    variant, naming, title = spec.variant, spec.naming, spec.title
     if naming not in MANIFEST_NAMES:
         raise CardError("naming_unknown", f"Generación de nombres desconocida: {naming}", ", ".join(MANIFEST_NAMES))
     if variant not in VARIANTS:
@@ -312,6 +350,46 @@ def populate(staging: Path, variant: str = "valid", title: str = "MUN Test Card"
 
     if variant == "missing-manifest":
         return
+    manifest = _apply_variant(staging, manifest, spec, game)
+    cover = presentation.cover
+    if cover is not None:
+        data = Path(cover).read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise CardError("cover_invalid", "La portada debe ser un PNG", str(cover))
+        (staging / "cover.png").write_bytes(data)
+    if saves:
+        manifest = _with_saves(manifest, saves)
+    manifest = _with_identity(manifest, spec)
+    accent, background = presentation.accent, presentation.background
+    if accent or background:
+        lines = ["", "[presentation]"]
+        if accent:
+            lines.append(f'accent = "{accent}"')
+        if background:
+            lines.append(f'background = "{background}"')
+        manifest = manifest.rstrip("\n") + "\n" + "\n".join(lines) + "\n"
+    manifest = _with_menu(manifest, presentation.menu)
+    if presentation.front_display:
+        manifest = manifest.rstrip("\n") + f'\n\n[front_display]\napi = "{presentation.front_display}"\n'
+    (staging / MANIFEST_NAMES[naming]).write_text(manifest, encoding="utf-8")
+    if variant == "ambiguous-manifest":
+        # The other generation's name too, with the same text: still refused.
+        other = next(name for key, name in MANIFEST_NAMES.items() if key != naming)
+        (staging / other).write_text(manifest, encoding="utf-8")
+
+
+def _with_menu(manifest: str, menu: Tuple[Tuple[str, str, Optional[str]], ...]) -> str:
+    """A [menu.ID] table for each entry, its label quoted as the manifest's reader unquotes it."""
+    lines = []
+    for entry_id, label, icon in menu:
+        quoted = label.replace("\\", "\\\\").replace('"', '\\"')
+        lines += ["", f"[menu.{entry_id}]", f'label = "{quoted}"'] + ([f'icon = "{icon}"'] if icon else [])
+    return manifest.rstrip("\n") + "\n" + "\n".join(lines) + "\n" if lines else manifest
+
+
+def _apply_variant(staging: Path, manifest: str, spec: CardSpec, game: GameFiles) -> str:
+    content = staging / "content"
+    variant, title, game_binary = spec.variant, spec.title, game.binary
     if variant == "bad-toml":
         manifest = manifest.replace('title = "', 'title = "MUN Test Card\n[broken')
     elif variant == "missing-fields":
@@ -335,32 +413,8 @@ def populate(staging: Path, variant: str = "valid", title: str = "MUN Test Card"
         write_cover(staging / "cover.png", 2048, 2048)
     elif variant == "cover-near-limit":
         write_noise_cover(staging / "cover.png", 590)   # ~1,045,000 bytes: incompressible, under COVER_MAX_BYTES
-    elif variant == "full" and game_binary is not None:
-        # A full *game* card: the save path meets ENOSPC on the first write.
-        shutil.copyfile(game_binary, content / "mun-collect")
-        os.chmod(content / "mun-collect", 0o755)
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     'kind = "game"\nentry = "content/mun-collect"')
-                            .replace('id = "mun.testcard"', 'id = "mun.collect"')
-                            .replace('title = "MUN Test Card"', 'title = "MUN Collect"'))
-        with open(content / "filler.bin", "wb") as filler:
-            chunk = b"MUN-FILLER-" * 93 + b"\n"
-            remaining = FULL_FILLER_BYTES - (content / "mun-collect").stat().st_size
-            while remaining > 0:
-                filler.write(chunk[:remaining])
-                remaining -= len(chunk)
     elif variant == "full":
-        # Sized for the 64 MiB image with 1 KiB blocks: what the valid variant
-        # leaves free minus a few blocks. Root (the card service) may use the
-        # reserved blocks too, so the filler must leave almost nothing.
-        # Non-zero bytes on purpose: mke2fs -d turns all-zero blocks into holes,
-        # which would allocate nothing.
-        with open(content / "filler.bin", "wb") as filler:
-            chunk = b"MUN-FILLER-" * 93 + b"\n"          # 1024 bytes
-            remaining = FULL_FILLER_BYTES
-            while remaining > 0:
-                filler.write(chunk[:remaining])
-                remaining -= len(chunk)
+        manifest = _full_card(content, manifest, game_binary)
     elif variant == "cover-not-png":
         (staging / "cover.png").write_bytes(b"GIF89a not a png")
     elif variant == "game-without-entry":
@@ -375,73 +429,91 @@ def populate(staging: Path, variant: str = "valid", title: str = "MUN Test Card"
                             .replace('id = "mun.testcard"', 'id = "mun.collect"')
                             .replace(f'title = "{title}"', f'title = "{title if title != "MUN Test Card" else "MUN Collect"}"'))
     elif variant == "game-gl":
-        if game_binary is None or not Path(game_binary).is_file():
-            raise CardError("game_binary_missing", "La variante game-gl necesita --game <ejecutable>")
-        name = Path(game_binary).name
-        if content_dir is not None:
-            # The entry is content/<name>. An installed game's directory often
-            # holds its own engine under that very name: copying the tree over
-            # the chosen executable would silently package the wrong program,
-            # so a data tree that claims the entry's path is refused.
-            clash = Path(content_dir) / name
-            if clash.exists() or clash.is_symlink():
-                kind = "una carpeta" if clash.is_dir() and not clash.is_symlink() else "un archivo"
-                raise CardError("content_entry_conflict",
-                                f"El contenido ya tiene {kind} llamado {name}, el nombre del ejecutable elegido",
-                                f"{clash}: renómbralo o exclúyelo del directorio de contenido")
-            copy_content_tree(Path(content_dir), content)
-            access = access or "mount"
-        shutil.copyfile(game_binary, content / name)
-        os.chmod(content / name, 0o755)
-        if sha256_file(content / name) != sha256_file(Path(game_binary)):
-            raise CardError("entry_mismatch", "La entrada empaquetada no coincide con el ejecutable elegido", name)
-        access_line = f'\naccess = "{access}"' if access else ""
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     f'kind = "game"\nentry = "content/{name}"{access_line}')
-                            .replace('profile = "linux-arm64-v0"', 'profile = "linux-arm64-gl-v0"')
-                            .replace('id = "mun.testcard"', f'id = "mun.{name.replace("-", "").lower()}"')
-                            .replace(f'title = "{title}"', f'title = "{title if title != "MUN Test Card" else name}"'))
+        manifest = _gl_card(content, manifest, title, game)
     elif variant == "game-bad-entry":
         (content / "not-a-binary").write_text("this is text, not an ELF executable\n", encoding="utf-8")
         manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
                                      'kind = "game"\nentry = "content/not-a-binary"')
                             .replace('id = "mun.testcard"', 'id = "mun.badentry"'))
-    if cover is not None:
-        data = Path(cover).read_bytes()
-        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise CardError("cover_invalid", "La portada debe ser un PNG", str(cover))
-        (staging / "cover.png").write_bytes(data)
-    if saves:
-        def toml_list(values):
-            return "[" + ", ".join(f'"{value}"' for value in values) + "]"
-        extra = (f'directory = "{saves["directory"]}"\n'
-                 f'units = {toml_list(saves["units"])}\n'
-                 f'checks = {toml_list(saves["checks"])}\n'
-                 f'max_bytes = {int(saves["max_bytes"])}\n')
-        old_saves = 'location = "saves"     # reserved for future save data; empty in v0\n'
-        assert old_saves in manifest
-        manifest = manifest.replace(old_saves, 'location = "saves"\n' + extra, 1)
+    return manifest
+
+
+def _full_card(content: Path, manifest: str, game_binary: Optional[Path]) -> str:
+    remaining = FULL_FILLER_BYTES
+    if game_binary is not None:
+        # A full *game* card: the save path meets ENOSPC on the first write.
+        shutil.copyfile(game_binary, content / "mun-collect")
+        os.chmod(content / "mun-collect", 0o755)
+        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
+                                     'kind = "game"\nentry = "content/mun-collect"')
+                            .replace('id = "mun.testcard"', 'id = "mun.collect"')
+                            .replace('title = "MUN Test Card"', 'title = "MUN Collect"'))
+        remaining -= (content / "mun-collect").stat().st_size
+    # Non-zero data keeps mke2fs -d from creating holes. The 64 MiB
+    # fixture must leave less than 16 KiB, even for the card service.
+    with open(content / "filler.bin", "wb") as filler:
+        chunk = b"MUN-FILLER-" * 93 + b"\n"
+        while remaining > 0:
+            filler.write(chunk[:remaining])
+            remaining -= len(chunk)
+    return manifest
+
+
+def _gl_card(content: Path, manifest: str, title: str, game: GameFiles) -> str:
+    game_binary, content_dir, access = game.binary, game.directory, game.access
+    if game_binary is None or not Path(game_binary).is_file():
+        raise CardError("game_binary_missing", "La variante game-gl necesita --game <ejecutable>")
+    name = Path(game_binary).name
+    if content_dir is not None:
+        # The entry is content/<name>. An installed game's directory often
+        # holds its own engine under that very name: copying the tree over
+        # the chosen executable would silently package the wrong program,
+        # so a data tree that claims the entry's path is refused.
+        clash = Path(content_dir) / name
+        if clash.exists() or clash.is_symlink():
+            kind = "una carpeta" if clash.is_dir() and not clash.is_symlink() else "un archivo"
+            raise CardError("content_entry_conflict",
+                            f"El contenido ya tiene {kind} llamado {name}, el nombre del ejecutable elegido",
+                            f"{clash}: renómbralo o exclúyelo del directorio de contenido")
+        copy_content_tree(Path(content_dir), content)
+        access = access or "mount"
+    shutil.copyfile(game_binary, content / name)
+    os.chmod(content / name, 0o755)
+    if sha256_file(content / name) != sha256_file(Path(game_binary)):
+        raise CardError("entry_mismatch", "La entrada empaquetada no coincide con el ejecutable elegido", name)
+    access_line = f'\naccess = "{access}"' if access else ""
+    manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
+                                 f'kind = "game"\nentry = "content/{name}"{access_line}')
+                        .replace('profile = "linux-arm64-v0"', 'profile = "linux-arm64-gl-v0"')
+                        .replace('id = "mun.testcard"', f'id = "mun.{name.replace("-", "").lower()}"')
+                        .replace(f'title = "{title}"', f'title = "{title if title != "MUN Test Card" else name}"'))
+    return manifest
+
+
+def _with_saves(manifest: str, saves: Dict[str, object]) -> str:
+    def toml_list(values):
+        return "[" + ", ".join(f'"{value}"' for value in values) + "]"
+    extra = (f'directory = "{saves["directory"]}"\n'
+             f'units = {toml_list(saves["units"])}\n'
+             f'checks = {toml_list(saves["checks"])}\n'
+             f'max_bytes = {int(saves["max_bytes"])}\n')
+    old_saves = 'location = "saves"     # reserved for future save data; empty in v0\n'
+    assert old_saves in manifest
+    manifest = manifest.replace(old_saves, 'location = "saves"\n' + extra, 1)
+    return manifest
+
+
+def _with_identity(manifest: str, spec: CardSpec) -> str:
+    card_id, version = spec.card_id, spec.version
     if card_id is not None:
         if not validate.ID_PATTERN.fullmatch(card_id):
             raise CardError("id_invalid", "El identificador de la tarjeta no es válido",
                             "3-64 caracteres: minúsculas, dígitos, punto, guion o guion bajo")
         manifest = re.sub(r'(?m)^id = "[^"]*"$', f'id = "{card_id}"', manifest, count=1)
     if version is not None:
-        if not validate.VERSION_PATTERN.fullmatch(version):
-            raise CardError("version_invalid", "La versión del contenido no tiene un formato válido", version)
+        validate.check_version(version)
         manifest = re.sub(r'(?m)^version = "[^"]*"$', f'version = "{version}"', manifest, count=1)
-    if accent or background:
-        lines = ["", "[presentation]"]
-        if accent:
-            lines.append(f'accent = "{accent}"')
-        if background:
-            lines.append(f'background = "{background}"')
-        manifest = manifest.rstrip("\n") + "\n" + "\n".join(lines) + "\n"
-    (staging / MANIFEST_NAMES[naming]).write_text(manifest, encoding="utf-8")
-    if variant == "ambiguous-manifest":
-        # The other generation's name too, with the same text: still refused.
-        other = next(name for key, name in MANIFEST_NAMES.items() if key != naming)
-        (staging / other).write_text(manifest, encoding="utf-8")
+    return manifest
 
 
 FULL_FILLER_BYTES = 57290000   # what mke2fs -d still accepts on the 64 MiB image; fill_to_capacity() takes the rest

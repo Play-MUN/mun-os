@@ -110,6 +110,16 @@ bool drawsOnCard0()
            qEnvironmentVariableIntValue("QT_QPA_FB_DRM") != 0;
 }
 
+// Qt needs a display to start at all: on DRM through the framebuffer
+// platform, and on a board's GPU through eglfs, which ends the process
+// («Cannot create window: no screens available») when no output is
+// connected. Without the wait the unit started it again and again, each
+// start taking the boot's start-up with it.
+bool needsDisplay()
+{
+    return drawsOnCard0() || qEnvironmentVariable("QT_QPA_PLATFORM").startsWith(QStringLiteral("eglfs"));
+}
+
 // card0, opened for reading what it reports; closed again before Qt opens
 // it, so the shell never holds the display's master role.
 class Card0
@@ -447,6 +457,28 @@ std::optional<Cap> cap()
     return parsed;
 }
 
+// What the board lets the player choose: MUN_DISPLAY_OFFER, a size and a
+// rate ("2560x1440@60": up to that size, each size only where the display
+// lists it at that rate). Without it, the cap for Automatic bounds the sizes
+// offered, at whatever rate the display lists them.
+struct Offer {
+    std::optional<Cap> limit;
+    bool atRate = false;   // each size must be listed at limit->hz
+};
+
+Offer offer()
+{
+    if (qEnvironmentVariableIsSet("MUN_DISPLAY_OFFER")) {
+        const QByteArray value = qgetenv("MUN_DISPLAY_OFFER");
+        const std::optional<Cap> parsed = parseCap(std::string_view(value.constData(), size_t(value.size())));
+        if (parsed)
+            return {parsed, true};
+        qWarning("mun-shell: display: MUN_DISPLAY_OFFER \"%s\" is not WIDTHxHEIGHT@HZ; the cap for Automatic bounds what is offered",
+                 value.constData());
+    }
+    return {cap(), false};
+}
+
 QString pickNote(Pick pick, const Cap &limit)
 {
     const QString capText = QStringLiteral("%1x%2@%3").arg(limit.width).arg(limit.height).arg(limit.hz);
@@ -522,7 +554,7 @@ int capLink()
 
 bool awaitDisplay()
 {
-    if (!drawsOnCard0())
+    if (!needsDisplay())
         return true;
     const int seconds = waitSeconds();
     QElapsedTimer waited;
@@ -582,6 +614,15 @@ void prepare(QSettings &settings)
         return;
     }
 
+    // A choice is a size, or a size and a rate in millihertz:
+    // "1920x1080@50000". The rate goes with the size it was chosen for.
+    auto sizeOf = [](const QString &value) { return value.section(QLatin1Char('@'), 0, 0); };
+    auto rateOf = [](const QString &value) {
+        const QString rate = value.section(QLatin1Char('@'), 1, 1);
+        bool ok = false;
+        const uint parsed = rate.toUInt(&ok);
+        return ok && parsed >= 1000 && parsed <= 1000000 ? rate : QString();
+    };
     const QString stored = settings.value(kResolutionKey).toString();
     // The trial is used once: gone from the file before Qt opens the display.
     // If it cannot be removed, it is not used, or every start would try it.
@@ -619,16 +660,26 @@ void prepare(QSettings &settings)
     }
     if (!result.connector.isEmpty()) {
         result.preferred = sizes.value(0);
+        // What the board offers (offer()): no size above its limit, and,
+        // where it names a rate, only sizes the display lists at that rate.
+        const Offer allowed = offer();
         for (const QString &mode : kModes) {
-            if (isVirtual || sizes.contains(mode))
-                result.offered << mode;
+            const QStringList parts = mode.split(QLatin1Char('x'));
+            const int width = parts[0].toInt(), height = parts[1].toInt();
+            if (!(isVirtual || sizes.contains(mode)) || !withinCap(width, height, allowed.limit))
+                continue;
+            if (allowed.atRate && !isVirtual && !listedAtRate(timings, width, height, allowed.limit->hz))
+                continue;
+            result.offered << mode;
         }
     }
-    if (result.offered.contains(trial) && trial != stored) {
-        result.active = trial;
+    if (result.offered.contains(sizeOf(trial)) && trial != stored) {
+        result.active = sizeOf(trial);
+        result.rate = rateOf(trial);
         result.trial = true;
-    } else if (result.offered.contains(stored)) {
-        result.active = stored;
+    } else if (result.offered.contains(sizeOf(stored))) {
+        result.active = sizeOf(stored);
+        result.rate = rateOf(stored);
     }
 
     // What Qt is asked for: the player's mode, by size when the display
@@ -641,6 +692,30 @@ void prepare(QSettings &settings)
         mode = sizes.contains(result.active) ? result.active : kModelines.value(result.active);
         const QStringList parts = result.active.split(QLatin1Char('x'));
         size = QSize(parts[0].toInt(), parts[1].toInt());
+        // The player's size is asked for as one mode's own modeline when the
+        // rate is known: by size alone Qt takes the first mode of the size,
+        // whatever its rate. The rate is the player's, or the board's (its
+        // offer's, else its cap's), 60.000 Hz before 59.940.
+        std::optional<size_t> index;
+        if (!result.rate.isEmpty()) {
+            index = modeAtRate(timings, size.width(), size.height(), result.rate.toUInt());
+            if (!index) {
+                qWarning("mun-shell: display: %s lists no %s at %s mHz any more; the board's rate applies",
+                         g_display ? g_display->connector.c_str() : "the display", qPrintable(result.active),
+                         qPrintable(result.rate));
+                result.rate.clear();
+            }
+        }
+        if (!index) {
+            const Offer allowed = offer();
+            if (allowed.limit)
+                index = listedAtRate(timings, size.width(), size.height(), allowed.limit->hz);
+        }
+        const std::optional<std::string> line = index ? modeline(timings[*index]) : std::nullopt;
+        if (line) {
+            mode = text(*line);
+            g_requested = timings[*index];
+        }
         result.requested = result.active + (result.trial ? QStringLiteral(" (the player's choice, on trial)")
                                                         : QStringLiteral(" (the player's choice)"));
     } else if (const std::optional<Cap> limit = cap(); limit && !result.connector.isEmpty()) {
@@ -680,6 +755,33 @@ void prepare(QSettings &settings)
         QFile::remove(runtime + QStringLiteral("/kms.json"));
         if (!scaleGiven)
             scaleToFramebuffer();
+    }
+    // The size and rate in use, and the rates offered at that size.
+    if (g_requested) {
+        result.currentSize = QStringLiteral("%1x%2").arg(g_requested->hdisplay).arg(g_requested->vdisplay);
+        result.currentRate = QString::number(refreshMilliHz(*g_requested));
+    } else {
+        // By size, or the display's own mode: the first listed of that size,
+        // or the preferred one, is what Qt takes.
+        const Timing *taken = nullptr;
+        for (const Timing &timing : timings) {
+            if (timing.flags & kFlagInterlace)
+                continue;
+            const QString size = QStringLiteral("%1x%2").arg(timing.hdisplay).arg(timing.vdisplay);
+            if (result.active != QStringLiteral("auto") ? size == result.active : timing.preferred) {
+                taken = &timing;
+                break;
+            }
+        }
+        if (taken) {
+            result.currentSize = QStringLiteral("%1x%2").arg(taken->hdisplay).arg(taken->vdisplay);
+            result.currentRate = QString::number(refreshMilliHz(*taken));
+        }
+    }
+    if (!result.currentSize.isEmpty()) {
+        const QStringList parts = result.currentSize.split(QLatin1Char('x'));
+        for (std::uint32_t rate : ratesAt(timings, parts[0].toInt(), parts[1].toInt(), cap()))
+            result.rates << QString::number(rate);
     }
     g_plan = result;
 }

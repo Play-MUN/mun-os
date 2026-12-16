@@ -2,17 +2,15 @@
 
 **English** · [Español](es/mun-dev.md)
 
-MUN Dev is the board MUN™ OS is developed on when a virtual console is not
-enough: a Radxa Dragon Q6A (Qualcomm QCS6490, Adreno 643 graphics), with a
-display on HDMI, a keyboard, wired network and its microSD slot standing in
-for a card reader. The `q6a-dev` profile of the image build makes MUN OS
-for it.
+MUN Dev is how MUN™ OS is developed on real hardware when a virtual console
+is not enough: the Radxa Dragon Q6A (Qualcomm QCS6490, Adreno 643 graphics),
+the board MUN is built on, with a display on HDMI, a controller, wired
+network and its microSD slot. The `q6a-dev` profile of the image build makes
+MUN OS for it.
 
-**It is not MUN.** The console is being designed around another board, the
-Radxa Dragon Q8B, which nothing here has run on or says anything about. The
-image says what it is (`environment = "radxa-dragon-q6a"`, `release =
-false`), the board's microSD slot is not the console's reader, and nothing
-on this page is a hardware qualification. The profile is experimental: it
+**It is not the console yet.** The image says what it is (`environment =
+"radxa-dragon-q6a"`, `release = false`), the assembled console has its own
+parts and enclosure, and nothing on this page is a hardware qualification. The profile is experimental: it
 exists so that the system meets a real GPU, a real display, real sound and
 a real card, and it changes as that work does.
 
@@ -23,7 +21,8 @@ a real card, and it changes as that work does.
   you build the image yourself.
 - **No downloadable image.** A preview release carries the QEMU image only.
   This profile installs packages that Debian does not have (the board's
-  kernel, its GPU and audio DSP firmware, its audio topology:
+  kernel, its GPU and audio DSP firmware, its audio topology, its radio's
+  firmware and driver source:
   [`pinned-packages.json`](../os/mkosi/mkosi.profiles/q6a-dev/pinned-packages.json)
   names each with its source), some of it firmware that states no licence of
   its own, and `./mun dev sources` does not gather their source
@@ -50,7 +49,7 @@ xz -dc mun-os-<version>-radxa-dragon-q6a.img.xz | sudo dd of=/dev/DEVICE bs=4M c
 
 We write the eMMC from the vendor's system started from a microSD card, and
 read it back against the image. The board's firmware must start the eMMC
-before the slot for a card in the slot to be read as a Game Card and not
+before the slot for a card in the slot to be read by the console and not
 booted. The board we use has firmware 6.0.251230 in its SPI flash, as it
 came; we have not updated it. The profile boots through a plain boot entry
 rather than a unified kernel image because a report about a later firmware
@@ -58,8 +57,9 @@ rather than a unified kernel image because a report about a later firmware
 either on this board.
 
 The image carries no SSH key: add yours to `/root/.ssh/authorized_keys` on
-the installed system. The wired network takes an address by DHCP, and SSH
-accepts keys only.
+the installed system. The wired network takes an address by DHCP, and its
+names through the DNS servers of the same answer (`systemd-resolved`, so
+the clock's time server is found); SSH accepts keys only.
 
 ## What the profile does differently
 
@@ -96,8 +96,8 @@ accepts keys only.
   reach Linux has its link reset once.
   No saved mixer state is restored: on this board that restore turned the
   route to HDMI off.
-- **Game Cards.** A card image written whole to a microSD card is a Game
-  Card in the board's slot (`MUN_CARDD_SLOTS`,
+- **Cards.** A card image written whole to a microSD card is read as a
+  card in the board's slot (`MUN_CARDD_SLOTS`,
   [card service](../services/mun-cardd/README.md)).
 - **Network.** The wired link keeps out of the PCIe power states L1.1 and
   L1.2. It can still go down: see *Known limits*.
@@ -123,7 +123,7 @@ page's release is made from.
 | The candidate's image installed whole, and a walk on it | Checked on 16 November 2026: build `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) installed whole on the eMMC and read back; start-up (picture and sound), Reef on Home, a card put in and pulled while running, safe removal, playing MUN Collect and coming back, a save written to the card, power-off from the menu. A change of resolution and a save read back after a new insertion were not part of that walk |
 | A start with no sound device | Pending on the board; the shell's own checks cover it |
 | Displays | A 1080p monitor, a 3440x1440 monitor (the shell at 1080p) and a television, all on HDMI |
-| Controllers | One pad, a GameSir Nova Lite over Bluetooth, drove the menus on this board with an earlier laboratory image, Bluetooth set up by hand. The profile sets up no Bluetooth, and no controller has been tried with the candidate |
+| Controllers | One pad, a GameSir Nova Lite over Bluetooth, drove the menus on this board with an earlier laboratory image, Bluetooth set up by hand. On this branch Settings › Controllers pairs them ([`services/mun-bluetooth`](../services/mun-bluetooth/README.md)): in December 2026 a DualShock 4-type pad, paired there on build `20261213T193241Z-a1478649703b` with this branch's Bluetooth files installed by hand, came back by itself about 14 s after a cold power-on and sent a report every 9 ms (median; 26 ms at most over 150 s). One pad of one kind, on one board |
 
 ## Known limits
 
@@ -140,7 +140,10 @@ page's release is made from.
   remains undetermined. The console goes on: cards, games and saves work.
 - The board has no clock battery: without a time server its clock starts
   from an old time at every boot.
-- Sound is HDMI only. No Wi-Fi, no Bluetooth setup.
+- Sound is HDMI only. The radio's driver and firmware are in the image, and
+  Wi-Fi joins networks from Settings › Network, and Bluetooth
+  controllers pair from Settings › Controllers; on this board each has been
+  checked with one network and one pad, no more.
 - Power cuts have been survived, not studied: nothing here establishes
   what a card or the system disk holds after one.
 - Figures measured here say nothing about the console's board.

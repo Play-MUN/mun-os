@@ -140,6 +140,25 @@ class CompositionTests(unittest.TestCase):
             self.assertIn(f"enable {unit}", preset)
         self.assertIn("disable getty@.service", preset)
 
+    def test_nothing_connects_until_the_player_allows_it(self):
+        # services/mun-network: the cable's link is left down, and the
+        # player's answer is put in place at every start before networkd.
+        network = MKOSI / "mkosi.extra" / "usr" / "lib" / "systemd" / "network"
+        self.assertRegex((network / "20-mun-wired.network").read_text(), r"(?m)^ActivationPolicy=manual$")
+        preset = (MKOSI / "mkosi.extra" / "usr" / "lib" / "systemd" / "system-preset" / "10-mun.preset").read_text()
+        self.assertRegex(preset, r"(?m)^enable mun-internet\.service$")
+        unit = (ROOT / "services" / "mun-network" / "deploy" / "mun-internet.service").read_text()
+        self.assertRegex(unit, r"(?m)^Before=.*systemd-networkd\.service")
+        # The board's laboratory keeps the link-local address alone, and the
+        # player's runtime drop-in, read after it, turns DHCP on.
+        lab = (QEMU_DEV.parent.parent / "q6a-dev" / "extra" / "usr" / "lib" / "systemd" / "network"
+               / "20-mun-wired.network.d" / "40-mun-lab.conf").read_text()
+        for line in ("DHCP=no", "IPv6AcceptRA=no", "LinkLocalAddressing=ipv6"):
+            self.assertRegex(lab, rf"(?m)^{line}$")
+        helper = (ROOT / "services" / "mun-network" / "network.py").read_text()
+        runtime = re.search(r'"20-mun-wired\.network\.d" / "([^"]+)"', helper).group(1)
+        self.assertGreater(runtime, "40-mun-lab.conf")
+
     def test_the_lab_image_resolves_its_own_name(self):
         hostname = re.search(r"(?m)^Hostname=(\S+)$", QEMU_DEV.read_text()).group(1)
         hosts = (QEMU_DEV.parent / "extra" / "etc" / "hosts").read_text()
@@ -197,6 +216,53 @@ class CompositionTests(unittest.TestCase):
                      *ROOT.glob("services/*/deploy/*.sh"), ROOT / "mun"]:
             if path.suffix in (".sh", ".py", ".chroot", "") and path.is_file():
                 self.assertTrue(path.stat().st_mode & stat.S_IXUSR, f"{path.relative_to(ROOT)} is not executable")
+
+
+class FrontDisplayDeployTests(unittest.TestCase):
+    """services/mun-displayd/deploy: the front display's service in the image (its README, State)."""
+
+    DEPLOY = ROOT / "services" / "mun-displayd" / "deploy"
+
+    def test_it_starts_only_with_the_panels_device_and_reaches_nothing_else(self):
+        unit = (self.DEPLOY / "mun-displayd.service").read_text()
+        self.assertRegex(unit, r"(?m)^ConditionPathExists=/dev/spidev12\.0$")
+        self.assertRegex(unit, r"(?m)^User=mun-display$")
+        self.assertRegex(unit, r"(?m)^CapabilityBoundingSet=$")
+        self.assertRegex(unit, r"(?m)^DevicePolicy=closed$")
+        self.assertEqual(re.findall(r"(?m)^DeviceAllow=(.*)$", unit), ["/dev/spidev12.0 rw"])
+        self.assertRegex(unit, r"(?m)^RestrictAddressFamilies=AF_UNIX$")
+        # The player's Off for this boot lives in the runtime directory (displayd.py, --run): kept across a restart.
+        self.assertRegex(unit, r"(?m)^RuntimeDirectoryPreserve=yes$")
+        rule = (self.DEPLOY / "70-mun-display.rules").read_text()
+        self.assertIn('KERNEL=="spidev12.0", GROUP="mun-display", MODE="0660"', rule)
+        # Started by the device once it is ready (systemd.device, SYSTEMD_WANTS), not only at boot: a start that
+        # came before the device, or before its group, does not leave the console without its panel.
+        self.assertIn('TAG+="systemd", ENV{SYSTEMD_WANTS}+="mun-displayd.service"', rule)
+
+    def test_its_socket_is_where_the_launcher_and_the_shell_look_for_it(self):
+        unit = (self.DEPLOY / "mun-displayd.service").read_text()
+        made = re.search(r"--socket (\S+)", unit).group(1)
+        link = re.search(r"(?m)^L (\S+) - - - - (\S+)$", (self.DEPLOY / "tmpfiles.conf").read_text())
+        self.assertEqual(link.group(2), made)
+        launcher = (ROOT / "services" / "mun-launchd" / "front_display.py").read_text()
+        shell = (ROOT / "services" / "mun-shell" / "src" / "frontdisplay.cpp").read_text()
+        self.assertIn('SOCKET = "%s"' % link.group(1), launcher)
+        # The sessions' sockets the launcher takes are the ones the service makes in its runtime directory.
+        self.assertIn('SESSIONS = "%s/sessions"' % re.search(r"--run (\S+)", unit).group(1), launcher)
+        self.assertIn('QStringLiteral("%s")' % link.group(1), shell)
+        self.assertRegex((ROOT / "services" / "mun-shell" / "deploy" / "mun-shell.service").read_text(),
+                         r"(?m)^SupplementaryGroups=.*\bmun-display\b")
+        self.assertIn("m mun-shell mun-display", (ROOT / "services" / "mun-shell" / "deploy" / "sysusers.conf").read_text())
+
+    def test_the_image_stages_every_module_it_imports_and_enables_it(self):
+        service = ROOT / "services" / "mun-displayd"
+        own = {path.stem for path in service.glob("*.py")} - {"displayd"}   # displayd.py is installed apart
+        stage = (self.DEPLOY / "stage.sh").read_text()
+        staged = set(re.search(r'MODULES="([^"]*)"', stage).group(1).replace(".py", "").split())
+        self.assertEqual(staged, own, "every module of the service is staged")
+        self.assertIn('"$MUN/services/mun-displayd/deploy/stage.sh"', (MKOSI / "mkosi.build.chroot").read_text())
+        preset = (MKOSI / "mkosi.extra" / "usr" / "lib" / "systemd" / "system-preset" / "10-mun.preset").read_text()
+        self.assertRegex(preset, r"(?m)^enable mun-displayd\.service$")
 
 
 class ShellTests(unittest.TestCase):
@@ -318,7 +384,8 @@ class ShellTests(unittest.TestCase):
         menus = {"move", "enter", "back"}
         events = {"launch", "game_return", "shape_exit", "eject", "shutdown", "success", "warning", "error",
                   "controller_connect", "controller_disconnect"}
-        self.assertEqual({p.stem for p in sounds}, menus | events | {"startup"})
+        self.assertEqual({p.stem for p in sounds}, menus | events,
+                         "the start-up's sound is not in the source: the image carries it")
         cmake = (self.SHELL / "CMakeLists.txt").read_text()
         player = (self.SHELL / "src" / "systemsounds.cpp").read_text()
         for path in sounds:
@@ -333,9 +400,7 @@ class ShellTests(unittest.TestCase):
             fmt, samples = chunks[0][1], chunks[1][1]
             tag, channels, rate = int.from_bytes(fmt[0:2], "little"), int.from_bytes(fmt[2:4], "little"), int.from_bytes(fmt[4:8], "little")
             self.assertEqual((tag, channels, rate, int.from_bytes(fmt[14:16], "little")), (1, 2, 48000, 16), path.name)
-            if path.stem == "startup":
-                self.assertLessEqual(len(samples) / (48000 * 4), 13.1, "the start-up lasts as long as its picture")
-            elif path.stem in menus:
+            if path.stem in menus:
                 self.assertLessEqual(len(samples) / (48000 * 4), 1.0, f"{path.name}: a menu sound lasts under a second")
             else:
                 self.assertLessEqual(len(samples) / (48000 * 4), 3.5, f"{path.name}: an event's sound is short")
@@ -348,10 +413,13 @@ class ShellTests(unittest.TestCase):
         played |= set(re.findall(r'sound: "([a-z_]+)"', panels)) | set(re.findall(r'"", "([a-z_]+)"\)', panels))
         for source in (self.SHELL / "src").glob("*.cpp"):
             played |= set(re.findall(r'play\(QStringLiteral\("([a-z_]+)"\)\)', source.read_text()))
-        self.assertEqual(played, {p.stem for p in sounds} - {"startup"}, "every sound asked for exists, and every one is used")
+        self.assertEqual(played, {p.stem for p in sounds}, "every sound asked for exists, and every one is used")
         boot = (self.SHELL / "qml" / "BootLayer.qml").read_text()
         self.assertIn('SystemSounds.play("startup")', boot, "the start-up plays its sound")
         self.assertIn("ShellSettings.systemSounds", boot, "and only with the interface sounds on")
+        self.assertIn('"/usr/share/mun-shell/startup.wav"', player, "read from the file the image carries")
+        self.assertNotIn("startup.wav", cmake, "never compiled in")
+        self.assertIn('SystemSounds.has("startup")', boot, "without it there is no intro")
         unit = (self.SHELL / "deploy" / "mun-shell.service").read_text()
         self.assertRegex(unit, r"(?m)^SupplementaryGroups=.*\baudio\b", "the shell may open the sound device")
 
@@ -400,12 +468,14 @@ class ShellTests(unittest.TestCase):
         profile = (ROOT / "os/mkosi/mkosi.profiles/qemu-dev/mkosi.conf").read_text()
         self.assertIn("drm.edid_firmware=Virtual-1:edid/mun-lab.bin", profile)
 
-    def test_the_launcher_may_open_the_display_card_and_nothing_else(self):
-        # DisplayHold (launchd.py) keeps the console's mode for a game: one
+    def test_the_launcher_may_open_the_display_card_read_the_input_devices_and_nothing_else(self):
+        # DisplayHold (display_hold.py) keeps the console's mode for a game: one
         # device, and no capability to master a display someone else holds.
+        # The system button (system_button.py) is read from the input
+        # devices, which the launcher may never write to.
         unit = (ROOT / "services/mun-launchd/deploy/mun-launchd.service").read_text()
         self.assertRegex(unit, r"(?m)^DevicePolicy=closed$")
-        self.assertEqual(re.findall(r"(?m)^DeviceAllow=(.+)$", unit), ["/dev/dri/card0 rw"])
+        self.assertEqual(re.findall(r"(?m)^DeviceAllow=(.+)$", unit), ["/dev/dri/card0 rw", "char-input r"])
         capabilities = re.search(r"(?m)^CapabilityBoundingSet=(.+)$", unit).group(1).split()
         self.assertNotIn("CAP_SYS_ADMIN", capabilities)
 
@@ -443,6 +513,17 @@ class IdentityTests(unittest.TestCase):
         postinst = (MKOSI / "mkosi.postinst.chroot").read_text()
         for key in ("version = \"$IMAGE_VERSION\"", "environment = \"$MUN_ENVIRONMENT\"", "release = $MUN_RELEASE"):
             self.assertIn(key, postinst, "the release file the shell reads comes from the build's own metadata")
+
+
+class StagedServiceTests(unittest.TestCase):
+    def test_the_image_build_loads_each_staged_service(self):
+        postinst = (MKOSI / "mkosi.postinst.chroot").read_text()
+        for script in ("/opt/mun/cardd/cardd.py", "/opt/mun/launchd/launchd.py"):
+            unit = (ROOT / "services" / ("mun-" + script.split("/")[3]) / "deploy" / ("mun-" + script.split("/")[3] + ".service")).read_text()
+            self.assertIn(f"ExecStart=/usr/bin/python3 {script}", unit)
+            self.assertIn(script, postinst)
+        self.assertIn('python3 -E -s -B "$script" --help', postinst,
+                      "loaded, not only parsed: a missing module is found at build time")
 
 
 class InputTests(unittest.TestCase):
@@ -487,8 +568,10 @@ class InputTests(unittest.TestCase):
         self.assertIn("NAME-AND-LOGO.txt", notice, "the notice points to the terms it does not cover")
         terms = (ROOT / "NAME-AND-LOGO.txt").read_text()
         self.assertIn("qml/Logo.js", terms)
-        for drawing in ("src/bootintroshapes.h", "images/boot-silhouette.png", "images/boot-engraving.png"):
-            self.assertIn(drawing, terms, "the logo's drawings in the start-up are outside the licence too")
+        self.assertIn("startup.wav", terms, "and so is the start-up's sound, which the image carries")
+        for drawing in ("src/shortintro.h", "src/shortintro.cpp", "src/shortintromark.h", "src/shortintroitem.h",
+                        "src/shortintroitem.cpp"):
+            self.assertIn(drawing, terms, "the start-up's intro and the mark it draws are outside the licence too")
             self.assertTrue((ROOT / "services" / "mun-shell" / drawing).is_file(), drawing)
         stage = (ROOT / "services" / "mun-shell" / "deploy" / "stage.sh").read_text()
         self.assertIn('fonts/*-OFL.txt', stage, "the typefaces compiled into the shell go with their licence")
@@ -504,13 +587,20 @@ class InputTests(unittest.TestCase):
         # someone owns is built from a recipe kept outside (os/README.md).
         self.assertNotIn("sources", self.inputs, "no third-party game source is pinned here")
         self.assertEqual(sorted(p.name for p in (ROOT / "examples").iterdir() if p.is_dir()),
-                         ["mun-collect", "mun-gl-probe", "shape"])
-        # examples/shape holds Shape packages drawn by its own scripts, data
+                         ["front-display", "mun-collect", "mun-gl-probe", "shape"])
+        # examples/front-display is MUN OS's own client of its front display
+        # contract and a sample, not a game. examples/shape holds Shape packages drawn by its own scripts, data
         # for the console's presentation, not a game; the reef's studio is
         # the 3D scene and the bake that draw one of them (its installed
         # modules and its renders stay local, ignored).
-        listed = subprocess.run(["git", "ls-files", "-z", "--", "examples/shape"], cwd=ROOT, capture_output=True)
-        files = ([Path(name) for name in listed.stdout.decode().split("\0") if name] if listed.returncode == 0 else
+        # What Git tracks; in a tree without Git, or without its
+        # repository, what is on disk less what stays local.
+        try:
+            listed = subprocess.run(["git", "ls-files", "-z", "--", "examples/shape"], cwd=ROOT, capture_output=True)
+            tracked = listed.stdout.decode() if listed.returncode == 0 else ""
+        except OSError:
+            tracked = ""
+        files = ([Path(name) for name in tracked.split("\0") if name] if tracked else
                  [p.relative_to(ROOT) for p in (ROOT / "examples" / "shape").rglob("*")
                   if p.is_file() and not {"node_modules", "render"} & set(p.parts)])
         studio = Path("examples/shape/reef-studio")
@@ -631,6 +721,7 @@ class BuildInfoTests(unittest.TestCase):
         self.assertEqual(info["games"]["mun-collect"]["sha256"], hashlib.sha256(b"\x7fELF game").hexdigest())
         self.assertNotIn("recipe", info["games"]["mun-collect"])
         self.assertEqual(info["games"]["mygame"]["recipe"], recipe, "a recipe's game records its recipe")
+        self.assertTrue(info["startup_sound"].startswith("not in this image"), "an image without the sound says so")
         self.assertIn("mkosi.conf", info["config"]["files"])
         self.assertEqual(info["initrd"]["packages"], [{"name": "lvm2", "version": "2.03.31-2", "architecture": "arm64"}])
         self.assertEqual(info["initrd"]["sha256"], hashlib.sha256(b"cpio").hexdigest())
@@ -638,6 +729,16 @@ class BuildInfoTests(unittest.TestCase):
         self.assertEqual(info["shape"], {"format": "mun-shape/1", "minor": 1, "motion": {"draft": 1}},
                          "the MUN Shape format the console reads, from the checker the card service uses, and "
                          "beside it, for tools that know them, its minor version and the motion draft it plays")
+
+    def test_build_info_names_the_startup_sound_it_was_given(self):
+        given = {"file": "/usr/share/mun-shell/startup.wav", "size": 960044, "sha256": "f" * 64,
+                 "source": "outside this repository"}
+        (self.tmp / "startup-sound.json").write_text(json.dumps(given))
+        self.assertEqual(self.build_info()["startup_sound"], given)
+        build = (MKOSI / "mkosi.build.chroot").read_text()
+        self.assertIn('"$SRCDIR/assets/startup.wav" "$DESTDIR/usr/share/mun-shell/startup.wav"', build,
+                      "installed where the shell reads it")
+        self.assertIn('"$ARTIFACTS/startup-sound.json" "$OUT/startup-sound.json"', (OS / "builder" / "build.sh").read_text())
 
     def test_a_qemu_build_records_its_qcow2_and_no_pinned_package(self):
         info = self.build_info()

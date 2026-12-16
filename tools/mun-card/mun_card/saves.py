@@ -158,7 +158,8 @@ def unit_check(check: str, data: bytes, limit: int = INFLATE_LIMIT) -> Optional[
     # Some games' files have several top-level elements: they are wrapped in
     # one root, after the XML declaration if there is one (it must stay first).
     start = 3 if data.startswith(b"\xef\xbb\xbf") else 0
-    declared = _XML_SPACE.match(data, start, end).end()
+    whitespace = _XML_SPACE.match(data, start, end)
+    declared = whitespace.end() if whitespace else start
     body = start
     if data.startswith(b"<?xml", declared, end):
         body = data.find(b"?>", declared, end) + 2

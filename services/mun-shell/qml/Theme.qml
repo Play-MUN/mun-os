@@ -69,7 +69,7 @@ QtObject {
     // Each section its own light: the chosen pill (from the family's light to
     // its colour), its node, the large icon and the panel's focus take the
     // colour of the entry in focus, Settings' sections all Settings' own.
-    readonly property var orbitalSections: ({ card: "moonlight", games: "moonlight", settings: "moon", power: "rose" })
+    readonly property var orbitalSections: ({ library: "moonlight", card: "moonlight", games: "moonlight", settings: "moon", power: "rose" })
     function orbitalAccent(key) {
         const family = orbitalSections[key]
         return family ? palette[family][family === "moon" ? 300 : 500] : orbitalCream

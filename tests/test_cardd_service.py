@@ -164,16 +164,16 @@ class ServiceLoopTests(unittest.TestCase):
         self.assertEqual(service.result, [0])
 
     def test_a_save_of_text_outside_ascii_goes_from_the_launcher_to_the_card(self):
-        # The launcher's own forwarding (launchd.stage_via_cardd) against the
+        # The launcher's own forwarding (card_link.stage_via_cardd) against the
         # real service: 64 KiB of accented text is a save within its bound.
         sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
-        import launchd
+        import card_link
         service = RunningService(self)
         service.card()
         data = {"name": "é" * 32000}
         replies = []
-        with patch.object(launchd, "CARDD_CONTROL", service.control):
-            launchd.stage_via_cardd(service.save_request(payload=data), replies.append)
+        with patch.object(card_link, "CARDD_CONTROL", service.control):
+            card_link.stage_via_cardd(service.save_request(payload=data), replies.append)
             deadline = time.monotonic() + 20
             while not replies and time.monotonic() < deadline:
                 time.sleep(0.02)
@@ -181,6 +181,17 @@ class ServiceLoopTests(unittest.TestCase):
         saved = json.loads((service.tmp / "cards" / "c1" / "saves" / "mun.collect" / "save.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["payload"], data)
         self.assertEqual(service.tracebacks(), [])
+
+    def test_a_question_about_a_session_s_save_is_answered_on_the_socket(self):
+        # Asked of a card whose game keeps one save object: the question is
+        # taken and refused as about directory saves, which it alone asks of.
+        service = RunningService(self)
+        card = service.card()
+        reply = service.ask({"type": "save_state", "slot": card["slot"], "insertion": card["insertion"],
+                             "serial": card["serial"], "version": "0.1.0", "game": "mun.collect", "session": "s1"})
+        self.assertEqual((reply["type"], reply["session"], reply["ok"], reply["error"]["code"]),
+                         ("save_state", "s1", False, "save_invalid"))
+        service.assert_serving(self)
 
     def test_lines_that_are_not_a_request_are_answered_and_the_service_goes_on(self):
         service = RunningService(self)

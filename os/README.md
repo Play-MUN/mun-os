@@ -1,7 +1,8 @@
 # MUN OS image composition
 
-This directory builds MUN™ OS images. Only the development image exists:
-`qemu-dev`, a Debian 13 (trixie) ARM64 disk for the QEMU laboratory,
+This directory builds MUN™ OS images. Only development images exist:
+`q6a-dev` for the MUN Dev board ([MUN Dev](../docs/mun-dev.md);
+*Profiles* below) and `qemu-dev`, a Debian 13 (trixie) ARM64 disk for the QEMU laboratory,
 identified as `environment = "qemu-arm64"`, `release = false`. QEMU is a
 development environment, not a MUN hardware target. There is no release
 image until the official hardware configuration is selected (`./mun build`
@@ -20,6 +21,7 @@ it builds). A published preview comes with the source of its Debian packages
 | `inputs.json` | Every pinned input: the MUN OS version, the dated Debian snapshot and its archives, the builder's base image (URL, SHA-512) and tools, and each input's distribution conditions |
 | `mkosi/mkosi.conf` | The composition every MUN OS image shares: Debian trixie arm64, the console's runtime packages, the build overlay's compilers, output format and manifest |
 | `mkosi/mkosi.profiles/qemu-dev/` | What makes the image a QEMU development image: Debian's arm64 kernel, systemd-boot with a unified kernel image, the quiet kernel command line, hostname `mun-qemu`, the development identity and the development access path (below) |
+| `mkosi/mkosi.profiles/q6a-dev/` | What makes the image a MUN Dev image for the Radxa Dragon Q6A: its kernel, its radio's driver and its own development identity (*Profiles*) |
 | `mkosi/mkosi.images/initrd/` | The initrd: mkosi's own `mkosi-initrd` configuration, declared as a subimage so its packages are recorded too |
 | `mkosi/mkosi.build.chroot` | Compiles and stages the components into the image with their `services/*/deploy/build.sh` and `stage.sh`, and builds the example games against the image's libraries (beside the image, never in it) |
 | `mkosi/mkosi.postinst.chroot` | Writes `/usr/lib/mun/release` and checks that the staged components can run on the image's packages |
@@ -64,10 +66,11 @@ The output in `.local/mun/builds/<name>/`:
 | `SHA256SUMS` | SHA-256 of every file above and below except the logs |
 | `manifest.json`, `initrd-manifest.json` | mkosi's package manifests of the image and its initrd |
 | `builder-packages.tsv` | Every package of the builder, with version |
-| `games/mun-collect/mun-collect` | MUN Collect, static AArch64, for a Game Card |
+| `games/mun-collect/mun-collect` | MUN Collect, static AArch64, for a card |
 | `games/mun-gl-probe/mun-gl-probe` | MUN GL Probe, dynamically linked against the image's SDL2 and OpenAL Soft, for a `linux-arm64-gl-v0` card |
 | `games/<name>/…` | A game compiled from a recipe, with `--recipe` only; no game data is ever a build input |
 | `recipes.json` | With `--recipe`: each recipe's name, licence, sources, patches and digest |
+| `startup-sound.json` | With `--startup-sound`: where the image carries the start-up's sound, its size and digest ([below](#the-start-ups-sound)) |
 | `logs/` | Host, provisioning, build and builder console logs |
 
 ## Profiles
@@ -123,6 +126,15 @@ other package:
 | `license` | The package's licence |
 | `source` | The public source it was built from: its `repository` (https) and either the full `commit` or a `tag` |
 
+A pinned package the profile does not install is a source for the build
+step: the build reads the pinned files, read-only, under `/work/src/pinned`.
+The `q6a-dev` profile pins its radio's driver this way (Radxa's
+`aic8800-usb-dkms`, with the kernel's `linux-headers`): `mkosi.build.chroot`
+builds its modules against those headers, checks that each one is built for
+that kernel, and installs them under `updates/aic8800`; the profile's
+postinst indexes them (depmod) and fails when a module lacks the radio's USB
+identifiers. Neither package, nor a compiler, is in the image.
+
 Nothing else is accepted, in the document or in an entry, but a
 `_comment` note at the top. Everything in it is untrusted input:
 
@@ -144,10 +156,26 @@ packages only and refuses it, as the pinned packages' sources are the
 repositories they name. A profile without `pinned-packages.json` fetches
 nothing, and mkosi gets no package directory.
 
+## The start-up's sound
+
+MUN's start-up, the short intro the shell plays as the console turns on,
+has a sound that is not part of this repository (`NAME-AND-LOGO.txt`). A
+build that is given it puts it in the image, where the shell reads it
+(`/usr/share/mun-shell/startup.wav`):
+
+```sh
+./mun dev build --name one --startup-sound ~/private/startup.wav
+```
+
+It must be PCM, 16-bit, 48 kHz, stereo, at most 4 MiB; anything else is
+refused before a builder starts. BUILD-INFO records its size and digest
+(`startup_sound`). An image built without it starts with no intro: black
+until the system is ready, then Home.
+
 ## Game recipes
 
-MUN OS carries no game but its own examples; games reach the console on Game
-Cards their owners make. To port a game this repository does not carry,
+MUN OS carries no game but its own examples; games reach the console on
+cards their owners make. To port a game this repository does not carry,
 keep a recipe outside it and pass it to the build:
 
 ```sh
@@ -189,7 +217,9 @@ SHA-256, size, name, version, architecture, licence, source and whether the
 image installed it; empty for a profile without any); every image package
 and every initrd package with its exact version; the
 initrd's hash; each game with size and SHA-256 (a recipe's game also with
-its recipe: sources, commits, patches, licence and digest); the MUN Shape
+its recipe: sources, commits, patches, licence and digest); the start-up's
+sound the image carries, with its size and digest, or that it carries none
+(`startup_sound`); the MUN Shape
 format the image's console reads (`shape.format`, `mun-shape/1`, taken from
 the checker the card service uses; builds made before it was recorded have
 no `shape`); and the image with its hash, beside the hash of the raw disk it
@@ -210,8 +240,19 @@ image (`IMAGE_ID=mun-os`, `IMAGE_VERSION`). Each component leaves a
 - The runtime packages the services list in `services/*/deploy/packages*`,
   including the provisional GL game profile's libraries. `tests/test_os.py`
   checks that every one of them is in `mkosi.conf`.
-- No network configuration and no network service: the QEMU guest has no
-  network interface at all, and nothing is downloaded at boot.
+- The network: nothing connects until the player allows the console
+  online (the shell's welcome, then Settings › Network; `mun-internet.service`
+  puts the answer in place at every start). Then a cable is configured by
+  itself (DHCP, `systemd-networkd`), names resolve through `systemd-resolved` (no LLMNR, no multicast DNS, no
+  fallback servers), and Wi-Fi joins only the networks the player chose
+  (`mun-wifi.service`, [services/mun-network](../services/mun-network/README.md)).
+  Bluetooth controllers through BlueZ (`bluetooth.service`, which does not
+  start without an adapter; `mun-bluetooth-links.service` waits for one and
+  holds their links out of Sniff;
+  [services/mun-bluetooth](../services/mun-bluetooth/README.md)).
+  No service accepts connections from the network (the resolver answers
+  this system alone), the QEMU guest has no network interface at all, and
+  nothing is downloaded at boot.
 - Root is locked, no user can log in, there is no SSH server, and no key or
   password is in the image. `/etc/machine-id` is generated on first boot, so
   each guest has its own.

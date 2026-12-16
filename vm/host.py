@@ -34,7 +34,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple, Union
+from typing import Dict, Iterable, List, Optional, Tuple
 
 # A control address: a UNIX socket path, or a loopback (host, port).
 Address = Path   # a UNIX socket, on every host (connect())

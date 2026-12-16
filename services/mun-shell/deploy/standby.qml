@@ -4,7 +4,7 @@ import MUN.Shell
 // The scene deploy/standby-frame.py runs in place of Main.qml: the shell's
 // own Main.qml, compiled in, made as on the first start of a boot, its
 // canvas grabbed before the start-up begins, in standby (qml/BootLayer.qml:
-// the LED lit, held). OUT is replaced by the file to write (PPM); the
+// black, as the intro begins). OUT is replaced by the file to write (PPM); the
 // journal gets STANDBY-SAVED or STANDBY-ERROR and why.
 Item {
     function find(item, test) {

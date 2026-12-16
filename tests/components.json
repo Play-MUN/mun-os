@@ -1,0 +1,30 @@
+{
+  "about": "Which component each test module of tests/ checks. `make check-NAME` runs one component's modules; `make check` runs them all, and tests/test_components.py fails when a module is in none or in two.",
+  "components": {
+    "card": [
+      "test_card", "test_convert_names", "test_edition", "test_image_inspect", "test_image_ownership",
+      "test_package_name", "test_shape", "test_shape_export", "test_shape_motion", "test_shape_png", "test_shape_preview",
+      "test_shape_replace"
+    ],
+    "services": [
+      "test_bluetooth", "test_bluetooth_links", "test_cardd", "test_cardd_frames", "test_cardd_handoff", "test_cardd_library",
+      "test_cardd_mount", "test_cardd_mount_timeout", "test_cardd_readonly", "test_cardd_release",
+      "test_cardd_save_units", "test_cardd_saves", "test_cardd_service", "test_cardd_shape", "test_cardd_unit",
+      "test_directory_saves", "test_displayd", "test_equivalence", "test_error_codes", "test_first_image", "test_frame_limits", "test_launch_cleanup", "test_launch_record", "test_launchd",
+      "test_launchd_front_display", "test_launchd_input", "test_launchd_loop", "test_launchd_place", "test_library_parts", "test_network", "test_performance",
+      "test_preflight",
+      "test_reset", "test_save_gate", "test_save_invariants", "test_save_roundtrip",
+      "test_system_button", "test_time_helper"
+    ],
+    "shell": [
+      "test_hardening_check", "test_qmllint_check", "test_shape_guard", "test_standby_frame"
+    ],
+    "host": [
+      "test_board_diag", "test_board_firmware_wait", "test_board_report", "test_bundle", "test_check_complete", "test_components",
+      "test_deploy", "test_foundation", "test_hook_safety", "test_host", "test_lab_card_replace",
+      "test_lab_qemu_options", "test_lab_socket_dir", "test_lab_stale_pid", "test_mundev", "test_os",
+      "test_recipes", "test_settings_page", "test_sources", "test_vm", "test_vulkan_cache", "test_windows_channel",
+      "test_windows_other_account"
+    ]
+  }
+}

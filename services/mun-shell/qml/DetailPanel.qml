@@ -38,6 +38,9 @@ ProjectedLayer {
     layered: false
     property var content: ({ kicker: "", title: "", text: "", options: [] })
     property int selected: -1
+    // A cover to show when the content names none: the list's row in focus.
+    property string cover: ""
+    readonly property string shownCover: content.cover || cover
     property string note: ""
     property bool dressed: false
     property bool overWorld: false
@@ -162,6 +165,21 @@ ProjectedLayer {
             y: root.orbital ? 52 : 44
             width: root.width - (root.orbital ? 104 : 96)
 
+            // A game's cover (the library, docs/library.md): a file the card
+            // service exported and checked, decoded off the interface's thread
+            // at the size shown.
+            Image {
+                visible: source != ""
+                source: root.shownCover ? "file://" + root.shownCover : ""
+                width: 148
+                height: visible ? 148 : 0
+                sourceSize: Qt.size(296, 296)
+                fillMode: Image.PreserveAspectFit
+                horizontalAlignment: Image.AlignLeft
+                asynchronous: true
+                cache: true
+            }
+            Item { width: 1; height: root.shownCover ? 22 : 0 }
             Row {
                 spacing: 18
                 MarkText {

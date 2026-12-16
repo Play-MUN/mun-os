@@ -23,7 +23,7 @@ anyone else, and say whether you want to be credited.
 
 What MUN OS promises to protect:
 
-- **Game Cards as untrusted input**: the card service's validation, the
+- **Cards as untrusted input**: the card service's validation, the
   manifest and path rules, covers, saves and the card tool that reads them
   (`services/mun-cardd`, `tools/mun-card`).
 - **The game's sandbox**: what a game unit can reach, the launcher's control
@@ -32,7 +32,7 @@ What MUN OS promises to protect:
 - **Privilege separation**: the unprivileged shell and the narrow helpers it
   may call (`services/mun-shell`).
 - **Downloads**: `./mun get`'s verification of a release against its
-  `release.json` and its handling of existing Game Cards (`vm/bundle.py`).
+  `release.json` and its handling of existing cards (`vm/bundle.py`).
 
 Out of scope: QEMU and the host computer's own security, the laboratory's
 development access into a guest (qemu-guest-agent, root by design in the

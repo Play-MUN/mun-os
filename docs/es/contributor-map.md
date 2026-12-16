@@ -13,16 +13,43 @@ partes.
 | --- | --- | --- |
 | Lo que dice un panel o un diálogo, sus opciones, los menús | `services/mun-shell/qml/Panels.qml` (textos y opciones), `qml/Main.qml` (navegación, teclas, diálogos), `qml/I18n.qml` (los dos idiomas) | la build de la imagen, que ejecuta las regresiones de comportamiento de la shell; capturas en una consola de laboratorio |
 | Un ajuste | `services/mun-shell/src/shellsettings.*` (valores, archivo), `qml/Panels.qml` (su sección), la tabla de ajustes del [README de la shell](../../services/mun-shell/README.md#settings) (en inglés) | los casos de comportamiento `settings` y `home` |
-| Lo que dibuja la pantalla principal (la red de luz, los objetos, el arranque) | `services/mun-shell/src/` (`backdrop.*`, `heroicon.*`, `bootintro.*`) | las regresiones de comportamiento; fotogramas y tiempos en una consola de laboratorio |
-| El formato de las Game Cards, `mun-card` | `tools/mun-card/mun_card/`, [Game Cards](../game-cards.md) (en inglés) | `tests/test_card.py` |
-| La lectura de tarjetas, las partidas | `services/mun-cardd/cardd.py`, [partidas](../saves.md) (en inglés) | `tests/test_cardd.py`, `tests/test_directory_saves.py` |
-| Empezar y terminar un juego | `services/mun-launchd/launchd.py`, [ejecución](../runtime.md) (en inglés) | `tests/test_launchd.py`, `tests/test_launch_cleanup.py` |
+| Lo que dibuja la pantalla principal (la red de luz, los objetos, el arranque) | `services/mun-shell/src/` (`backdrop.*`, `heroicon.*`, `shortintro.*`) | las regresiones de comportamiento; fotogramas y tiempos en una consola de laboratorio |
+| La interfaz experimental | `services/mun-shell/qml/stage/` y [su recorrido](#interfaz-experimental) | `make shell-check` en el entorno de la shell, caso `stage` |
+| El formato de las tarjetas, `mun-card` | `tools/mun-card/mun_card/`, [formato de tarjeta](../game-cards.md) (en inglés) | `tests/test_card.py` |
+| Lectura de tarjetas y paquetes | `services/mun-cardd/` con `cardd.py` (montaje), `card_saves.py` (los archivos de una partida), `card_wire.py` (sus dos sockets), `exfat.py` (detección) y `library.py` (ediciones) | `tests/test_cardd.py`, `tests/test_cardd_library.py`, `tests/test_frame_limits.py` |
+| Lanzar un juego y volver | `services/mun-launchd/launchd.py`, con `card_link.py` (sus peticiones al servicio de tarjetas), `display_hold.py` (el modo de la pantalla, del shell al juego), `preflight.py` (lo que rechaza un lanzamiento antes de que el shell se detenga), `launch_record.py` (las etapas de cada lanzamiento, que se conservan aunque se corte la corriente) y `system_button.py` (el botón que cancela un lanzamiento o cierra un juego), [ejecución](../runtime.md) (en inglés) | `tests/test_launchd.py`, `tests/test_launch_record.py`, `tests/test_first_image.py`, `tests/test_preflight.py`, `tests/test_system_button.py`, `tests/test_launchd_loop.py`, `tests/test_launch_cleanup.py` |
+| Guardar una partida | `services/mun-launchd/` con `save_gate.py` (conexiones del juego), `directory_saves.py` (la carpeta de partidas de una sesión), `save_units.py` (qué puede ser un archivo guardado) y `launch_frames.py` (límites de los mensajes), [partidas](../saves.md) (en inglés) | `tests/test_save_gate.py`, `tests/test_directory_saves.py`, `tests/test_launchd_input.py` |
 | MUN Shape | [MUN Shape](../shape.md) (en inglés), `tools/mun-card/mun_card/shape*.py`, `services/mun-shell/src/shape*`, `examples/shape/` | `tests/test_shape.py`, `tests/test_cardd_shape.py`, los casos de comportamiento `world` y `memory` |
 | Restablecer la consola | `services/mun-reset/` | `tests/test_reset.py` |
+| Conectarse a una red | `services/mun-network/network.py`, `src/networkcontrol.*` del shell | `tests/test_network.py` |
+| Emparejar y conectar mandos | `services/mun-bluetooth/` con `bluetooth.py` (lo que pide Configuración) y `links.py` (la política de enlace en el arranque), `src/bluetoothcontrol.*` y `qml/stage/Pairing.qml` del shell | `tests/test_bluetooth.py`, `tests/test_bluetooth_links.py`, las escenas `stage-pairing` de `services/mun-shell/tests/behaviour.py` |
 | Lo que contiene la imagen | `os/mkosi/` (paquetes, archivos, perfiles), `os/inputs.json` (entradas fijadas) | `tests/test_os.py`, `tests/test_deploy.py` y después `./mun dev build` |
 | El laboratorio (`./mun dev`, `./mun vm`) | `vm/`, `mun` | `tests/test_vm.py`, `tests/test_mundev.py` |
 | Los juegos de ejemplo | `examples/` | sus propias pruebas (`examples/mun-collect/tests`), una tarjeta hecha con `mun-card` |
 | La documentación y sus traducciones | `docs/`, `docs/es/`, los `*.es.md` junto a un original, `docs/translations.json` | `make check` |
+
+## Interfaz experimental
+
+En esta rama, la shell arranca con la interfaz de
+`services/mun-shell/qml/stage/`. `MUN_SHELL_DESIGN=orbital` recupera la
+interfaz anterior. La versión publicada dev.5 no incluye esta interfaz. En
+el entorno de compilación de la shell, `make shell-check` ejecuta el caso
+`stage` con el binario real y servicios simulados. Para comprobar el
+recorrido completo, usa un invitado con los servicios reales.
+
+Para preparar tu primer paquete, sigue [el ejemplo de MUN Collect](../library.md#try-mun-collect)
+(en inglés). Si copias el juego a `MUN/` en una microSD exFAT, la partida
+se guarda en la consola. Una tarjeta que ocupa todo el medio conserva
+su propia partida. Si tienes la misma edición en la biblioteca de la
+consola y en la microSD, elige **Extraíble** para probar la copia de la
+microSD.
+
+En Juegos, elige la segunda carátula. A abre el mundo del juego y Jugar
+inicia una partida. Al salir vuelves a ese mundo. B debe devolver el foco
+a la misma carátula. Si se mueve el paisaje al cambiar la zona segura,
+revisa `Stage.qml`. Si se pierde el foco, empieza por `GamesScreen.qml`.
+Consulta [el diseño de la interfaz](../../services/mun-shell/README.md#the-stage)
+(en inglés).
 
 ## Las comprobaciones
 

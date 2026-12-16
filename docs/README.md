@@ -12,7 +12,7 @@
 
 ## Guides
 
-- [Create a Game Card](guides/create-game-card.md): MUN Collect on a card of
+- [Create a card](guides/create-game-card.md): MUN Collect on a card of
   your own, from the executable to a save restored after a restart.
 - [Bring a game to MUN](guides/port-a-game.md): runtime profiles, libraries,
   data and saves, recipes; why packaging a game is not porting it.
@@ -25,12 +25,16 @@
 
 ## Contracts
 
-- [Game Cards](game-cards.md): image, manifest, naming generations,
+- [Card format](game-cards.md): image, manifest, naming generations,
   conversion.
 - [Saves](saves.md): storage on the card, single-object and directory saves,
   removal and failures.
+- [The library](library.md) (experimental): games kept as files, title,
+  edition, location and trust, and where their saves live.
 - [Running a game](runtime.md): launch, sandbox, runtime profiles,
   environment, display, content during play, session results.
+- [The front display](front-display.md) (experimental): 3MB1, and how a game
+  puts its pictures on it during its session.
 - [MUN Shape](shape.md): the package with which a card dresses the console
   in its game's identity; its format, limits, contrast rules and checker.
 - [MUN Shape motion](shape-motion.md): an experimental draft; a scene that
@@ -40,7 +44,7 @@
 
 - [Image build](../os/README.md): how a MUN OS image is composed, what a
   build records, game recipes, reproducibility.
-- [Laboratory](../vm/README.md): builds and virtual consoles, Game Cards,
+- [Laboratory](../vm/README.md): builds and virtual consoles, cards,
   input, logs.
 - [MUN Dev](mun-dev.md): the experimental profile for our development
   board, what it does differently and what has been checked on it.
@@ -49,6 +53,7 @@
 - [Where to change what](contributor-map.md): a short map for a first
   change, and how to check it.
 - [Languages and native boundaries](development/languages.md).
+- [Settings, limits and where each one lives](development/settings.md).
 - [Glossary](glossary.md).
 
 ## The project
@@ -63,5 +68,7 @@ Components document their own protocols, units and privileges:
 [card service](../services/mun-cardd/README.md),
 [launcher](../services/mun-launchd/README.md),
 [console reset](../services/mun-reset/README.md),
+[network](../services/mun-network/README.md),
+[Bluetooth controllers](../services/mun-bluetooth/README.md),
 [`mun-card`](../tools/mun-card/README.md),
 [examples](../examples/README.md) and [tests](../tests/README.md).

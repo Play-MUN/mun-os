@@ -19,6 +19,21 @@ for kernel in /boot/vmlinuz-* /usr/lib/modules/*/vmlinuz; do
 done
 [ "$found" = 1 ] || { echo "q6a-dev: no kernel found" >&2; exit 1; }
 
+# The radio's modules, built in the build step (mkosi.build.chroot) into
+# updates/aic8800: the kernel's module index made again, so udev loads each
+# one by the radio's USB identifiers (a69c:8d80 the firmware loader's, then
+# the drivers'). A module without its alias would never load: that fails here.
+for dir in /usr/lib/modules/*/updates/aic8800; do
+    [ -d "$dir" ] || continue
+    kver="$(basename "$(dirname "$(dirname "$dir")")")"
+    depmod -a "$kver"
+    for module in aic_load_fw aic8800_fdrv aic_btusb; do
+        grep -q "^alias usb:v[Aa]69[Cc]p8[Dd]8.* $module\$" "/usr/lib/modules/$kver/modules.alias" \
+            || { echo "q6a-dev: no USB alias of $module for a69c:8d8x in $kver" >&2; exit 1; }
+    done
+    echo "q6a-dev: radio modules indexed for $kver"
+done
+
 # The laboratory's SSH: no host keys in the image, or every system written
 # from it would share them. ssh.service makes them on the installed system's
 # first start (ssh.service.d/50-mun-lab.conf).
@@ -32,3 +47,4 @@ for unit in alsa-restore.service alsa-state.service; do
     ln -sf /dev/null "/etc/systemd/system/$unit"
 done
 echo "q6a-dev: alsa-restore and alsa-state masked"
+

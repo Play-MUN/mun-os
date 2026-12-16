@@ -3,7 +3,7 @@
 **English** · [Español](es/getting-started.md)
 
 Run MUN™ OS on your computer as a virtual console: look around its
-interface, insert a Game Card, play, save, eject the card safely and continue
+interface, insert a card, play, save, eject the card safely and continue
 later, then see a game dress the console with MUN Shape. No compiler is
 needed: you download the tools and a ready-made image. Where each step has
 been checked is in [compatibility](compatibility.md).
@@ -51,25 +51,25 @@ Use the tools of the same release as the image when you can.
 ## 3. The image
 
 A preview release carries the image, its record (`BUILD-INFO.json`), four
-Game Cards (MUN Collect; MUN Collect dressed in the `sea` MUN Shape sample;
-MUN Collect dressed in Reef, the example of MUN Shape's motion; and the MUN
-Test Card), the licence texts and `release.json`, which lists every file
-with its size and SHA-256. These pages are for v0.1.0-dev.5; if
-it is not on the
-[releases page](https://github.com/Play-MUN/mun-os/releases) yet, use the
-latest preview there, with the pages of its own tag, or build this branch's
-image ([build the image yourself](#build-the-image-yourself)). Give
-`./mun get` the address of its `release.json`:
+cards (MUN Collect, MUN OS's small test game; MUN Collect dressed in the
+`sea` MUN Shape sample; MUN Collect dressed in Reef, the example of MUN
+Shape's motion; and the MUN Test Card), the licence texts and
+`release.json`, which lists every file with its size and SHA-256. It brings
+no games but these examples. These pages are for v0.1.0-dev.6; if it is not
+on the [releases page](https://github.com/Play-MUN/mun-os/releases) yet,
+use the latest preview there, with the pages of its own tag, or build this
+branch's image ([build the image yourself](#build-the-image-yourself)).
+Give `./mun get` the address of its `release.json`:
 
 ```sh
-./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.5/release.json
+./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6/release.json
 ```
 
 It downloads every file, checks each one against `release.json`, installs
 the image under `.local/mun/builds/` and the cards under `.local/gamecards/`.
-An interrupted download resumes when you run the same command again. A Game
-Card that already exists is never replaced (it may hold your saves). On
-Windows: `py mun get …`.
+An interrupted download resumes when you run the same command again. A card
+that already exists is never replaced (it may hold your saves). On Windows:
+`py mun get …`.
 
 Before it fetches anything it compares what is left to download and unpack
 with the free space on the disk, and says so if there is not enough. It
@@ -107,37 +107,35 @@ The console opens in a window, with sound on the computer's own output
 (window, keyboard and sound have been checked on macOS so far). The window
 has the keyboard while it is in front:
 
-| Key | In MUN Shell |
+| Key | In the console |
 | --- | --- |
-| Up, Down | Move along the menu |
+| Arrows | Move |
 | Enter (or A) | Choose, go in |
 | Esc (or B) | Go back |
-| Left, Right | Change a setting |
 
-Home has four entries on its orbit, each with its panel on the right:
+The first time, the console asks for its language and whether to use an
+internet connection. *No* is in focus: MUN needs no connection to play, and
+*Settings* › *Network* changes it later.
 
-- **MUN Disk**: the slot. It is empty for now ("Insert a disk"; the line at
-  the top says "Slot empty"). MUN Disk is the name the console's medium is
-  taking; the format, the tools and this guide still say Game Card, and
-  they are the same thing.
-- **Universe**: "Nothing here yet. Your games travel on their MUN Disks."
-- **Settings**: six sections. *Display* (the resolution, which the window
-  follows), *Sound* (the menus' sounds), *Appearance and accessibility*
-  (MUN Shape, Reduce motion), *Language and time* (English or Spanish),
-  *Network* and *System*. *System* › *Reset settings* keeps the language;
-  *Reset console* returns the console to its first day, with the slot
-  empty: nothing on a Game Card is touched.
-- **Turn off**: shuts the console down cleanly and closes the window; closing
-  the window yourself is pulling the plug.
+![The first start: Do you want an internet connection? MUN needs no connection to play; Yes, and No in focus](images/internet.en.jpg)
 
-![Home in the virtual console with the slot empty: MUN Disk, Universe, Settings and Turn off on an orbit, and MUN Disk's panel asking for a disk](images/home.en.jpg)
+Then Home, with an arc at the foot: **Games** (the library and the card in
+the slot), **Universe**, **Home**, **Settings** and **Power off**, which
+shuts the console down cleanly and closes the window; closing the window
+yourself is pulling the plug. The line at the top says the network
+(*Offline*: the console needs none), the moon's phase and the time.
 
-The line at the top says which card is in, the network (*Offline*: the
-console needs none), the moon's phase and the time.
+![Home in the virtual console: the night sky over the horizon, and the arc at the foot with Games, Universe, Home, Settings and Power off](images/home.en.jpg)
 
-![Settings in the virtual console, on Display: the six sections on the orbit and the display's settings on the panel](images/settings.en.jpg)
+*Settings* has *Display* (the resolution, which the window follows),
+*Sound*, *Controllers*, *Storage*, *Network*, *Appearance*, *Privacy*,
+*Language and time* (English or Spanish) and *System*. *System* ›
+*Reset settings* keeps the language; *Reset console* returns the console to
+its first day: nothing on a card is touched.
 
-## 5. Insert a Game Card and play
+![Settings in the virtual console, on Display: the sections on the left and the display's settings on the right](images/settings.en.jpg)
+
+## 5. Put in MUN Collect and play
 
 With Home on screen, from a second terminal in the same folder:
 
@@ -146,20 +144,21 @@ With Home on screen, from a second terminal in the same folder:
 ```
 
 That puts `.local/gamecards/collect.img` in the console's slot, as a hand
-would. The console reads the card and checks it, and MUN Disk shows MUN
-Collect, its panel saying the card is ready. **Enter, Enter** is Play.
+would. The console reads the card and checks it, and **Games** lists MUN
+Collect. Choose it: its **pre-screen** opens, laid out as Home lays out a
+game: its title and the game's own row (*Play* and *Eject safely*) beside
+its cover. **Enter** is Play.
 
 In MUN Collect the arrows move the square, **S** saves on the card
-("GUARDADO EN LA GAME CARD"; the game's own texts are Spanish) and **Esc**
-ends the game. The console comes back with "Session ended": **Enter** for
-OK.
+("PARTIDA GUARDADA"; the game's own texts are Spanish) and **Esc**
+ends the game. The console comes back to the pre-screen with "Session
+ended": **Enter** for OK.
 
 ## 6. Eject it safely, and continue later
 
-On MUN Disk's panel choose **Eject safely**: the console finishes with the
-card and releases it ("You can remove the Game Card"), and the window takes
-it out of the slot at once: MUN Disk asks for a disk again. Then **Turn
-off**: Up from MUN Disk (the menu goes round), Enter, Enter.
+On the pre-screen choose **Eject safely**: the console finishes with the
+card and releases it, and the window takes it out of the slot at once.
+**Esc** goes back to the arc; **Power off** closes the console.
 
 Later, the card goes in as the console starts:
 
@@ -167,20 +166,21 @@ Later, the card goes in as the console starts:
 ./mun play --card collect
 ```
 
-Enter, Enter: MUN Collect says "PARTIDA RECUPERADA" and the square is where
-you saved it. The save is on the card (`.local/gamecards/collect.img`), not
-in the console: another console, or another build, continues from it.
+Choose it in Games and play: MUN Collect says "PARTIDA RECUPERADA" and the
+square is where you saved it. The save is on the card
+(`.local/gamecards/collect.img`), not in the console: another console, or
+another build, continues from it.
 
 When you are done, **Esc** ends the game, **Enter** is OK on "Session
-ended", and **Turn off** (Up from MUN Disk, Enter, Enter) closes the
-console. The next section starts a console of its own.
+ended", and **Power off** closes the console. The next section starts a
+console of its own.
 
 ## 7. See MUN Shape
 
-While its card is in, a game can dress the console in its own identity:
-colours, materials, the card object, a world behind the menus, transitions
-and sounds, from a package of resources on the card that the console draws
-with its own code. With e2fsprogs (section 1), one command shows a sample:
+A game can dress its pre-screen in its own identity: colours, a world behind
+its row, transitions and sounds, from a package of resources that the
+console draws with its own code. With e2fsprogs (section 1), one command
+shows a sample:
 
 ```sh
 ./mun dev shape examples/shape/sea --window
@@ -188,9 +188,11 @@ with its own code. With e2fsprogs (section 1), one command shows a sample:
 
 A console of its own (the guest `shape`, made the first time from your
 latest image) opens in a window with a disposable card: your MUN Collect
-dressed in the `sea` sample, put in once Home is up so you see it arrive.
-Play it, come back, eject it; *Turn off* ends the preview. Your own cards
-are only read. The other sample is `examples/shape/paper`.
+dressed in the `sea` sample. Choose it in Games and its pre-screen is under
+water. Play it, come back, eject it; *Power off* ends the preview. Your own
+cards are only read. The other sample is `examples/shape/paper`.
+
+![MUN Collect's pre-screen dressed in the sea sample: a world under water behind the time, the game's title and its row](images/opening.en.jpg)
 
 Without e2fsprogs, the release's own dressed card shows the same:
 `./mun play --card collect-sea` (it is installed as
@@ -198,26 +200,21 @@ Without e2fsprogs, the release's own dressed card shows the same:
 
 This release's image also plays MUN Shape's motion, an experimental draft
 ([MUN Shape motion](shape-motion.md#trying-it)), and brings its example:
-`collect-reef`, MUN Collect dressed in Reef.
+`collect-reef`, MUN Collect dressed in Reef, a sea that moves behind the
+pre-screen. *Reduce motion* holds the scene still. Installing a release
+never replaces a card you already have.
 
 ```sh
 ./mun play --card collect-reef
 ```
 
-The reef moves behind Home: schools of fish, a shark, crabs, kelp. Move the
-focus to Play and a school gathers below the card; *Reduce motion* holds
-the scene still. Installing a release never replaces a card you already
-have.
+*Settings* › *Appearance* › *MUN Shape* (Full, Colors only, Off) and
+*Reduce motion* change how much of it you see.
 
-![Home with MUN Collect dressed in Reef: the reef behind the menus and the card's window on the disc](images/home-reef.en.jpg)
-
-*Settings* › *Appearance and accessibility* › *MUN Shape* (Full, Colours
-only, Off) and *Reduce motion* change how much of it you see.
-
-![Settings, on Appearance and accessibility: MUN Shape set to Full and Reduce motion off](images/settings-appearance.en.jpg)
+![Settings, on Appearance: MUN Shape set to Full and Reduce motion off](images/settings-appearance.en.jpg)
 
 [See MUN Shape in action](guides/see-shape-in-action.md) shows how such a
-card is made and what to look at; [dress the console in your
+package is made and what to look at; [dress the console in your
 game](guides/shape-your-game.md) makes one of your own.
 
 ## Where things are
@@ -226,7 +223,7 @@ game](guides/shape-your-game.md) makes one of your own.
 | --- | --- |
 | `.local/mun/builds/<name>/` | An installed image, its `BUILD-INFO.json`, its licences |
 | `.local/mun/guests/<name>/` | A virtual console's own disk, logs and screenshots (`./mun play` uses `play`) |
-| `.local/gamecards/*.img` | Game Cards, with their saves |
+| `.local/gamecards/*.img` | Cards, with their saves |
 
 `./mun dev list` lists builds and consoles. `./mun play --build NAME
 --guest NAME` starts another console over another image; a console stays
@@ -264,7 +261,7 @@ make check                        # the host checks
 
 A build leaves its games beside the image, not on cards: the third line
 makes a MUN Collect card from this build's copy
-([create a Game Card](guides/create-game-card.md) explains it).
+([create a card](guides/create-game-card.md) explains it).
 
 How an image is composed and what a build records: [image build](../os/README.md).
 Consoles in the background, keys and screenshots from a script, virtual card

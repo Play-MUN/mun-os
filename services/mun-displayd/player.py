@@ -1,0 +1,462 @@
+"""What the front display shows, decided from requests and the clock.
+
+Every method takes the time it acts at (CLOCK_MONOTONIC seconds). Requests
+raise ValueError before touching the panel; output may raise
+panel.DeviceError, which the caller hands to `Player.fail`.
+
+A scene the system starts carries a scope and ends with `clear` and that
+scope; `user_off` is the player's choice and only `enable` undoes it. A
+trusted player action (`note_activity`, `enable`) restarts the idle clock;
+scenes do not. After dim_after the panel dims towards dim_contrast (never
+above the player's level), and at off_after it goes dark, a deadline no
+scene moves.
+
+A game's session (games.py) puts its newest frame up while it sends them,
+under the same Off, sleep and care, without a hand on brightness. It takes
+the panel from nothing, from a held scene (kept, to be put back when the
+game's frame goes) or from its own saver; a scene the system plays ends
+first. When its frame goes (the session ends, the game clears it, or the
+frame's expiry passes without a newer one) the panel shows what the system
+has then: the held scene's last frame, without playing it again, or
+nothing."""
+import os
+import re
+import time
+from typing import Any, Callable, Dict, Optional, Tuple
+
+import journal
+from panel import (CONTRAST_CEILING, FPS, FRAME, ORBIT, Care, DeviceError, Panel, check_contrast, dimmed,
+                   shifted, sweep_done, sweep_length, swept)
+from preferences import Remembered
+from scenes import load_scene
+
+LOOPS_MAX = 100
+SCOPE = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
+GAME_SCOPE = "game:"   # a session's frames (GameContent): no request names it
+
+
+def check_scope(scope: object) -> str:
+    if not isinstance(scope, str) or not SCOPE.match(scope):
+        raise ValueError("bad scope %r" % (scope,))
+    if scope.startswith(GAME_SCOPE):
+        # A game's frames are its session's: no scene takes their place under that name, and no clear ends them.
+        raise ValueError("scope %r is a game session's" % (scope,))
+    return scope
+
+
+class Content:
+    """What is up: a scene played `loops` times ("scene"), played once then held ("hold"), or the saver.
+
+    Six fields, each a different fact of what is shown; grouping some of them
+    would only hide them from the reader."""
+
+    def __init__(self, kind: str, name: str, data: bytes, loops: int, now: float, scope: str):
+        self.kind, self.name, self.data, self.loops, self.start, self.scope = kind, name, data, loops, now, scope
+        self.frames = len(data) // FRAME
+        self.index, self.sent, self.dropped, self.first, self.worst = -1, 0, 0, 0.0, 0.0
+
+    def at(self, now: float) -> Tuple[int, bool]:
+        """(frame index due now, ended?)."""
+        n = int((now - self.start) * FPS)
+        if self.kind == "scene":
+            return min(n, self.frames * self.loops - 1), n >= self.frames * self.loops
+        if self.kind == "hold":
+            return min(n, self.frames - 1), False
+        return n, False
+
+    def frame(self, n: int) -> bytes:
+        n %= self.frames
+        return self.data[n * FRAME:(n + 1) * FRAME]
+
+
+class Session:
+    """A game's session as the player knows it: its newest frame and when that frame stops counting."""
+
+    def __init__(self, sid: str):
+        self.sid = sid
+        self.frame: Optional[bytes] = None
+        self.expires: Optional[float] = None
+        self.received = self.dropped = 0
+
+    def current(self, now: float) -> Optional[bytes]:
+        if self.frame is None or (self.expires is not None and now >= self.expires):
+            return None
+        return self.frame
+
+
+class GameContent(Content):
+    """A session's newest frame, whatever it is when a frame is due."""
+
+    def __init__(self, session: Session, now: float):
+        super().__init__("game", session.sid, session.frame or bytes(FRAME), 1, now, GAME_SCOPE + session.sid)
+        self.session = session
+
+    def frame(self, n: int) -> bytes:
+        return self.session.frame if self.session.frame is not None else self.data
+
+
+class Player:
+    def __init__(self, panel: Panel, scenes: str, policy: Dict[str, Any], preferences: Any = None,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.panel, self.scenes, self.p, self.sleep = panel, os.path.realpath(scenes), policy, sleep
+        self.preferences = preferences or Remembered(policy["contrast"])
+        loaded = self.preferences.load()
+        self.off, self.known, self.level = loaded["off"], loaded["known"], loaded["contrast"]
+        self.kept: Optional[str] = None   # what the last preference change achieved
+        self.content: Optional[Content] = None
+        self.session: Optional[Session] = None   # the game's, while it has one
+        self.held: Optional[Content] = None      # the held scene a game's frame took the panel from
+        self.sweep: Optional[float] = None  # when a decorative sweep began (the content waits under it)
+        self.sleeping = False               # the sleep transition is under way
+        self.sweep_due = 0.0
+        self.started = False                # the first scene starts the idle clock
+        self.activity = 0.0
+        self.care = Care(policy)
+        self.shown: Optional[bytes] = None  # the last frame the panel took, after care
+        self.orbit, self.orbit_at, self.sample_at, self.sweep_at = 0, 0.0, 0.0, 0.0
+
+    @property
+    def dark_by_choice(self) -> bool:
+        """The player turned the display off, or their choice cannot be read."""
+        return self.off or not self.known
+
+    # -- Requests
+    def play(self, name: object, scope: object, now: float, loops: object = 1) -> Dict[str, Any]:
+        """SCENE `loops` times (1..LOOPS_MAX), then dark."""
+        if isinstance(loops, bool) or not isinstance(loops, int) or not 1 <= loops <= LOOPS_MAX:
+            raise ValueError("loops must be 1..%d" % LOOPS_MAX)
+        return self._start("scene", name, scope, now, loops)
+
+    def hold(self, name: object, scope: object, now: float) -> Dict[str, Any]:
+        """SCENE once, then its last frame kept up under panel care."""
+        return self._start("hold", name, scope, now, 1)
+
+    def _start(self, kind: str, name: object, scope: object, now: float, loops: int) -> Dict[str, Any]:
+        scope = check_scope(scope)
+        data = load_scene(self.scenes, name)
+        why = self._refusal(now)
+        if why is not None:
+            return {"shown": False, "why": why}
+        content = Content(kind, str(name), data, loops, now, scope)
+        self.show(content, now)
+        journal.log("%s %s (%s): %d frames, first frame %.1f ms" % ("play" if kind == "scene" else "hold", name, scope,
+                                                                   content.frames, content.first * 1000))
+        return {"shown": True}
+
+    def _refusal(self, now: float) -> Optional[str]:
+        """Why a new scene is not shown now, or None."""
+        if self.dark_by_choice:
+            return "off" if self.off else "preferences_unknown"
+        if self.started and now >= self.deadlines()[0]:
+            return "asleep"
+        if self.content is not None and self.content.kind == "saver":
+            return "saver"
+        return None
+
+    def clear(self, scope: object, now: float) -> Dict[str, Any]:
+        scope = check_scope(scope)
+        if self.content is None or self.content.scope != scope:
+            if self.held is not None and self.held.scope == scope:
+                self.held = None
+                return {"cleared": True}
+            return {"cleared": False}
+        self.end("clear")
+        self._game_again(now)
+        return {"cleared": True}
+
+    def user_off(self, now: float) -> Dict[str, Any]:
+        self.off, self.held = True, None
+        try:
+            if self.content is not None or self.panel.state != "off":
+                self.end("off")
+        finally:
+            self.kept = self.preferences.save(True, self.level)
+        return {"kept": self.kept}
+
+    def enable(self, now: float) -> Dict[str, Any]:
+        self.off, self.known = False, True
+        self.kept = self.preferences.save(False, self.level)
+        self.note_activity(now)
+        return {"kept": self.kept}
+
+    def note_activity(self, now: float) -> Dict[str, Any]:
+        self.activity, self.sleeping, self.started = now, False, True
+        if self.content is not None and self.content.kind == "saver":
+            self.end("activity")
+        return {}
+
+    def set_level(self, value: object, now: float) -> Dict[str, Any]:
+        level = check_contrast(value)
+        self.level = level
+        self.kept = self.preferences.save(self.off, level)
+        if self.panel.state == "on":
+            self.panel.set_contrast(self.target_contrast(now))
+        return {"kept": self.kept}
+
+    def request_sweep(self, now: float) -> Dict[str, Any]:
+        """Decoration: it never wakes the panel, never moves the idle clock, and gives way to sleep."""
+        sleep_from, _ = self.deadlines()
+        if self.panel.state != "on" or self.content is None:
+            return {"swept": False, "why": "dark"}
+        if self.sweep is not None:
+            return {"swept": False, "why": "busy"}
+        if self.sleeping or now + sweep_length(self.p["sweep_time"]) > sleep_from:
+            return {"swept": False, "why": "asleep"}
+        self.sweep = now
+        return {"swept": True}
+
+    # -- A game's session (games.py)
+    def session_open(self, sid: str, now: float) -> None:
+        """A new session; the one before, if any, ends first."""
+        if self.session is not None:
+            self.session_close(self.session.sid, now)
+        self.session = Session(sid)
+
+    def session_close(self, sid: str, now: float) -> bool:
+        session = self.session
+        if session is None or session.sid != sid:
+            return False
+        self.session = None
+        journal.log("session %s: %d frames received, %d not shown" % (sid, session.received, session.dropped))
+        if self.content is not None and self.content.kind == "game":
+            self._game_gone("session end", now)
+        return True
+
+    def game_frame(self, sid: str, frame: bytes, expiry: float, now: float) -> bool:
+        """The session's newest frame (FRAME bytes), standing for `expiry` seconds (0: until replaced).
+        True when it is up or will be at the next step; it is never said whether it was seen."""
+        session = self.session
+        if session is None or session.sid != sid or len(frame) != FRAME:
+            return False
+        session.frame, session.expires = frame, (now + expiry if expiry > 0 else None)
+        session.received += 1
+        c = self.content
+        if c is not None and c.kind == "game":
+            return True
+        if c is not None and c.kind in ("scene", "saver") or self._refusal(now) is not None:
+            # a scene the system plays ends first; the saver, sleep and the player's Off keep it away
+            session.dropped += 1
+            return False
+        if c is not None and c.kind == "hold":
+            self.held = c
+        self.show(GameContent(session, now), now)
+        journal.log("session %s: its frames are up" % sid)
+        return True
+
+    def game_clear(self, sid: str, now: float) -> bool:
+        session = self.session
+        if session is None or session.sid != sid:
+            return False
+        session.frame = session.expires = None
+        if self.content is not None and self.content.kind == "game":
+            self._game_gone("game clear", now)
+        return True
+
+    def _game_gone(self, why: str, now: float) -> None:
+        """The game's frame goes: the held scene's last frame comes back, not played again, or nothing."""
+        held, self.held = self.held, None
+        if held is not None and self._refusal(now) is None:
+            back = Content("hold", held.name, held.data, 1, now - held.frames / FPS, held.scope)
+            self.show(back, now)
+            journal.log("%s: %s (%s) back on its last frame" % (why, held.name, held.scope))
+            return
+        self.end(why)
+
+    def _game_again(self, now: float) -> None:
+        """After a system scene ends, a session's standing frame takes the panel again."""
+        s = self.session
+        if s is not None and s.current(now) is not None and self.content is None and self._refusal(now) is None:
+            self.show(GameContent(s, now), now)
+
+    def status(self, now: float) -> Dict[str, Any]:
+        c = self.content
+        return {
+            "display": self.panel.state, "contrast": self.panel.contrast, "level": self.level,
+            "off": self.off, "preferences": "known" if self.known else "unknown", "kept": self.kept,
+            "content": None if c is None else {"kind": c.kind, "scene": c.name, "scope": c.scope,
+                                                "frame": c.index + 1, "frames": c.frames},
+            "idle": round(now - self.activity, 3) if self.started else None,
+            "asleep": self.sleeping, "static_image": self.care.static_image(now),
+            "region_pixels": self.care.count, "ceiling": CONTRAST_CEILING,
+            "session": None if self.session is None else {"id": self.session.sid, "received": self.session.received,
+                                                          "not_shown": self.session.dropped},
+        }
+
+    def deadlines(self) -> Tuple[float, float]:
+        """(start of the sleep transition, AEh), both fixed by the last trusted action and moved by nothing else."""
+        off_at = self.activity + self.p["off_after"]
+        return off_at - (sweep_length(self.p["sweep_time"]) if self.p["sleep_sweep"] else 0.0), off_at
+
+    def target_contrast(self, now: float) -> int:
+        """The player's level, dimmed after dim_after towards dim_contrast; never above the player's level."""
+        p, idle = self.p, now - self.activity
+        low = min(p["dim_contrast"], self.level)
+        if idle < p["dim_after"]:
+            return self.level
+        k = min(1.0, (idle - p["dim_after"]) / p["dim_ramp"]) if p["dim_ramp"] > 0 else 1.0
+        return max(low, round(self.level + (low - self.level) * k))
+
+    # -- Output
+    def show(self, content: Content, now: float) -> None:
+        """Only the first scene starts the clock: scene traffic cannot renew it."""
+        if not self.started:
+            self.activity, self.started = now, True
+        n = content.at(now)[0]   # 0 for what starts now; a held scene put back starts on its last frame
+        first = content.frame(n)
+        region = self.care.region()
+        if region:
+            first = dimmed(first, region, self.p["region_dim"])
+        t0 = time.monotonic()
+        if self.panel.state == "on":
+            self.panel.set_contrast(self.target_contrast(now))
+            self.panel.frame(first)
+        else:
+            self.panel.wake(first, self.target_contrast(now))
+        content.first, content.index, content.sent = time.monotonic() - t0, n, 1
+        self.content, self.sweep, self.shown, self.orbit = content, None, first, 0
+
+    def end(self, why: str) -> None:
+        """Stop what is up (first, so nothing more is sent), then turn the panel off."""
+        c, self.content, self.sweep, self.shown, self.sleeping = self.content, None, None, None, False
+        self.care.reset(0.0)
+        if c is not None:
+            journal.log("%s %s (%s): %d frames sent, %d dropped, first %.1f ms, slowest after it %.1f ms"
+                        % (why, c.name, c.scope, c.sent, c.dropped, c.first * 1000, c.worst * 1000))
+        self.panel.off()
+
+    def tick(self, now: float) -> None:
+        """One step of what is up: the deadlines, the content's next frame, care, decoration."""
+        c = self.content
+        if self.panel.state != "on" or c is None:
+            return
+        sleep_from, off_at = self.deadlines()
+        if now >= off_at:
+            self.end("sleep")
+            return
+        if now >= sleep_from and not self.sleeping:
+            self.sleeping = True
+            journal.log("sleep: %.1f s without activity, sweeping to dark" % (now - self.activity))
+        self.panel.set_contrast(self.target_contrast(now))
+        if c.kind == "game" and self.session is not None and self.session.current(now) is None:
+            self._game_gone("expired", now)
+            return
+        if not self._advance(c, now):
+            return
+        source = c.frame(c.index)
+        if self._watch(c, source, now):
+            return
+        self.send(self._decorated(c, self._cared(c, source, now), now, sleep_from))
+
+    def _advance(self, c: Content, now: float) -> bool:
+        """Move the content to the frame due now (it waits under a sweep). False when it ended."""
+        if self.sweep is not None and (self.sleeping or sweep_done(now - self.sweep, self.p["sweep_time"])):
+            c.start += now - self.sweep
+            self.sweep = None
+        if self.sweep is None:
+            n, ended = c.at(now)
+            if ended:
+                self.end("end")
+                self._game_again(now)
+                return False
+            if n > c.index + 1:
+                c.dropped += n - c.index - 1
+            c.index = n
+        return True
+
+    def _watch(self, c: Content, source: bytes, now: float) -> bool:
+        """Sample the content's own frame for care, also under a sweep; a static image gives way to the
+        saver. True when the content was replaced or ended."""
+        if now < self.sample_at:
+            return False
+        self.care.sample(source, now)
+        self.sample_at = now + self.p["sample_every"]
+        if not (self.care.static_image(now) and c.kind != "saver" and self.p["saver"] and not self.sleeping):
+            return False
+        try:
+            data = load_scene(self.scenes, self.p["saver"])
+        except ValueError as error:
+            journal.log("saver: %s, turning off" % error)
+            self.end("missing saver")
+            return True
+        journal.log("static image for %.0f s: saver %s" % (self.p["static_after"], self.p["saver"]))
+        self.show(Content("saver", self.p["saver"], data, 1, now, c.scope), now)
+        return True
+
+    def _cared(self, c: Content, frame: bytes, now: float) -> bytes:
+        """The frame with its static region dimmed and, while something is static, moved round its orbit."""
+        region = self.care.region()
+        if region:
+            frame = dimmed(frame, region, self.p["region_dim"])
+        if self.p["shift_every"] > 0 and c.kind != "saver" and (region or self.care.static_image(now)):
+            if now - self.orbit_at >= self.p["shift_every"]:
+                self.orbit, self.orbit_at = (self.orbit + 1) % len(ORBIT), now
+            moved = shifted(frame, *ORBIT[self.orbit])
+            return moved if moved is not None else frame
+        self.orbit = 0
+        return frame
+
+    def _decorated(self, c: Content, frame: bytes, now: float, sleep_from: float) -> bytes:
+        """The frame under the sleep sweep or a decorative one, on their own clock."""
+        p = self.p
+        if (not self.sleeping and self.sweep is None and p["sweep_every"] > 0
+                and now - self.sweep_at >= p["sweep_every"] and now + sweep_length(p["sweep_time"]) <= sleep_from):
+            self.sweep = self.sweep_at = now
+        if self.sleeping:
+            # Sleep follows the moving scene; a held frame sweeps from the start of the transition.
+            anchor = sleep_from if c.kind == "hold" else c.start
+            self.sweep_due = anchor + (int((now - anchor) * FPS) + 1) / FPS
+            return swept(frame, now - sleep_from, p["sweep_time"], restore=False)
+        if self.sweep is not None:
+            self.sweep_due = self.sweep + (int((now - self.sweep) * FPS) + 1) / FPS
+            return swept(frame, now - self.sweep, p["sweep_time"], restore=True)
+        return frame
+
+    def send(self, frame: bytes) -> None:
+        if frame == self.shown:
+            return
+        t0 = time.monotonic()
+        self.panel.frame(frame)
+        if self.content is not None:
+            self.content.worst = max(self.content.worst, time.monotonic() - t0)
+            self.content.sent += 1
+        self.shown = frame
+
+    def timeout(self, now: float) -> float:
+        """Seconds until the loop has something to do: the next frame, a sweep's next step or a deadline."""
+        c = self.content
+        if self.panel.state != "on" or c is None:
+            return 0.5
+        if self.sweep is not None or self.sleeping:
+            wait = self.sweep_due - now
+        elif c.kind != "hold" or c.index < c.frames - 1:
+            # A held scene is played like any other until its last frame, which then stays up.
+            wait = min(c.start + (c.index + 1) / FPS - now, 0.1)
+        else:
+            wait = 0.1
+        sleep_from, off_at = self.deadlines()
+        for deadline in (off_at,) if self.sleeping else (sleep_from, off_at):
+            wait = min(wait, deadline - now)
+        return max(0.0, wait)
+
+    def fail(self, error: Exception) -> bool:
+        """A device error: stop playback first, say the panel's state is unknown, then try a bounded number of
+        times to bring it to a known dark state (unlock and AEh). True when that went through.
+
+        This waits in the service's loop: 0.35 s in all with the defaults, at most
+        policy.RETRY_TOTAL_MAX for any accepted policy; nothing is answered meanwhile."""
+        self.content = self.sweep = self.shown = None
+        self.panel.state = "unknown"
+        journal.log("device error: %s; playback stopped, panel state unknown" % error)
+        delay = self.p["retry_delay"]
+        for attempt in range(1, self.p["retries"] + 1):
+            self.sleep(delay)
+            delay *= 2
+            try:
+                self.panel.off()
+            except DeviceError as again:
+                journal.log("recovery attempt %d failed: %s" % (attempt, again))
+                continue
+            journal.log("panel dark after %d attempt(s): recovered" % attempt)
+            return True
+        journal.log("panel state unknown after %d attempts" % self.p["retries"])
+        return False

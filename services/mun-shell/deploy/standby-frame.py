@@ -2,9 +2,9 @@
 """MUN Shell's standby picture: what the console shows from the moment its
 system can draw until the shell does (deploy/mun-standby). It is the shell's
 own first frame at the first start of a boot, the start-up's layer in
-standby (qml/BootLayer.qml: the dark screen, the LED lit), made by the
-shell just built, so that nothing changes on screen when the shell takes
-the display over.
+standby (qml/BootLayer.qml: black, as the intro begins), made by the shell
+just built, so that nothing changes on screen when the shell takes the
+display over.
 
     standby-frame.py SHELL OUT
 
@@ -13,7 +13,7 @@ renderer and deploy/standby.qml in place of Main.qml. OUT gets 1920x1080
 pixels in the framebuffer's XRGB8888 order (blue, green, red, unused byte),
 top row first, 7680 bytes a row: 8 294 400 bytes. It fails, writing
 nothing, when the shell does not make the frame or the frame is not the
-standby one (a dark screen, its LED lit).
+standby one (black: no pixel above a faint 8 of 255).
 """
 import json
 import os
@@ -108,21 +108,18 @@ def main(argv):
     if (width, height) != (WIDTH, HEIGHT):
         print(f"standby-frame.py: the frame is {width}x{height}, not {WIDTH}x{HEIGHT}", file=sys.stderr)
         return 1
-    # What a standby frame looks like: dark corners, an amber LED somewhere.
-    corners = [rgb[i:i + 3] for i in (0, (WIDTH - 1) * 3, (HEIGHT - 1) * WIDTH * 3, (WIDTH * HEIGHT - 1) * 3)]
+    # What a standby frame looks like: black, as the intro begins.
     reds, greens, blues = rgb[0::3], rgb[1::3], rgb[2::3]
-    lit = max(range(0, WIDTH * HEIGHT, 7), key=lambda i: reds[i])
-    if any(max(c) > 24 for c in corners) or reds[lit] < 160 or not reds[lit] > greens[lit] > blues[lit]:
-        print(f"standby-frame.py: not a standby frame (corners {[tuple(c) for c in corners]}, "
-              f"brightest {tuple(rgb[lit * 3:lit * 3 + 3])})", file=sys.stderr)
+    brightest = max(rgb) if rgb else 0
+    if brightest > 8:
+        print(f"standby-frame.py: not a standby frame (a pixel at {brightest} of 255, not black)", file=sys.stderr)
         return 1
     xrgb = bytearray(WIDTH * HEIGHT * 4)
     xrgb[0::4], xrgb[1::4], xrgb[2::4] = blues, greens, reds
     partial = out.with_name(out.name + ".partial")
     partial.write_bytes(xrgb)
     partial.replace(out)
-    print(f"standby-frame.py: {out}: {WIDTH}x{HEIGHT} XRGB8888, the LED at its brightest "
-          f"{tuple(rgb[lit * 3:lit * 3 + 3])}")
+    print(f"standby-frame.py: {out}: {WIDTH}x{HEIGHT} XRGB8888, black (brightest {brightest} of 255)")
     return 0
 
 

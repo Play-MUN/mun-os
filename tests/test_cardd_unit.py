@@ -76,8 +76,9 @@ class CardServiceBoundsTests(unittest.TestCase):
 
     def test_the_bounds_measured_with_are_the_service_s_own(self):
         # The peak grows with these: change one and measure the service again.
-        import cardd
+        import cardd  # noqa: F401 - puts the card library on the path
+        import card_wire
         from mun_card.validate import DIRECTORY_SAVES_MAX_BYTES
         self.assertEqual(DIRECTORY_SAVES_MAX_BYTES, 8 * MIB)
-        self.assertEqual(cardd.OUTBOX_TOTAL_MAX_BYTES, 16 * MIB)
-        self.assertEqual(cardd.MAX_CLIENTS, 8)
+        self.assertEqual(card_wire.OUTBOX_TOTAL_MAX_BYTES, 16 * MIB)
+        self.assertEqual(card_wire.MAX_CLIENTS, 8)

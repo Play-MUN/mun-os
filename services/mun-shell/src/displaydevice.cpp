@@ -235,6 +235,52 @@ std::string modeName(const Timing &mode)
     return text;
 }
 
+bool withinCap(int width, int height, const std::optional<Cap> &cap)
+{
+    return !cap || (width <= cap->width && height <= cap->height);
+}
+
+std::optional<size_t> listedAtRate(const std::vector<Timing> &modes, int width, int height, int hz)
+{
+    const std::optional<Choice> choice = chooseMode(modes, Cap{width, height, hz});
+    if (!choice || choice->pick != Pick::Target)
+        return std::nullopt;
+    return choice->index;
+}
+
+std::vector<std::uint32_t> ratesAt(const std::vector<Timing> &modes, int width, int height,
+                                   const std::optional<Cap> &cap)
+{
+    std::vector<std::uint32_t> rates;
+    for (const Timing &mode : modes) {
+        if (mode.hdisplay != width || mode.vdisplay != height || (mode.flags & kFlagInterlace))
+            continue;
+        const std::uint32_t rate = refreshMilliHz(mode);
+        if (rate == 0 || (cap && rate > std::uint32_t(cap->hz) * 1000 + kRateMargin))
+            continue;
+        const bool known = std::any_of(rates.begin(), rates.end(),
+                                       [&](std::uint32_t r) { return distance(r, rate) <= kRateMargin; });
+        if (!known)
+            rates.push_back(rate);
+    }
+    std::sort(rates.begin(), rates.end(), std::greater<>());
+    return rates;
+}
+
+std::optional<size_t> modeAtRate(const std::vector<Timing> &modes, int width, int height, std::uint32_t milliHz)
+{
+    std::optional<size_t> found;
+    for (size_t i = 0; i < modes.size(); ++i) {
+        const Timing &mode = modes[i];
+        if (mode.hdisplay != width || mode.vdisplay != height || (mode.flags & kFlagInterlace)
+                || distance(refreshMilliHz(mode), milliHz) > kRateMargin)
+            continue;
+        if (!found || (mode.preferred && !modes[*found].preferred))
+            found = i;
+    }
+    return found;
+}
+
 std::optional<Cap> parseCap(std::string_view text)
 {
     Cap cap;

@@ -1,6 +1,6 @@
-# Game Cards
+# Card format
 
-A Game Card carries a game, its presentation and its saves. This document is
+A card carries a game, its presentation and its saves. This document is
 the contract of card format v0 as MUN™ OS implements it: the image, the
 manifest, how the console treats a card, and the two naming generations it
 reads. Saves are described in [saves.md](saves.md), what a game may do once
@@ -73,7 +73,7 @@ background = "#BFD9F2"
 | `card.schema` | yes | integer; `1` is the only accepted value |
 | `card.id` | yes | `[a-z0-9][a-z0-9._-]{2,63}`; also names the card's save directory |
 | `card.title` | yes | 1–120 characters of text in any script; no control character, line or paragraph separator, or bidirectional control (`manifest_field`) |
-| `content.version` | yes | `N(.N){0,3}` with an optional `-`/`+` suffix; the content's own version, independent of `card.schema` |
+| `content.version` | yes | `N(.N){0,3}` with an optional `-`/`+` suffix, 64 characters at most ([below](#the-length-of-a-version)); the content's own version, independent of `card.schema` |
 | `content.kind` | yes | `test` (described, never executed) or `game` |
 | `content.arch` | yes | `aarch64` |
 | `content.profile` | yes | `linux-arm64-v0` or `linux-arm64-gl-v0` ([runtime.md](runtime.md)) |
@@ -85,6 +85,32 @@ background = "#BFD9F2"
 | `presentation.background` | no | `#RRGGBB`: likewise for the ambient light at Home's orb. The card lends colours, never layout or structure; a MUN Shape palette takes precedence |
 | `saves.location` | no | default `saves`; if present on the card it must be a directory, and if absent the console makes it at the first save |
 | `saves.directory`, `saves.units`, `saves.checks`, `saves.max_bytes` | no, all four or none | directory saves for a game that writes its own files ([saves.md](saves.md)) |
+| `menu.ID.label`, `menu.ID.icon` | no | options of the game's own menu besides Play ([below](#the-games-menu)) |
+
+### The length of a version
+
+Up to `v0.1.0-dev.5` the pattern of `content.version` set no length on its
+numbers, and the readers accepted a version of any length. A version is
+carried whole wherever the game is named (the card's record, every row of
+the library, a launch, each save's envelope), so from the release after
+`dev.5` it is bounded: 64 characters.
+
+- `mun card create --version` refuses a longer one (`version_too_long`),
+  and so does every reader: `mun card inspect`, the card service, the
+  library.
+- A card or package made earlier with a longer version is refused whole,
+  with `version_too_long` and both lengths, in place of `version_invalid`,
+  which is kept for a version that is not well formed. The shell says that
+  the game's version is longer than the console accepts, that it was not
+  opened and that its saves were not touched.
+- Nothing is shortened. A version is never cut to fit, a game is never
+  opened under another version than the one its manifest declares, and a
+  save is never read or written for it: the save on such a card stays as
+  it is. To play it, the card is made again with a version within the
+  bound; its save names the version that wrote it
+  ([saves.md](saves.md)).
+- None of the cards and packages built by this repository, its examples
+  or its releases has a version over 8 characters.
 
 The directory `mun-shape/` at the root of the content is reserved for MUN
 Shape, the package with which a card dresses the console in its game's
@@ -100,9 +126,57 @@ and `-` in each segment (at most 255 characters in all) and must not be or
 traverse a symbolic link.
 
 Validation stops at the first defect and reports a stable code with a
-sentence in Spanish, the console's language. The codes are listed in
+sentence in Spanish for the tool's output and the journal; the console's
+shell words the code in the player's language. The codes are listed in
 [`mun_card/errors.py`](../tools/mun-card/mun_card/errors.py) (`ERROR_CODES`);
 `mun-card variants` makes one card per deliberate defect.
+
+### The game's menu
+
+Entered, a game has the screen: its world with its own row of options at the
+foot, or, without a world, its title and its row beside its cover, as Home
+lays out a game. Play comes first, the options the card declares follow in
+the manifest's order, and Eject safely ends the row for a medium in the
+reader. The game decides which options it offers and what each opens; the
+console only offers them.
+
+```toml
+[menu.achievements]
+label = "Achievements"
+icon = "achievements"
+
+[menu.gallery]
+label = "Gallery"
+icon = "gallery"
+```
+
+| Rule | |
+| --- | --- |
+| How many | at most 4 options besides Play, each a `[menu.ID]` table, only for `kind = "game"` |
+| `ID` | `[a-z][a-z0-9_-]{0,31}`, not `play` or `eject` (the console's own) |
+| `label` | 1–24 characters, as the row shows them; no control character, line or paragraph separator, or bidirectional control |
+| `icon` | optional: `achievements`, `gallery` or `settings`, one of the console's; without it the option is its label alone |
+
+Choosing an option starts the game as Play does, with the option's `ID` in
+`MUN_MENU_ENTRY` ([runtime.md](runtime.md#environment)); Play starts it
+without the variable. A game that does not read it starts as it always does.
+Each option is a dotted table, which every version of the console's reader
+reads: a console that predates the row ignores `[menu.*]` and offers Play
+alone.
+
+### The front display
+
+A game that puts its own pictures on the console's front display during its
+session declares the API it speaks ([the front display](front-display.md)):
+
+```toml
+[front_display]
+api = "mun-display/1"
+```
+
+Only for `kind = "game"`; `api` is text. A version the console does not know
+is not an error: the game is played as on a console without the panel, as
+every game must be playable.
 
 ## How the console treats a card
 

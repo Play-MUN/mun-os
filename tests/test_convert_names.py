@@ -121,7 +121,7 @@ class ConvertNameTests(unittest.TestCase):
         victim = self.base / "victim.txt"; victim.write_text("the user's own file\n")
         for link_name, file_name in (("twin-a", "twin-b"), ("twin-b", "twin-a")):
             with self.subTest(renamed=file_name):
-                def prepare(staging):
+                def prepare(staging, link_name=link_name, file_name=file_name):
                     os.symlink(victim, staging / link_name)
                     (staging / file_name).write_text("the card's bytes\n")
                 source = self.crafted(prepare, {file_name: link_name})

@@ -3,7 +3,7 @@
 [English](../getting-started.md) · **Español**
 
 Ejecuta MUN™ OS en tu ordenador como consola virtual: recorre su interfaz,
-inserta una Game Card, juega, guarda, retira la tarjeta con seguridad y
+inserta una tarjeta, juega, guarda, retira la tarjeta con seguridad y
 continúa más tarde, y después mira cómo un juego viste la consola con MUN
 Shape. No hace falta compilar nada: descargas las herramientas y una imagen
 ya hecha. Dónde se ha comprobado cada paso está en
@@ -56,11 +56,12 @@ imagen.
 ## 3. La imagen
 
 Una versión preliminar trae la imagen, su registro (`BUILD-INFO.json`),
-cuatro Game Cards (MUN Collect; MUN Collect vestido con el ejemplo `sea` de
-MUN Shape; MUN Collect vestido con Reef, el ejemplo del movimiento de MUN
-Shape; y la MUN Test Card), los textos de las licencias y `release.json`,
-que lista cada archivo con su tamaño y su SHA-256. Estas páginas son de la
-v0.1.0-dev.5; si todavía no está en la
+cuatro tarjetas (MUN Collect, el pequeño juego de prueba de MUN OS; MUN
+Collect vestido con el ejemplo `sea` de MUN Shape; MUN Collect vestido con
+Reef, el ejemplo del movimiento de MUN Shape; y la MUN Test Card), los
+textos de las licencias y `release.json`, que lista cada archivo con su
+tamaño y su SHA-256. No trae más juegos que estos ejemplos. Estas páginas
+son de la v0.1.0-dev.6; si todavía no está en la
 [página de versiones](https://github.com/Play-MUN/mun-os/releases), usa la
 última versión preliminar que haya allí, con las páginas de su propia
 etiqueta, o construye la imagen de esta rama
@@ -68,12 +69,12 @@ etiqueta, o construye la imagen de esta rama
 `./mun get` la dirección de su `release.json`:
 
 ```sh
-./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.5/release.json
+./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6/release.json
 ```
 
 Descarga cada archivo, lo comprueba contra `release.json` e instala la imagen
 en `.local/mun/builds/` y las tarjetas en `.local/gamecards/`. Una descarga
-interrumpida continúa si vuelves a ejecutar la misma orden. Una Game Card que
+interrumpida continúa si vuelves a ejecutar la misma orden. Una tarjeta que
 ya existe nunca se sustituye (puede tener tus partidas). En Windows:
 `py mun get …`.
 
@@ -110,72 +111,62 @@ partidas sirven en las dos.
 ./mun play
 ```
 
-La consola se abre en una ventana, con el sonido por la salida del propio
+La consola se abre en una ventana, con sonido por la salida del propio
 ordenador (ventana, teclado y sonido se han comprobado en macOS por ahora).
 La ventana tiene el teclado mientras está delante:
 
-| Tecla | En MUN Shell |
+| Tecla | En la consola |
 | --- | --- |
-| Arriba, Abajo | Moverse por el menú |
+| Flechas | Moverse |
 | Intro (o A) | Elegir, entrar |
 | Esc (o B) | Volver |
-| Izquierda, Derecha | Cambiar un ajuste |
 
-La consola arranca en inglés. Para verla en español, elige *Español* en
-*Settings* › *Language and time* › *Language*; desde entonces los menús
-dicen *Configuración* › *Idioma y hora* › *Idioma*, y esta guía usa esas
-etiquetas ([glosario](glossary.md#las-palabras-de-la-consola)).
+La primera vez, la consola pide su idioma y si quieres conexión a internet.
+*No* tiene el foco: MUN no necesita conexión para jugar, y
+*Configuración* › *Red* lo cambia después.
 
-La pantalla principal tiene cuatro entradas en su órbita, cada una con su
-panel a la derecha:
+![El primer arranque: ¿Quieres conexión a internet? MUN no necesita conexión para jugar; Sí, y No con el foco](../images/internet.es.jpg)
 
-- **MUN Disk**: la ranura. Por ahora está vacía («Inserta un disco»; la
-  línea de arriba dice «Ranura vacía»). MUN Disk es el nombre que está
-  tomando el soporte de la consola; el formato, las herramientas y esta
-  guía siguen diciendo Game Card, y son lo mismo.
-- **Universo**: «Todavía no hay nada aquí. Tus juegos viajan en sus MUN
-  Disk.»
-- **Configuración**: seis secciones. *Pantalla* (la resolución, que la
-  ventana sigue), *Sonido* (los sonidos de los menús), *Apariencia y
-  accesibilidad* (MUN Shape, Reducir movimiento), *Idioma y hora* (inglés o
-  español), *Red* y *Sistema*. *Sistema* › *Restablecer ajustes* conserva el
-  idioma; *Restablecer la consola* la devuelve a su primer día, con la ranura
-  vacía: nada de una Game Card se toca.
-- **Apagar**: apaga la consola limpiamente y cierra la ventana; cerrar tú la
-  ventana es como desenchufarla.
+Después, Inicio, con un arco abajo: **Juegos** (la biblioteca y la tarjeta
+de la ranura), **Universo**, **Inicio**, **Configuración** y **Apagar**, que
+apaga la consola limpiamente y cierra la ventana; cerrar tú la ventana es
+desenchufarla. La línea de arriba dice la red (*Sin conexión*: la consola no
+necesita ninguna), la fase de la luna y la hora.
 
-![La pantalla principal en la consola virtual con la ranura vacía: MUN Disk, Universo, Configuración y Apagar en una órbita, y el panel de MUN Disk pidiendo un disco](../images/home.es.jpg)
+![Inicio en la consola virtual: el cielo de noche sobre el horizonte, y el arco abajo con Juegos, Universo, Inicio, Configuración y Apagar](../images/home.es.jpg)
 
-La línea de arriba dice qué tarjeta hay dentro, la red (*Sin conexión*: la
-consola no la necesita), la fase de la luna y la hora.
+*Configuración* tiene *Pantalla* (la resolución, que la ventana sigue),
+*Sonido*, *Mandos*, *Almacenamiento*, *Red*, *Apariencia*, *Privacidad*,
+*Idioma y hora* (español o inglés) y *Sistema*. *Sistema* ›
+*Restablecer ajustes* conserva el idioma; *Restablecer la consola* la
+devuelve a su primer día: no se toca nada de una tarjeta.
 
-![Configuración en la consola virtual, en Pantalla: las seis secciones en la órbita y los ajustes de la pantalla en el panel](../images/settings.es.jpg)
+![Configuración en la consola virtual, en Pantalla: las secciones a la izquierda y los ajustes de la pantalla a la derecha](../images/settings.es.jpg)
 
-## 5. Inserta una Game Card y juega
+## 5. Pon MUN Collect y juega
 
-Con la pantalla principal a la vista, desde un segundo terminal en la misma
-carpeta:
+Con Inicio en pantalla, desde un segundo terminal en la misma carpeta:
 
 ```sh
 ./mun dev vm play card-attach collect
 ```
 
-Eso mete `.local/gamecards/collect.img` en la ranura de la consola, como lo
-haría una mano. La consola lee la tarjeta y la comprueba, y *MUN Disk*
-muestra MUN Collect, con su panel diciendo que la tarjeta está lista.
-**Intro, Intro** es *Jugar*.
+Eso pone `.local/gamecards/collect.img` en la ranura de la consola, como lo
+haría una mano. La consola lee la tarjeta y la comprueba, y **Juegos**
+muestra MUN Collect. Elígelo: se abre su **prepantalla**, compuesta como
+Inicio compone un juego: su título y la fila propia del juego (*Jugar* y
+*Retirar con seguridad*) junto a su carátula. **Intro** es Jugar.
 
 En MUN Collect las flechas mueven el cuadrado, **S** guarda en la tarjeta
-(«GUARDADO EN LA GAME CARD») y **Esc** termina el juego. La consola vuelve
-con *Sesión terminada*: **Intro** para *Aceptar*.
+(«PARTIDA GUARDADA»; los textos del propio juego están en español) y
+**Esc** termina el juego. La consola vuelve a la prepantalla con «Sesión
+terminada»: **Intro** para Aceptar.
 
 ## 6. Retírala con seguridad y continúa más tarde
 
-En el panel de *MUN Disk* elige **Retirar con seguridad**: la consola
-termina con la tarjeta y la libera («Puedes retirar la Game Card»), y la
-ventana la saca de la ranura enseguida: *MUN Disk* vuelve a pedir un disco.
-Después, **Apagar**: Arriba desde *MUN Disk* (el menú da la vuelta), Intro,
-Intro.
+En la prepantalla elige **Retirar con seguridad**: la consola termina con la
+tarjeta y la suelta, y la ventana la saca de la ranura enseguida. **Esc**
+vuelve al arco; **Apagar** cierra la consola.
 
 Más tarde, la tarjeta entra al arrancar la consola:
 
@@ -183,62 +174,59 @@ Más tarde, la tarjeta entra al arrancar la consola:
 ./mun play --card collect
 ```
 
-Intro, Intro: MUN Collect dice «PARTIDA RECUPERADA» y el cuadrado está donde
-lo guardaste. La partida está en la tarjeta (`.local/gamecards/collect.img`),
-no en la consola: otra consola, u otra build, continúa desde ella.
+Elígelo en Juegos y juega: MUN Collect dice «PARTIDA RECUPERADA» y el
+cuadrado está donde lo guardaste. La partida está en la tarjeta
+(`.local/gamecards/collect.img`), no en la consola: otra consola, u otra
+construcción, sigue desde ella.
 
-Cuando termines, **Esc** acaba el juego, **Intro** es *Aceptar* en *Sesión
-terminada* y **Apagar** (Arriba desde *MUN Disk*, Intro, Intro) cierra la
-consola. La sección siguiente arranca una consola propia.
+Cuando termines, **Esc** termina el juego, **Intro** es Aceptar en «Sesión
+terminada», y **Apagar** cierra la consola. La sección siguiente arranca una
+consola propia.
 
 ## 7. Mira MUN Shape
 
-Mientras su tarjeta está dentro, un juego puede vestir la consola con su
-propia identidad: colores, materiales, el objeto de la tarjeta, un mundo
-detrás de los menús, transiciones y sonidos, a partir de un paquete de
-recursos de la tarjeta que la consola dibuja con su propio código. Con
-e2fsprogs (sección 1), una orden muestra un ejemplo:
+Un juego puede vestir su prepantalla con su propia identidad: colores, un
+mundo detrás de su fila, transiciones y sonidos, desde un paquete de
+recursos que la consola dibuja con su propio código. Con e2fsprogs (sección
+1), una orden muestra un ejemplo:
 
 ```sh
 ./mun dev shape examples/shape/sea --window
 ```
 
-Una consola propia (el invitado `shape`, creado la primera vez a partir de
-tu imagen más reciente) se abre en una ventana con una tarjeta desechable: tu
-MUN Collect vestido con el ejemplo `sea`, insertado cuando ya se ve la
-pantalla principal para que veas cómo llega. Juégala, vuelve, retírala;
-*Apagar* termina la vista previa. Tus propias tarjetas solo se leen. El otro
-ejemplo es `examples/shape/paper`.
+Se abre en una ventana una consola propia (el invitado `shape`, creado la
+primera vez a partir de tu imagen más reciente) con una tarjeta desechable:
+tu MUN Collect vestido con el ejemplo `sea`. Elígelo en Juegos y su
+prepantalla está bajo el agua. Juégalo, vuelve, retíralo; *Apagar* termina la
+prueba. Tus propias tarjetas solo se leen. El otro ejemplo es
+`examples/shape/paper`.
 
-Sin e2fsprogs, la tarjeta vestida que trae la versión muestra lo mismo:
+![La prepantalla de MUN Collect vestida con el ejemplo sea: un mundo bajo el agua detrás de la hora, el título del juego y su fila](../images/opening.es.jpg)
+
+Sin e2fsprogs, la tarjeta ya vestida de la propia versión muestra lo mismo:
 `./mun play --card collect-sea` (se instala como
-`.local/gamecards/collect-sea.img` junto a MUN Collect, con sus propias
-partidas).
+`.local/gamecards/collect-sea.img` junto a MUN Collect, con partidas
+propias).
 
-La imagen de esta versión reproduce además el movimiento de MUN Shape, un
-borrador experimental ([MUN Shape motion](../shape-motion.md#trying-it), en
-inglés), y trae su ejemplo: `collect-reef`, MUN Collect vestido con Reef.
+La imagen de esta versión también reproduce el movimiento de MUN Shape, un
+borrador experimental
+([movimiento de MUN Shape](../shape-motion.md#trying-it), en inglés), y trae
+su ejemplo: `collect-reef`, MUN Collect vestido con Reef, un mar que se
+mueve detrás de la prepantalla. *Reducir movimiento* deja la escena quieta.
+Instalar una versión nunca sustituye una tarjeta que ya tengas.
 
 ```sh
 ./mun play --card collect-reef
 ```
 
-El arrecife se mueve detrás de la pantalla principal: bancos de peces, un
-tiburón, cangrejos, algas. Lleva el foco a Jugar y un banco se reúne bajo
-la tarjeta; *Reducir movimiento* deja la escena quieta. Instalar una
-versión nunca sustituye una tarjeta que ya tengas.
+*Configuración* › *Apariencia* › *MUN Shape* (Completo, Solo colores,
+Desactivado) y *Reducir movimiento* cambian cuánto ves.
 
-![La pantalla principal con MUN Collect vestido con Reef: el arrecife detrás de los menús y la ventana de la tarjeta en el disco](../images/home-reef.es.jpg)
+![Configuración, en Apariencia: MUN Shape en Completo y Reducir movimiento desactivado](../images/settings-appearance.es.jpg)
 
-*Configuración* › *Apariencia y accesibilidad* › *MUN Shape* (Completo,
-Solo colores, Desactivado) y *Reducir movimiento* cambian cuánto de ella
-ves.
-
-![Configuración, en Apariencia y accesibilidad: MUN Shape en Completo y Reducir movimiento desactivado](../images/settings-appearance.es.jpg)
-
-[Ver MUN Shape en acción](guides/see-shape-in-action.md) enseña cómo se hace
-una tarjeta así y qué mirar;
-[vestir la consola con tu juego](guides/shape-your-game.md) hace una tuya.
+[Mira MUN Shape en acción](guides/see-shape-in-action.md) muestra cómo se
+hace un paquete así y en qué fijarse; [viste la consola con tu
+juego](guides/shape-your-game.md) hace uno tuyo.
 
 ## Dónde está cada cosa
 
@@ -246,7 +234,7 @@ una tarjeta así y qué mirar;
 | --- | --- |
 | `.local/mun/builds/<name>/` | Una imagen instalada, su `BUILD-INFO.json`, sus licencias |
 | `.local/mun/guests/<name>/` | El disco, los registros y las capturas de una consola virtual (`./mun play` usa `play`) |
-| `.local/gamecards/*.img` | Las Game Cards, con sus partidas |
+| `.local/gamecards/*.img` | Las tarjetas, con sus partidas |
 
 `./mun dev list` lista las builds y las consolas. `./mun play --build NAME
 --guest NAME` arranca otra consola sobre otra imagen; una consola queda
@@ -285,7 +273,7 @@ make check                        # las comprobaciones del anfitrión
 
 Una build deja sus juegos junto a la imagen, no en tarjetas: la tercera línea
 hace una tarjeta de MUN Collect con la copia de esta build
-([crear una Game Card](guides/create-game-card.md) lo explica).
+([crear una tarjeta](guides/create-game-card.md) lo explica).
 
 Cómo se compone una imagen y qué registra una build:
 [construcción de la imagen](../../os/README.md) (en inglés). Consolas en

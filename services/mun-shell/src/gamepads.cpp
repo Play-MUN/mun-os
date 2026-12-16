@@ -1,10 +1,13 @@
 #include "gamepads.h"
+#include "controllers.h"
 
 #include "framewatch.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QVariantMap>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QSocketNotifier>
@@ -88,7 +91,8 @@ int keyOf(gamepad::Action action)
 
 } // namespace
 
-Gamepads::Gamepads(FrameWatch *watch, QObject *parent) : QObject(parent), m_watch(watch)
+Gamepads::Gamepads(FrameWatch *watch, Controllers *controllers, QObject *parent)
+    : QObject(parent), m_watch(watch), m_controllers(controllers)
 {
     m_rescan.setSingleShot(true);
     m_rescan.setInterval(kRescanMs);
@@ -99,6 +103,10 @@ Gamepads::Gamepads(FrameWatch *watch, QObject *parent) : QObject(parent), m_watc
     // No /dev/input (a test's container): no pads, and nothing to watch.
     if (!QDir(kInputDir).exists())
         return;
+    // A pad's battery changes slowly: read again once a minute.
+    m_batteries.setInterval(60000);
+    connect(&m_batteries, &QTimer::timeout, this, &Gamepads::count);
+    m_batteries.start();
     m_devices.addPath(kInputDir);
     connect(&m_devices, &QFileSystemWatcher::directoryChanged, this, [this] {
         scan();
@@ -124,11 +132,64 @@ void Gamepads::scan()
         present.insert(kInputDir + QLatin1Char('/') + node);
     // A node number freed by a device that left may come back as a pad.
     m_notPads.intersect(present);
+    m_keyboards.intersect(present);
     for (const QString &path : present) {
         const bool open = std::any_of(m_pads.cbegin(), m_pads.cend(), [&](const auto &pad) { return pad->path == path; });
         if (!open && !m_notPads.contains(path))
             this->open(path);
     }
+    count();
+}
+
+namespace {
+
+QString firstLine(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(file.readLine(64)).trimmed();
+}
+
+// The battery of the device at `device` (a resolved sysfs path), as
+// {battery 0..100 or -1, charging}: the power supply of scope Device whose
+// own device is that one.
+QVariantMap batteryOf(const QString &device)
+{
+    QVariantMap out{{QStringLiteral("battery"), -1}, {QStringLiteral("charging"), false}};
+    if (device.isEmpty())
+        return out;
+    const QDir supplies(QStringLiteral("/sys/class/power_supply"));
+    for (const QString &name : supplies.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        const QString base = supplies.absoluteFilePath(name);
+        if (firstLine(base + QStringLiteral("/scope")) != QLatin1String("Device")
+            || firstLine(base + QStringLiteral("/type")) != QLatin1String("Battery")
+            || QFileInfo(base + QStringLiteral("/device")).canonicalFilePath() != device)
+            continue;
+        bool ok = false;
+        const int capacity = firstLine(base + QStringLiteral("/capacity")).toInt(&ok);
+        if (ok && capacity >= 0 && capacity <= 100)
+            out[QStringLiteral("battery")] = capacity;
+        out[QStringLiteral("charging")] = firstLine(base + QStringLiteral("/status")) == QLatin1String("Charging");
+        break;
+    }
+    return out;
+}
+
+} // namespace
+
+void Gamepads::count()
+{
+    if (!m_controllers)
+        return;
+    m_controllers->setCounts(int(m_pads.size()), int(m_keyboards.size()));
+    QVariantList list;
+    for (const auto &pad : m_pads) {
+        QVariantMap entry = batteryOf(pad->device);
+        entry[QStringLiteral("name")] = pad->name;
+        list.append(entry);
+    }
+    m_controllers->setList(list);
 }
 
 void Gamepads::open(const QString &path)
@@ -138,6 +199,10 @@ void Gamepads::open(const QString &path)
         return;  // not readable yet (udev) or gone: the next scan tries again
     unsigned long keys[KEY_CNT / (8 * sizeof(unsigned long)) + 1] = {};
     if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 || !hasBit(keys, BTN_SOUTH)) {
+        // A keyboard: letters from A to Z and Enter (a power button, a
+        // remote's few keys or a laboratory's key injector are not one).
+        if (hasBit(keys, KEY_A) && hasBit(keys, KEY_Z) && hasBit(keys, KEY_ENTER))
+            m_keyboards.insert(path);
         ::close(fd);
         m_notPads.insert(path);
         return;
@@ -152,6 +217,8 @@ void Gamepads::open(const QString &path)
     char name[128] = {};
     ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
     pad->name = QString::fromUtf8(name);
+    pad->device = QFileInfo(QStringLiteral("/sys/class/input/") + QFileInfo(path).fileName() + QStringLiteral("/device/device"))
+                      .canonicalFilePath();
     for (const int code : {ABS_X, ABS_Y}) {
         input_absinfo info{};
         if (ioctl(fd, EVIOCGABS(code), &info) == 0)
@@ -170,6 +237,7 @@ void Gamepads::open(const QString &path)
     Pad *raw = pad.get();
     connect(pad->notifier, &QSocketNotifier::activated, this, [this, raw] { read(raw); });
     m_pads.push_back(std::move(pad));
+    count();
     if (m_started)
         emit connected(raw->name);
 }
@@ -215,6 +283,7 @@ void Gamepads::close(Pad *pad, const char *why)
     ::close(pad->fd);
     m_pads.erase(std::find_if(m_pads.begin(), m_pads.end(), [pad](const auto &p) { return p.get() == pad; }));
     schedule();
+    count();
     emit disconnected(name);
 }
 

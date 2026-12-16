@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "services" / "mun-cardd"))
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
 
 import cardd  # noqa: E402
+import card_wire  # noqa: E402
 from test_cardd import FakeMounter, game_info  # noqa: E402
 
 LONE = "\ud800"     # what json.loads makes of the six ASCII characters \ud800
@@ -27,25 +28,25 @@ LONE = "\ud800"     # what json.loads makes of the six ASCII characters \ud800
 class FrameEncodingTests(unittest.TestCase):
     def test_a_frame_with_a_lone_surrogate_is_sent_as_valid_utf8_json(self):
         message = {"type": "card", "card": {"slot": "c1", "state": "valid", "info": {"title": "A" + LONE + "B"}}}
-        frame = cardd.encode_frame(message)
+        frame = card_wire.encode_frame(message, cardd.log)
         self.assertTrue(frame.endswith(b"\n"))
         decoded = json.loads(frame.decode("utf-8"))            # strict: what every consumer does
         self.assertEqual(decoded["card"]["state"], "valid")
         self.assertEqual(decoded["card"]["info"]["title"], "A?B")
 
     def test_keys_and_nested_values_are_covered_too(self):
-        frame = cardd.encode_frame({"type": "shape", LONE: [{"detail": LONE + "\udfff"}]})
+        frame = card_wire.encode_frame({"type": "shape", LONE: [{"detail": LONE + "\udfff"}]}, cardd.log)
         self.assertEqual(json.loads(frame.decode("utf-8")), {"type": "shape", "?": [{"detail": "??"}]})
 
     def test_ordinary_text_is_sent_unchanged(self):
         message = {"type": "card", "card": {"info": {"title": "Colección ñ — 収集 🙂"}}}
-        self.assertEqual(json.loads(cardd.encode_frame(message).decode("utf-8")), message)
-        self.assertIn("Colección ñ — 収集 🙂".encode("utf-8"), cardd.encode_frame(message))
+        self.assertEqual(json.loads(card_wire.encode_frame(message, cardd.log).decode("utf-8")), message)
+        self.assertIn("Colección ñ — 収集 🙂".encode("utf-8"), card_wire.encode_frame(message, cardd.log))
 
     def test_an_oversized_frame_with_a_lone_surrogate_still_loses_only_its_cover(self):
-        message = {"type": "card", "card": {"state": "valid", "info": {"title": LONE, "cover_data": "x" * cardd.MAX_FRAME_BYTES}}}
+        message = {"type": "card", "card": {"state": "valid", "info": {"title": LONE, "cover_data": "x" * card_wire.MAX_FRAME_BYTES}}}
         with redirect_stdout(io.StringIO()):
-            frame = cardd.encode_frame(message)
+            frame = card_wire.encode_frame(message, cardd.log)
         info = json.loads(frame.decode("utf-8"))["card"]["info"]
         self.assertEqual((info["title"], info.get("cover_omitted")), ("?", True))
 
@@ -84,7 +85,7 @@ class HostileShapeDocumentTests(unittest.TestCase):
     def insert(self, shape_json):
         tmp = Path(tempfile.mkdtemp(prefix="cardd-frames-"))
         self.addCleanup(__import__("shutil").rmtree, tmp, True)
-        server = cardd.Server(Path("/nonexistent.sock"), "nobody")
+        server = card_wire.Server(Path("/nonexistent.sock"), "nobody", log=cardd.log)
         ours, theirs = socket.socketpair()
         self.addCleanup(ours.close); self.addCleanup(theirs.close)
         ours.setblocking(False)
@@ -104,7 +105,7 @@ class HostileShapeDocumentTests(unittest.TestCase):
                 if card.shape and card.shape.get("state") != "preparing":
                     break
                 waited.wait(0.01)
-            snapshot = cardd.encode_frame(manager.snapshot())    # what a client that connects now is sent
+            snapshot = card_wire.encode_frame(manager.snapshot(), cardd.log)    # what a client that connects now is sent
         theirs.settimeout(5)
         received = b""
         while True:

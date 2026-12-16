@@ -81,6 +81,8 @@ node_modules/
 dist/
 examples/mun-collect/mun-collect
 examples/mun-collect/tests/test_save
+examples/front-display/ramp
+examples/front-display/tests/test_client
 services/mun-shell/tests/displaydevice_test
 services/mun-shell/tests/gamepadmap_test
 services/mun-shell/tests/motionclock_test
@@ -88,6 +90,8 @@ services/mun-shell/tests/startupclock_test
 services/mun-shell/tests/playbackhealth_test
 services/mun-shell/tests/pngchunks_test
 services/mun-shell/tests/decodingmarker_test
+services/mun-shell/tests/soundcards_test
+services/mun-shell/tests/lineframes_test
 services/mun-shell/tests/systemsounds_test
 services/mun-shell/tests/moc_systemsounds.cpp
 examples/mun-gl-probe/mun-gl-probe

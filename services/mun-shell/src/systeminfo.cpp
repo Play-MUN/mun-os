@@ -1,5 +1,7 @@
 #include "systeminfo.h"
 
+#include "soundcards.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -186,6 +188,16 @@ void SystemInfo::refreshNetwork()
     m_wifiConnected = wifiConnected;
     m_addresses = addresses;
     emit networkChanged();
+}
+
+QString SystemInfo::soundOutput() const
+{
+    return qEnvironmentVariable("MUN_SHELL_SOUND_OUTPUT");
+}
+
+QString SystemInfo::soundCard() const
+{
+    return QString::fromStdString(soundcards::firstCardName(readFile(QStringLiteral("/proc/asound/cards")).toStdString()));
 }
 
 QString SystemInfo::shellVersion() const

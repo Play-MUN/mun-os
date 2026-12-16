@@ -45,11 +45,13 @@ reparar y que además es un kit de desarrollo.
 MUN OS v0.1.0-dev.6 es una versión preliminar de desarrollo. En la consola
 virtual:
 
-- **La interfaz de la consola** arranca sola, con la intro corta de MUN y su
-  sonido: Inicio, y un arco abajo con Juegos, Universo, Inicio, Configuración
-  y Apagar. Configuración tiene la pantalla (su resolución y su frecuencia),
-  el sonido, la red, los mandos, el idioma (español o inglés) y la hora, la
-  apariencia, la privacidad, el almacenamiento y el sistema.
+- **Inicio** muestra un arco de navegación con Juegos, Universo, Inicio,
+  Configuración y Apagar. Las imágenes que incluyen el
+  [sonido de arranque](os/README.md#the-start-ups-sound) (en inglés)
+  reproducen antes una breve introducción. En Configuración puedes ajustar
+  la resolución y la frecuencia de la pantalla, el sonido, la red, los
+  mandos, el idioma (español o inglés), la hora, la apariencia, la
+  privacidad, el almacenamiento y las opciones del sistema.
 - **Juegos** muestra la biblioteca: juegos guardados como archivos en la
   consola, o en una carpeta llamada `MUN` de una microSD normal
   ([biblioteca](docs/library.md), en inglés; experimental). Al elegir uno se
@@ -85,19 +87,19 @@ Son capturas de la consola virtual
 arriba es la prepantalla de MUN Collect vestida con el ejemplo sea, el
 primero de MUN Shape.
 
-**En MUN Dev,** nuestro perfil de desarrollo sobre la Radxa Dragon Q6A, la
-placa sobre la que se hace MUN, el mismo sistema funciona en hardware real:
-1080p a 60 Hz por HDMI con la GPU de la placa, sonido, mandos Bluetooth y una
-biblioteca en microSD. Su pantalla frontal, **3MB1**, tiene un servicio
-propio en el código, todavía no en la imagen. Es un perfil experimental que
-construyes tú, sin imagen para descargar: [MUN Dev](docs/es/mun-dev.md) dice
-lo que se ha comprobado allí y lo que no.
+**MUN Dev** es el perfil experimental para la Radxa Dragon Q6A. Admite
+1080p a 60 Hz por HDMI, sonido, mandos Bluetooth y una biblioteca en
+microSD. La imagen la construyes tú. La [guía de MUN Dev](docs/es/mun-dev.md)
+recoge las pruebas en la placa y sus resultados.
 
-**Todavía no:** actualizaciones de juegos y del sistema, Universo (donde
-estarán juegos, herramientas para hacer los tuyos y la recuperación de tus
-juegos en otra consola), 3MB1 en la imagen y juegos que dibujen en ella, y la
-consola montada. [Arquitectura](docs/architecture.md) (en inglés) dice lo que
-existe y lo que está previsto.
+La imagen incluye el servicio de **[3MB1](docs/front-display.md)**
+(en inglés), la pantalla frontal opcional. Solo arranca si está presente
+el dispositivo SPI. En la Q6A hay que activar SPI 12 por separado.
+La consola virtual funciona sin el panel.
+
+**Siguen en desarrollo** las actualizaciones de juegos y del sistema,
+Universo, las escenas de 3MB1 y la consola montada. Consulta los planes
+en [Arquitectura](docs/architecture.md) (en inglés).
 
 ## Abierto, y hacia dónde va
 

@@ -1,16 +1,14 @@
 # The front display, 3MB1
 
-**Experimental, on this branch.** 3MB1 is the console's front display: 256 × 64
-yellow pixels of 16 grey levels. The console shows its own scenes on it
-(the start-up, a game's loading), under the player's brightness and Off in
-Settings and a panel care that dims, rests and moves what stays still. A game
-can put its own pictures on it during its session, through the contract
-below; a game that does not, a console without the panel, or a panel the
-player turned off changes nothing for the game.
+**Experimental.** 3MB1 is an optional 256 × 64 yellow OLED with 16 grey
+levels. The image includes [mun-displayd](../services/mun-displayd/README.md).
+The service starts only when `/dev/spidev12.0` is present. The Q6A build
+does not enable SPI 12 automatically or include built-in scenes.
 
-The console takes finished pictures only. Text, drawing, scenes and the tools
-that make them belong to the developer's side; the console decides what is
-seen and when ([mun-displayd](../services/mun-displayd/README.md)).
+A game can send completed frames during its session. The game draws text
+and graphics. The console controls brightness, dimming, pixel shifting
+and sleep. Players can turn the panel off in Settings. Gameplay must remain
+fully functional on the TV when the display is off or unavailable.
 
 ## Declaring it
 

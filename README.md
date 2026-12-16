@@ -42,11 +42,11 @@ that is also a dev kit.
 
 MUN OS v0.1.0-dev.6 is a development preview. In the virtual console:
 
-- **The console's interface** starts on its own, with MUN's short intro and
-  its sound: Home, and an arc at the foot with Games, Universe, Home,
-  Settings and Power off. Settings has the display (its resolution and
-  refresh rate), sound, the network, controllers, the language (English or
-  Spanish) and the time, appearance, privacy, storage and the system.
+- **Home** opens with a navigation arc for Games, Universe, Home, Settings
+  and Power off. Builds that include the [start-up sound](os/README.md#the-start-ups-sound)
+  play a short intro first. Settings covers display resolution and refresh
+  rate, sound, network, controllers, language (English or Spanish), time,
+  appearance, privacy, storage and system options.
 - **Games** lists the library: games kept as files on the console, or in a
   folder named `MUN` on an ordinary microSD ([library](docs/library.md),
   experimental). Choosing one opens its **pre-screen**: the game has the
@@ -80,18 +80,19 @@ These are screenshots of the virtual console
 is MUN Collect's pre-screen dressed in the sea sample, MUN Shape's first
 example.
 
-**On MUN Dev,** our development profile on the Radxa Dragon Q6A, the board
-MUN is built on, the same system runs on real hardware: 1080p at 60 Hz over
-HDMI through the board's GPU, sound, Bluetooth controllers and a library on
-microSD. Its front display, **3MB1**, has a service of its own in the
-source, not yet in the image. It is an experimental profile you build
-yourself, with no image to download:
-[MUN Dev](docs/mun-dev.md) says what has been checked there and what has not.
+**MUN Dev** is the experimental build for the Radxa Dragon Q6A. It supports
+1080p at 60 Hz over HDMI, audio, Bluetooth controllers and a library on
+microSD. You build it yourself. The [MUN Dev guide](docs/mun-dev.md)
+lists the hardware checks and their results.
 
-**Not yet:** game and system updates, Universe (where games, tools to make
-your own and recovering your games on another console will be), 3MB1 in the
-image and games drawing on it, and the assembled console.
-[Architecture](docs/architecture.md) says what exists and what is planned.
+The image includes the service for **[3MB1](docs/front-display.md)**, the
+optional front display. It starts only when the SPI device is present.
+On the Q6A you need to enable SPI 12 separately. The virtual console runs
+without the panel.
+
+**Still in development** are game and system updates, Universe, the
+built-in scenes for 3MB1 and the assembled console. See
+[Architecture](docs/architecture.md) for the roadmap.
 
 ## Open, and where it is going
 

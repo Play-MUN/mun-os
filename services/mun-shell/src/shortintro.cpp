@@ -592,12 +592,16 @@ void ShortIntroPicture::glowOver(QRgb *pixels, int stride) const
         }
         QRgb *line = pixels + size_t(y) * stride;
         for (int u = 0; u < w4;) {
+#if defined(__ARM_NEON)
+            // Only NEON has blendQuad; without it quadTo stays 0 and every
+            // column takes blendGlow below.
             if (u >= quadFrom && u + 4 <= quadTo) {
                 if (std::any_of(shows.begin() + u, shows.begin() + u + 5, [](char c) { return c; }))
                     blendQuad(line + m_spans[u], row.data() + u * 3, quad);
                 u += 4;
                 continue;
             }
+#endif
             const int u1 = std::min(w4 - 1, u + 1), x0 = m_spans[u];
             if (shows[u] || shows[u1])
                 blendGlow(line + x0, m_across.data() + x0, m_spans[u + 1] - x0, row.data() + u * 3, row.data() + u1 * 3);

@@ -580,6 +580,111 @@ def contextlib_quiet():
     return stack
 
 
+class TemplateEditTests(unittest.TestCase):
+    """The variants rewrite the template's lines. An edit to the template, a comment or spacing, never turns the
+    package asked for into another one: a game stays a game, a deliberately broken variant stays broken, or
+    nothing is written (template_drift). Expected manifests: the same writer with the template as it is."""
+
+    COMMENT = 'kind = "test"          # a test card: described by the console, never executed\n'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="card template "))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.game = self.tmp / "sample"
+        self.game.write_bytes(b"\x7fELF sample")
+
+    def stage(self, variant, template=None, **options):
+        staging = Path(tempfile.mkdtemp(dir=self.tmp))
+        with unittest.mock.patch.object(image, "VALID_MANIFEST", template or image.VALID_MANIFEST):
+            image.populate(staging, variant, **options)
+        return staging
+
+    def games(self):
+        """Every way the writer makes a game, with the options it is asked for."""
+        saves = dict(directory="slot", units=["a.sav"], checks=["sha256"], max_bytes=4096)
+        return (("game", dict(game_binary=self.game)), ("game-bad-entry", {}),
+                ("full", dict(game_binary=self.game)), ("game-gl", dict(game_binary=self.game, access="mount")),
+                ("game-gl", dict(game_binary=self.game, saves=saves, card_id="mun.asked", version="2.0.0")))
+
+    def test_a_full_game_keeps_the_title_chosen_just_as_the_ordinary_game_does(self):
+        # The filler changes the free space, never the game's manifest.
+        with unittest.mock.patch.object(image, "FULL_FILLER_BYTES", 128):
+            for title, expected in (("MUN Test Card", "MUN Collect"), ("Cueva de Luna", "Cueva de Luna")):
+                for naming in ("mun", "earlier"):
+                    with self.subTest(title=title, naming=naming):
+                        options = dict(title=title, naming=naming, game_binary=self.game)
+                        full = self.stage("full", **options)
+                        ordinary = self.stage("game", **options)
+                        manifest = MANIFEST_NAMES[naming]
+                        self.assertEqual((full / manifest).read_bytes(), (ordinary / manifest).read_bytes())
+                        self.assertEqual(validate_card(DirectorySource(full)).title, expected)
+
+    def test_the_template_has_the_line_these_edits_start_from(self):
+        self.assertEqual(image.VALID_MANIFEST.count(self.COMMENT), 1)
+
+    def test_a_changed_comment_or_spacing_leaves_every_game_byte_for_byte_the_same(self):
+        edits = (self.COMMENT.replace("# a test card:", "# a test package:"),
+                 'kind = "test"\t# a test card\n', 'kind = "test"\n', 'kind = "test"   \n')
+        for variant, options in self.games():
+            expected = (self.stage(variant, **options) / MANIFEST).read_bytes()
+            self.assertIn(b'kind = "game"\nentry = "content/', expected, variant)
+            for edit in edits:
+                staged = self.stage(variant, image.VALID_MANIFEST.replace(self.COMMENT, edit), **options)
+                self.assertEqual((staged / MANIFEST).read_bytes(), expected, (variant, edit))
+
+    def test_a_line_a_game_is_written_from_that_is_missing_repeated_or_respaced_writes_nothing(self):
+        lines = {"kind": self.COMMENT, "id": 'id = "mun.testcard"\n', "title": 'title = "MUN Test Card"\n'}
+        for key, line in lines.items():
+            spaced = line.replace(" = ", "  = ", 1)
+            for edit in ("", line + line, spaced):
+                template = image.VALID_MANIFEST.replace(line, edit)
+                for variant, options in self.games():
+                    with self.assertRaises(CardError, msg=(variant, key, edit)) as ctx:
+                        self.stage(variant, template, **options)
+                    self.assertEqual(ctx.exception.code, "template_drift", (variant, key, edit))
+
+    def test_each_option_s_line_missing_writes_nothing(self):
+        profile, saves = 'profile = "linux-arm64-v0"\n', 'location = "saves"     # reserved for future save data; empty in v0\n'
+        directory_saves = dict(directory="d", units=["u"], checks=[], max_bytes=1)
+        cases = ((profile, "game-gl", dict(game_binary=self.game)),
+                 (saves, "game-gl", dict(game_binary=self.game, saves=directory_saves)),
+                 ('version = "0.1.0"\n', "valid", dict(version="1.0.0")),
+                 ('id = "mun.testcard"\n', "valid", dict(card_id="mun.asked")))
+        for line, variant, options in cases:
+            with self.assertRaises(CardError, msg=line) as ctx:
+                self.stage(variant, image.VALID_MANIFEST.replace(line, ""), **options)
+            self.assertEqual(ctx.exception.code, "template_drift", line)
+
+    def test_a_broken_variant_never_comes_out_valid(self):
+        # The line each deliberate defect is written into (VARIANTS); without it there is no defect to write.
+        defects = {"bad-toml": 'title = "MUN Test Card"\n', "missing-fields": 'version = "0.1.0"\n',
+                   "bad-schema": "schema = 1\n", "bad-arch": 'arch = "aarch64"\n',
+                   "bad-profile": 'profile = "linux-arm64-v0"\n', "unsafe-path": 'root = "content"\n',
+                   "absolute-path": 'cover = "cover.png"\n', "missing-file": 'cover = "cover.png"\n',
+                   "game-without-entry": self.COMMENT}
+        for variant, line in defects.items():
+            with self.assertRaises(CardError, msg=variant) as ctx:
+                validate_card(DirectorySource(self.stage(variant)))
+            self.assertNotEqual(ctx.exception.code, "template_drift", variant)
+            with self.assertRaises(CardError, msg=variant) as ctx:
+                self.stage(variant, image.VALID_MANIFEST.replace(line, ""))
+            self.assertEqual(ctx.exception.code, "template_drift", variant)
+
+    def test_a_refused_template_leaves_the_package_already_there_as_it_was(self):
+        from mun_card import cli
+        target = self.tmp / "kept.mun"
+        target.write_bytes(b"the previous package")
+        template = image.VALID_MANIFEST.replace(self.COMMENT, 'kind  = "test"\n')
+        err = io.StringIO()
+        with unittest.mock.patch.object(image, "VALID_MANIFEST", template), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(["create", str(target), "--variant", "game-gl", "--game", str(self.game), "--force"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("template_drift", err.getvalue())
+        self.assertEqual(target.read_bytes(), b"the previous package")
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["kept.mun", "sample"], "nothing else is left")
+
+
 class ImageTests(unittest.TestCase):
     def build(self, variant: str, size: int = 8) -> Path:
         tmp = Path(tempfile.mkdtemp(prefix="cardimg-"))

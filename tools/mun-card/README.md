@@ -23,7 +23,11 @@ so the host and the guest apply exactly the same rules
 
 `--id` and `--version` set `card.id` (the same for every edition of a game:
 saves belong to it) and `content.version`, checked by the console's own rules
-when the card is made; without them a variant keeps its own. The whole walk,
+when the card is made; without them a variant keeps its own. Each variant
+is written by rewriting lines of one template manifest (`mun_card.image`);
+a line it rewrites must be there exactly once, whatever comment follows it,
+or nothing is written (`template_drift`), so an edit to the template never
+turns a game into a test card or a defective variant into a valid one. The whole walk,
 from the executable to a save restored after a restart, is in
 [create a card](../../docs/guides/create-game-card.md).
 

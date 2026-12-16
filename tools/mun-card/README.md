@@ -1,6 +1,6 @@
 # mun-card
 
-Host tool for laboratory Game Card images: create, inspect offline, hash,
+Host tool for laboratory card images: create, inspect offline, hash,
 convert. It shares the `mun_card` package with the console's card service,
 so the host and the guest apply exactly the same rules
 ([card format](../../docs/game-cards.md)).
@@ -17,13 +17,26 @@ so the host and the guest apply exactly the same rules
 ./mun card create mine --variant game --game mun-collect --title "My Collect" \
     --id org.example.mycollect --version 1.0.0 --cover cover.png --accent "#2E7EC5"   # a card of your own
 ./mun card convert old new --game-supports-mun-names   # a MUN-names copy; old is never changed
+./mun card create build/mine.mun --variant game --game mun-collect   # a game package, written where it is named
+./mun card package-name "My Game 2.mun"       # the package name rule the console reads; --json for its facts
 ```
 
 `--id` and `--version` set `card.id` (the same for every edition of a game:
 saves belong to it) and `content.version`, checked by the console's own rules
 when the card is made; without them a variant keeps its own. The whole walk,
 from the executable to a save restored after a restart, is in
-[create a Game Card](../../docs/guides/create-game-card.md).
+[create a card](../../docs/guides/create-game-card.md).
+
+A target ending in `.mun`, bare (`mine.mun`), relative or absolute, is a game
+package written as the file it names, once its base name follows the rule the
+console's library reads (`mun_card.package`: 1 to 120 ASCII letters, digits,
+spaces, dots, dashes and underscores, beginning with a letter or a digit,
+then `.mun`; the library also reads `.mundisk`, the earlier name). A name the
+rule refuses is refused before anything is written, with a name that would
+do. `package-name NAME` checks a name by that rule (exit 0 or 1; `--json`
+gives the rule's facts as well): a system whose tool has it reads `.mun`. A
+bare name without `.mun` keeps the laboratory's `.local/gamecards/NAME.img`,
+and a package that is not there never stands for a laboratory image.
 
 New cards carry `mun.toml` and their saves `mun-save/1`; `--earlier-names`
 makes a card with `neptune.toml` and `neptune-save/1` for compatibility

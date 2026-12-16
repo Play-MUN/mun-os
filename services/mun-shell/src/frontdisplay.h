@@ -1,0 +1,91 @@
+// FrontDisplay is the shell's side of the front display, 3MB1
+// (services/mun-displayd): the player's Off and brightness level as the
+// display service holds them, the requests of Settings that change them, and
+// the player's activity, which keeps the panel from dimming and going dark.
+// The shell never writes to the panel: the service is its one writer.
+//
+// One request at a time on the service's socket: a JSON line out, its reply
+// line back (services/mun-displayd/README.md). A change is followed by a
+// status request, so what Settings shows is what the service holds,
+// whether the change was kept included. Without the service (a console
+// without the panel, a service not started yet) `available` is false and
+// Settings says so; activity is then looked for at most every 30 s.
+//
+// Activity is a key press the shell receives, the controllers' included
+// (src/gamepads.cpp posts them as keys), auto-repeat excluded, sent at most
+// once a second: main.cpp installs this object as an event filter on the
+// application. Which key it was never leaves the shell.
+#pragma once
+
+#include "lineframes.h"
+
+#include <QElapsedTimer>
+#include <QJsonObject>
+#include <QList>
+#include <QLocalSocket>
+#include <QObject>
+#include <QTimer>
+#include <QtQml/qqmlregistration.h>
+
+class FrontDisplay : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+    // The service answered the last request.
+    Q_PROPERTY(bool available READ available NOTIFY changed)
+    // The player's Off: the panel stays dark whatever the system asks it to show.
+    Q_PROPERTY(bool off READ off NOTIFY changed)
+    // The player's level, the controller's contrast code (night 6, normal 12,
+    // high 20; the service never goes past 20).
+    Q_PROPERTY(int level READ level NOTIFY changed)
+    // False when the service could not read the kept preferences: the panel
+    // stays dark until the player chooses.
+    Q_PROPERTY(bool known READ known NOTIFY changed)
+    // What the last change achieved, as the service says it: "kept",
+    // "this_boot" (until the console is turned off), "not_kept"; empty
+    // before any change since the service started.
+    Q_PROPERTY(QString kept READ kept NOTIFY changed)
+
+public:
+    explicit FrontDisplay(QObject *parent = nullptr);
+    ~FrontDisplay() override;
+
+    bool available() const { return m_available; }
+    bool off() const { return m_off; }
+    int level() const { return m_level; }
+    bool known() const { return m_known; }
+    QString kept() const { return m_kept; }
+
+    Q_INVOKABLE void refresh();
+    // The player's level; after an Off, or preferences that could not be
+    // read, it also turns the display back on.
+    Q_INVOKABLE void choose(int level);
+    Q_INVOKABLE void turnOff();
+
+signals:
+    void changed();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    void ask(const QJsonObject &request);
+    void sendNext();
+    void readLines();
+    void answered(const QJsonObject &request, const QJsonObject &reply);
+    void lost();
+
+    QLocalSocket m_socket;
+    LineFrames m_frames{4096};
+    QList<QJsonObject> m_queue;  // the first one is in flight while m_inFlight
+    bool m_inFlight = false;
+    QTimer m_timeout;
+    QElapsedTimer m_lastActivity;
+    QElapsedTimer m_lastLoss;    // when the service was last found absent or gone
+    bool m_available = false;
+    bool m_off = false;
+    bool m_known = true;
+    int m_level = 12;
+    QString m_kept;
+};

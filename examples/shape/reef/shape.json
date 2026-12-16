@@ -449,6 +449,33 @@
     ]
    }
   },
+  "portal": {
+   "image": "sheets/portal.png",
+   "frame": [
+    146,
+    184
+   ],
+   "clips": {
+    "turn": [
+     0,
+     24,
+     8,
+     "blend"
+    ],
+    "open": [
+     24,
+     8,
+     16,
+     "once"
+    ],
+    "close": [
+     32,
+     8,
+     16,
+     "once"
+    ]
+   }
+  },
   "bubble": {
    "image": "sheets/bubble.png"
   },
@@ -1343,6 +1370,17 @@
     ],
     "lag": 0.6
    }
+  },
+  "portal": {
+   "sheet": "portal",
+   "clip": "turn",
+   "at": [
+    960,
+    490.2
+   ],
+   "z": 0.174,
+   "keep": "identity",
+   "rest": "shut"
   }
  },
  "paths": {
@@ -2014,6 +2052,35 @@
    "loop": true,
    "pace": "even"
   },
+  "portal-rise": {
+   "to": "disc",
+   "seconds": 0.5,
+   "ease": "out"
+  },
+  "portal-float": {
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     2,
+     -3
+    ],
+    [
+     0,
+     -6
+    ],
+    [
+     -2,
+     -3
+    ]
+   ],
+   "origin": "disc",
+   "seconds": 6,
+   "loop": true,
+   "pace": "even"
+  },
   "gather": {
    "points": [
     [
@@ -2169,6 +2236,22 @@
     ]
    }
   },
+  "portal.shut": {
+   "hidden": true
+  },
+  "portal.opening": {
+   "path": "portal-rise",
+   "clip": "open",
+   "then": "open"
+  },
+  "portal.open": {
+   "path": "portal-float",
+   "clip": "turn"
+  },
+  "portal.closing": {
+   "clip": "close",
+   "then": "shut"
+  },
   "fish-near.gather": {
    "path": "gather"
   },
@@ -2284,12 +2367,14 @@
   "focus.play": {
    "do": {
     "fish-near": "gather",
-    "glow": "bright"
+    "glow": "bright",
+    "portal": "opening"
    }
   },
   "focus.away": {
    "fish-near": "swim",
-   "glow": "on"
+   "glow": "on",
+   "portal": "closing"
   },
   "launch": {
    "fish-near": "dive",

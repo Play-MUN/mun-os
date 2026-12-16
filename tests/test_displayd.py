@@ -1,0 +1,777 @@
+"""The front display's service (services/mun-displayd): the contrast ceiling,
+scoped scenes and the player's Off, preferences, recovery after a device
+error, panel care, the control socket, and a game's session: its frames
+under the same rules and its endpoint (`mun-display/1`, games.py).
+
+Expected values come from the service's contract (its README and the
+docstring of displayd.py): contrast 1..20; dimming from dim_after (30 s)
+over dim_ramp (10 s) down to dim_contrast (6) or the player's level if it is
+lower; dark at off_after (120 s). The locked-controller model follows the
+SSD1362 sheet: a locked command interface (FDh 16h) ignores every command
+but FDh 12h."""
+import errno
+import json
+import os
+import shutil
+import selectors
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVICE = ROOT / "services" / "mun-displayd"
+sys.path.insert(0, str(SERVICE))
+
+import journal  # noqa: E402
+import panel  # noqa: E402
+from panel import H, PIXELS, W, Care, DeviceError, Panel, frame_of, levels, pack  # noqa: E402
+import games  # noqa: E402
+from control import dispatch, may_manage_sessions  # noqa: E402
+from player import Player  # noqa: E402
+from policy import POLICY, parse_policy, validate  # noqa: E402
+from preferences import Preferences, Remembered  # noqa: E402
+
+journal.log = lambda *words: None  # the journal lines are not under test here
+
+
+def solid(level):
+    return frame_of(bytes([level]) * PIXELS)
+
+
+def scene(*frames):
+    return b"".join(frames)
+
+
+class Bus:
+    """A device standing for the panel: records 9-bit command words and 8-bit data, and models the lock.
+    `fail` lists write numbers (from 1) that raise EIO; `short` lists those that take half their bytes."""
+
+    chunk = 4096 // 9 * 9
+
+    def __init__(self, locked=False, lit=False, fail=(), short=()):
+        self.locked, self.lit, self.fail, self.short = locked, lit, set(fail), set(short)
+        self.width, self.count, self.commands, self.data = 9, 0, [], bytearray()
+
+    def bits(self, n):
+        self.width = n
+
+    def write(self, data):
+        self.count += 1
+        if self.count in self.fail:
+            raise OSError(errno.EIO, "EIO")
+        if self.count in self.short:
+            return len(data) // 2
+        if self.width == 8:
+            self.data += data
+            return len(data)
+        words = list(struct.unpack("<%dH" % (len(data) // 2), data))
+        self.commands.append(words)
+        for i, word in enumerate(words):
+            if self.locked:
+                if word == 0xFD and words[i + 1:i + 2] == [0x12]:
+                    self.locked = False
+                continue
+            if word == 0xAE:
+                self.lit = False
+            elif word == 0xAF:
+                self.lit = True
+        return len(data)
+
+    def contrasts(self):
+        out = []
+        for words in self.commands:
+            for i, word in enumerate(words[:-1]):
+                if word == 0x81:
+                    out.append(words[i + 1])
+        return out
+
+    def close(self):
+        pass
+
+
+class Scenes:
+    """A scene directory: `loading` (4 frames), `still` (one frame), `stars` (the saver, 2 frames)."""
+
+    def __init__(self, case):
+        self.dir = tempfile.mkdtemp()
+        case.addCleanup(shutil.rmtree, self.dir)
+        self.write("loading", scene(solid(3), solid(5), solid(7), solid(9)))
+        self.write("still", solid(4))
+        self.write("stars", scene(solid(1), solid(2)))
+
+    def write(self, name, data):
+        Path(self.dir, name + ".bin").write_bytes(data)
+
+
+def player(case, bus=None, preferences=None, **policy):
+    p = validate(dict(POLICY, **policy))
+    bus = bus or Bus()
+    pl = Player(Panel(bus, p["contrast"]), Scenes(case).dir, p, preferences or Remembered(p["contrast"]),
+                sleep=lambda seconds: None)
+    pl.panel.off()
+    return pl, bus
+
+
+class Pace(unittest.TestCase):
+    """A scene's frames are due one every 1 / panel.FPS, whether it is played or held."""
+
+    def test_a_held_scene_shows_every_frame_on_time_as_a_played_one_does(self):
+        # `loading` has 4 frames: the last is due at 3 / FPS. The loop is the service's (displayd.py): wait what
+        # the player asks, then let it act. A frame skipped because the wait was too long counts as dropped.
+        for kind in ("play", "hold"):
+            with self.subTest(kind=kind):
+                pl, _ = player(self)
+                t = 100.0
+                getattr(pl, kind)("loading", "boot", t)
+                content, now = pl.content, t
+                while now < t + 3 / panel.FPS + 0.005:
+                    now += max(pl.timeout(now), 1e-6)
+                    pl.tick(now)
+                self.assertEqual((content.index, content.dropped), (3, 0))
+
+
+class Ceiling(unittest.TestCase):
+    """nothing past contrast 20 reaches the panel, by any path."""
+
+    def test_the_panel_refuses_a_code_past_the_ceiling_before_writing(self):
+        for value in (0, 21, 42, 47, True, 12.0):
+            with self.assertRaises(ValueError, msg=value):
+                panel.check_contrast(value)
+            with self.assertRaises(ValueError):
+                Panel(Bus(), value)
+        bus = Bus()
+        p = Panel(bus, 12)
+        with self.assertRaises(ValueError):
+            p.wake(solid(5), 21)
+        with self.assertRaises(ValueError):
+            p.set_contrast(42)
+        self.assertEqual(bus.commands, [], "a refused contrast wrote nothing")
+
+    def test_the_policy_refuses_a_level_past_the_ceiling(self):
+        for item in ("contrast=21", "contrast=42", "dim_contrast=21", "contrast=0"):
+            with self.assertRaises(ValueError, msg=item):
+                parse_policy(item)
+        for level in (6, 12, 20):
+            self.assertEqual(parse_policy("contrast=%d" % level)["contrast"], level)
+
+    def test_live_level_changes_stop_at_the_ceiling(self):
+        pl, bus = player(self)
+        t = 1000.0
+        pl.play("loading", "s", t, loops=100)
+        for value in (6, 12, 20, 21, 42, 0):
+            try:
+                pl.set_level(value, t)
+            except ValueError:
+                pass
+        # The first 12 is the initialisation's; then one 81h per accepted change.
+        self.assertEqual(bus.contrasts(), [12, 6, 12, 20])
+        self.assertEqual(pl.level, 20)
+
+
+class Dimming(unittest.TestCase):
+    """idle dims to 6 (or the player's lower level) and never brightens the panel."""
+
+    def test_each_level_dims_to_six_by_forty_seconds_and_goes_dark_at_120(self):
+        for base in (6, 12, 20):
+            pl, bus = player(self, contrast=base, saver="")
+            t = 500.0
+            pl.hold("still", "s", t)
+            seen = {}
+            for delta in (0, 29, 30, 35, 40, 60, 119, 120):
+                pl.tick(t + delta)
+                seen[delta] = pl.panel.contrast if pl.panel.state == "on" else pl.panel.state
+            self.assertEqual(seen[0], base)
+            self.assertEqual(seen[29], base)
+            self.assertEqual(seen[40], 6)
+            self.assertEqual(seen[119], 6)
+            self.assertEqual(seen[120], "off")
+            sent = bus.contrasts()
+            self.assertTrue(all(b <= a for a, b in zip(sent, sent[1:])), "never brighter while idle: %s" % sent)
+            self.assertTrue(all(6 <= c <= base for c in sent), sent)
+
+    def test_a_level_below_the_dim_level_is_never_raised(self):
+        pl, bus = player(self, contrast=3, saver="")
+        t = 10.0
+        pl.hold("still", "s", t)
+        for delta in (0, 35, 45, 100):
+            pl.tick(t + delta)
+        self.assertEqual(set(bus.contrasts()), {3})
+
+
+class Scopes(unittest.TestCase):
+    """a system scene ends with clear and its scope; Off belongs to the player."""
+
+    def test_no_request_takes_or_ends_a_game_sessions_frames(self):
+        pl, _ = player(self)
+        for request in ({"op": "play", "scene": "loading", "scope": "game:s1"},
+                        {"op": "hold", "scene": "still", "scope": "game:s1"}, {"op": "clear", "scope": "game:s1"}):
+            self.assertEqual(dispatch(pl, request, 100.0)["error"]["code"], "bad_value", request)
+        self.assertTrue(dispatch(pl, {"op": "play", "scene": "loading", "scope": "launch-1"}, 100.0)["ok"])
+
+    def test_only_the_launcher_opens_and_closes_sessions(self):
+        # Root (the launcher), or the service's own user; the shell, also in the socket's group, is another uid.
+        self.assertTrue(may_manage_sessions(0))
+        self.assertTrue(may_manage_sessions(os.getuid()))
+        self.assertFalse(may_manage_sessions(os.getuid() + 1 if os.getuid() else 1))
+        self.assertFalse(may_manage_sessions(-1), "a peer that cannot be read is refused")
+
+    def test_two_launches_each_clearing_their_own_loading_scene(self):
+        pl, bus = player(self)
+        t = 100.0
+        self.assertTrue(pl.play("loading", "launch-1", t, loops=100)["shown"])
+        self.assertTrue(pl.clear("launch-1", t + 4)["cleared"])
+        self.assertEqual(pl.panel.state, "off")
+        self.assertTrue(pl.play("loading", "launch-2", t + 10, loops=100)["shown"])
+        self.assertEqual(pl.panel.state, "on")
+        self.assertTrue(bus.lit)
+
+    def test_a_late_clear_from_an_earlier_launch_leaves_the_next_one_alone(self):
+        pl, _ = player(self)
+        t = 100.0
+        pl.play("loading", "launch-1", t, loops=100)
+        pl.play("loading", "launch-2", t + 1, loops=100)
+        self.assertFalse(pl.clear("launch-1", t + 2)["cleared"])
+        self.assertEqual(pl.content.scope, "launch-2")
+        self.assertEqual(pl.panel.state, "on")
+
+    def test_the_players_off_wins_until_they_enable_the_display(self):
+        pl, bus = player(self)
+        t = 100.0
+        pl.play("loading", "launch-1", t, loops=100)
+        self.assertEqual(pl.user_off(t + 1), {"kept": "kept"})
+        self.assertFalse(bus.lit)
+        self.assertEqual(pl.play("loading", "launch-2", t + 2), {"shown": False, "why": "off"})
+        self.assertFalse(pl.clear("launch-2", t + 3)["cleared"])
+        pl.enable(t + 4)
+        self.assertTrue(pl.play("loading", "launch-2", t + 5)["shown"])
+
+    def test_scenes_after_the_idle_deadline_wait_for_a_trusted_action(self):
+        pl, _ = player(self, saver="")
+        t = 100.0
+        pl.play("loading", "dash", t)
+        pl.tick(t + 1)  # the scene ended: dark, the clock still runs
+        self.assertEqual(pl.play("loading", "dash", t + 140)["why"], "asleep")
+        pl.note_activity(t + 141)
+        self.assertTrue(pl.play("loading", "dash", t + 142)["shown"])
+
+    def test_bad_requests_are_refused_before_touching_the_panel(self):
+        pl, bus = player(self)
+        before = list(bus.commands)
+        for call in (lambda: pl.play("../etc/passwd", "s", 1.0), lambda: pl.play("missing", "s", 1.0),
+                     lambda: pl.play("loading", "bad scope", 1.0), lambda: pl.play("loading", "s", 1.0, loops=0),
+                     lambda: pl.play("loading", "s", 1.0, loops=101), lambda: pl.clear("", 1.0),
+                     lambda: pl.set_level("12", 1.0)):
+            with self.assertRaises(ValueError):
+                call()
+        self.assertEqual(bus.commands, before)
+
+
+class Kept(unittest.TestCase):
+    """preferences are read before anything is lit, and a reply never claims more than was kept."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        (self.dir / "state").mkdir()
+        (self.dir / "run").mkdir()
+
+    def preferences(self):
+        return Preferences(str(self.dir / "state" / "preferences.json"), str(self.dir / "run" / "off"), 12)
+
+    def readonly(self, folder):
+        folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        self.addCleanup(folder.chmod, stat.S_IRWXU)
+        if os.access(folder, os.W_OK):
+            self.skipTest("this user can write to a read-only folder (root)")
+
+    def test_an_off_and_a_level_survive_a_restart(self):
+        pl, _ = player(self, preferences=self.preferences())
+        pl.set_level(20, 1.0)
+        self.assertEqual(pl.user_off(2.0), {"kept": "kept"})
+        again, bus = player(self, preferences=self.preferences())
+        self.assertTrue(again.off)
+        self.assertEqual(again.level, 20)
+        self.assertEqual(again.play("loading", "s", 3.0), {"shown": False, "why": "off"})
+        self.assertFalse(bus.lit)
+        self.assertNotIn([0xAF], bus.commands)
+
+    def test_an_off_the_disk_cannot_take_holds_until_the_next_boot_and_says_so(self):
+        self.readonly(self.dir / "state")
+        pl, _ = player(self, preferences=self.preferences())
+        self.assertEqual(pl.user_off(1.0), {"kept": "this_boot"})
+        self.assertEqual(pl.status(1.0)["kept"], "this_boot")
+        again, _ = player(self, preferences=self.preferences())
+        self.assertTrue(again.off, "a restart in the same boot finds the Off")
+
+    def test_an_off_nothing_could_take_is_reported_as_not_kept(self):
+        self.readonly(self.dir / "state")
+        self.readonly(self.dir / "run")
+        pl, bus = player(self, preferences=self.preferences())
+        self.assertEqual(pl.user_off(1.0), {"kept": "not_kept"})
+        self.assertTrue(pl.off)
+        self.assertFalse(pl.play("loading", "s", 2.0)["shown"], "this process still honours it")
+
+    def test_preferences_that_cannot_be_read_keep_the_display_dark_until_enabled(self):
+        (self.dir / "state" / "preferences.json").write_text("{not json")
+        pl, bus = player(self, preferences=self.preferences())
+        self.assertEqual(pl.status(0.0)["preferences"], "unknown")
+        self.assertEqual(pl.play("loading", "s", 1.0), {"shown": False, "why": "preferences_unknown"})
+        self.assertFalse(bus.lit)
+        self.assertEqual(pl.enable(2.0), {"kept": "kept"})
+        self.assertTrue(pl.play("loading", "s", 3.0)["shown"])
+        self.assertEqual(json.loads((self.dir / "state" / "preferences.json").read_text()),
+                         {"v": 1, "off": False, "contrast": 12})
+
+    def test_a_file_past_the_ceiling_is_not_believed(self):
+        (self.dir / "state" / "preferences.json").write_text('{"v": 1, "off": false, "contrast": 42}')
+        loaded = self.preferences().load()
+        self.assertFalse(loaded["known"])
+        self.assertEqual(loaded["contrast"], 12)
+
+    def test_enabling_when_the_off_marker_cannot_be_removed_is_not_kept(self):
+        prefs = self.preferences()
+        pl, _ = player(self, preferences=prefs)
+        pl.user_off(1.0)
+        self.readonly(self.dir / "run")
+        self.assertEqual(pl.enable(2.0), {"kept": "not_kept"})
+
+
+class Recovery(unittest.TestCase):
+    """after a device error the service says the state is unknown, and only a whole unlock-and-AEh makes
+    it dark again."""
+
+    def test_a_locked_panel_whose_first_write_fails_is_unlocked_by_the_recovery(self):
+        bus = Bus(locked=True, lit=True, fail={1})
+        p = validate(dict(POLICY))
+        pl = Player(Panel(bus, 12), Scenes(self).dir, p, sleep=lambda s: None)
+        with self.assertRaises(DeviceError):
+            pl.panel.off()
+        self.assertEqual(pl.panel.state, "unknown")
+        self.assertTrue(pl.fail(DeviceError("first write")))
+        self.assertEqual(pl.panel.state, "off")
+        self.assertFalse(bus.lit, "the recovery's AEh reached an unlocked controller")
+        self.assertEqual(bus.commands[-1], [0xFD, 0x12, 0xAE])
+
+    def test_a_short_frame_write_stops_playback_and_recovers_dark(self):
+        pl, bus = player(self)
+        pl.play("loading", "s", 1.0, loops=100)
+        bus.short = {bus.count + 3}  # inside the next frame's data
+        with self.assertRaises(DeviceError):
+            pl.tick(1.2)
+        self.assertEqual(pl.panel.state, "unknown")
+        self.assertTrue(pl.fail(DeviceError("short")))
+        self.assertIsNone(pl.content)
+        self.assertEqual((pl.panel.state, bus.lit), ("off", False))
+
+    def test_a_device_that_keeps_failing_is_left_unknown_not_off(self):
+        pl, bus = player(self)
+        pl.play("loading", "s", 1.0)
+        bus.fail = set(range(bus.count + 1, bus.count + 100))
+        self.assertFalse(pl.fail(DeviceError("gone")))
+        self.assertEqual(pl.panel.state, "unknown")
+        self.assertEqual(pl.status(2.0)["display"], "unknown")
+
+
+class Protection(unittest.TestCase):
+    """Panel care: static images, static regions, alternating bright pixels."""
+
+    def icon_frames(self, alternate):
+        for i in range(121):  # 60 s at one sample every 0.5 s
+            pixels = bytearray(PIXELS)
+            for row in range(8):
+                pixels[W * row:W * row + 16] = bytes([15 - (i % 2 if alternate else 0)]) * 16
+            pixels[-1] = i % 2  # something else changes, so the whole frame is never static
+            yield frame_of(pixels), i * 0.5
+
+    def test_an_icon_alternating_between_14_and_15_is_a_static_region(self):
+        for alternate in (False, True):
+            care = Care(validate({}))
+            for frame, t in self.icon_frames(alternate):
+                care.sample(frame, t)
+            self.assertEqual(care.count, 16 * 8, "alternate=%s" % alternate)
+            self.assertFalse(care.static_image(60.0))
+
+    def test_a_moving_sprite_and_a_fading_trail_are_not(self):
+        care = Care(validate({}))
+        for i in range(121):
+            pixels = bytearray(PIXELS)
+            x = i % (W - 16)  # one pixel a sample: each column is covered 16 samples, 8 s < region_after
+            for row in range(8):
+                pixels[W * row + x:W * row + x + 16] = bytes([15]) * 16
+            # A trail: 64 pixels that fade one level a sample from 15, then start again.
+            pixels[W * 40:W * 40 + 64] = bytes([15 - i % 16]) * 64
+            care.sample(frame_of(pixels), i * 0.5)
+        self.assertEqual(care.count, 0)
+
+    def test_a_static_region_is_dimmed_on_the_panel(self):
+        pl, bus = player(self, saver="")
+        t = 10.0
+        pixels = bytearray(PIXELS)
+        pixels[0:64] = bytes([14]) * 64
+        moving = frame_of(bytes(pixels[:-1]) + b"\x01")  # the last pixel blinks: the frame is never static
+        Path(pl.scenes, "icon.bin").write_bytes(scene(*[frame_of(pixels), moving] * 30))
+        pl.play("icon", "s", t, loops=100)
+        step = 0.0
+        while step < 25:
+            pl.tick(t + step)
+            step += 0.25
+        self.assertGreaterEqual(pl.care.count, 64)
+        shown = levels(pl.shown)
+        self.assertEqual(max(shown[0:66]), 7, "level 14 dimmed by 0.5 (region_dim), shifted at most one pixel")
+
+    def test_a_static_image_gives_way_to_the_saver_and_the_deadline_still_holds(self):
+        pl, _ = player(self)
+        t = 10.0
+        pl.hold("still", "s", t)
+        step = 0.0
+        while step < 11:
+            pl.tick(t + step)
+            step += 0.5
+        self.assertEqual(pl.content.kind, "saver")
+        pl.tick(t + 120)
+        self.assertEqual(pl.panel.state, "off")
+
+
+class Frames(unittest.TestCase):
+
+    def test_pack_matches_a_bit_by_bit_reference(self):
+        data = bytes(range(16))
+        bits = "".join("1" + format(b, "08b") for b in data)
+        self.assertEqual(pack(data), int(bits, 2).to_bytes(len(bits) // 8, "big"))
+
+    def test_every_grey_level_reaches_the_wire_as_it_was_drawn(self):
+        pixels = bytes((x // 16 + y) % 16 for y in range(H) for x in range(W))
+        for contrast in (6, 12, 20):
+            bus = Bus()
+            Panel(bus, contrast).wake(frame_of(pixels), contrast)
+            decoded = bytearray()
+            for i in range(0, len(bus.data), 9):
+                block = int.from_bytes(bus.data[i:i + 9], "big")
+                for shift in range(63, -1, -9):
+                    word = (block >> shift) & 511
+                    self.assertTrue(word & 256, "D/C# set on every data word")
+                    decoded += bytes(((word >> 4) & 15, word & 15))
+            self.assertEqual(bytes(decoded), pixels)
+            self.assertEqual(len(set(decoded)), 16)
+            self.assertEqual(bus.contrasts(), [contrast])
+            self.assertEqual(bus.commands[-1], [0xAF], "lit only after the frame is written")
+
+
+def picture(level):
+    """A game's frame: every pixel at `level`."""
+    return solid(level)
+
+
+class Restart(unittest.TestCase):
+
+    def test_sockets_an_earlier_run_left_are_removed_when_the_service_starts(self):
+        # The runtime directory outlives a restart (mun-displayd.service, RuntimeDirectoryPreserve=yes); no session
+        # does, so its socket is no one's.
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stale.bind(str(directory / "s1.sock"))
+        stale.close()
+        (directory / "notes.txt").write_text("x")
+        pl, _ = player(self)
+        games.Games(pl, str(directory), selectors.DefaultSelector())
+        self.assertEqual(sorted(p.name for p in directory.iterdir()), ["notes.txt"])
+
+
+class Endpoints(unittest.TestCase):
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED"),
+                         "SOCK_SEQPACKET endpoints and SO_PEERCRED are Linux")
+    def test_a_connection_that_fails_on_the_way_in_costs_the_service_nothing(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        pl, _ = player(self)
+        g = games.Games(pl, str(directory), selectors.DefaultSelector())
+        g.open("s1", os.getuid(), 100.0)
+        endpoint, real = g.endpoint, g.endpoint.listener
+
+        def aborted():
+            raise ConnectionAbortedError(errno.ECONNABORTED, "Software caused connection abort")
+
+        class Half:
+            closed = False
+
+            def getsockopt(self, *args):
+                raise OSError(errno.ENOTCONN, "Transport endpoint is not connected")
+
+            def close(self):
+                self.closed = True
+        half = Half()
+        try:
+            for listener in (types.SimpleNamespace(accept=aborted), types.SimpleNamespace(accept=lambda: (half, None))):
+                endpoint.listener = listener
+                g._accept(endpoint)   # raises nothing: the service's loop goes on
+                self.assertIsNone(endpoint.conn)
+        finally:
+            endpoint.listener = real
+        self.assertTrue(half.closed, "a connection that cannot be read is closed")
+        self.assertTrue(g.close("s1", 101.0))
+
+
+class GameSession(unittest.TestCase):
+    """A session's frames under the player's rules (player.py's docstring; decisions of 15 December: the
+    panel is the game's while it sends frames, under the player's Off and care; after it, what the system
+    has then, nothing of the start-up played again)."""
+
+    def test_only_the_open_sessions_frames_are_shown_and_the_newest_wins(self):
+        pl, _ = player(self)
+        self.assertFalse(pl.game_frame("s1", picture(5), 0, 1.0), "no session yet")
+        pl.session_open("s1", 1.0)
+        self.assertFalse(pl.game_frame("other", picture(5), 0, 1.1))
+        self.assertIsNone(pl.content)
+        self.assertTrue(pl.game_frame("s1", picture(5), 0, 1.2))
+        self.assertEqual((pl.content.kind, pl.shown), ("game", picture(5)))
+        pl.game_frame("s1", picture(6), 0, 1.25)
+        pl.game_frame("s1", picture(7), 0, 1.26)
+        pl.tick(1.3)
+        self.assertEqual(pl.shown, picture(7), "the newest frame, not a queue")
+        self.assertEqual(pl.panel.contrast, 12, "the player's level; a game has no say in it")
+
+    def test_the_players_off_keeps_frames_away_until_enable(self):
+        pl, _ = player(self)
+        pl.session_open("s1", 1.0)
+        pl.game_frame("s1", picture(5), 0, 1.0)
+        pl.user_off(2.0)
+        self.assertFalse(pl.game_frame("s1", picture(6), 0, 2.1))
+        self.assertEqual((pl.panel.state, pl.content), ("off", None))
+        pl.enable(3.0)
+        self.assertTrue(pl.game_frame("s1", picture(7), 0, 3.1))
+        self.assertEqual(pl.shown, picture(7))
+
+    def test_a_held_scene_comes_back_on_its_last_frame_when_the_games_frame_goes(self):
+        pl, _ = player(self)
+        pl.hold("loading", "boot", 1.0)          # 4 frames: 3, 5, 7, 9
+        pl.tick(1.0 + 4 / panel.FPS)
+        self.assertEqual(pl.shown, solid(9))
+        pl.session_open("s1", 2.0)
+        pl.game_frame("s1", picture(2), 0, 2.0)
+        self.assertEqual(pl.shown, picture(2))
+        sent = []
+        pl.panel.frame = lambda frame, send=pl.panel.frame: (sent.append(frame), send(frame))[1]
+        pl.game_clear("s1", 3.0)
+        pl.tick(3.01)
+        pl.tick(3.5)
+        self.assertEqual((pl.content.kind, pl.content.scope), ("hold", "boot"))
+        self.assertEqual(sent, [solid(9)], "its last frame, and none of its frames played again")
+
+    def test_a_scene_the_system_plays_ends_first_then_the_standing_frame_takes_the_panel(self):
+        pl, _ = player(self)
+        pl.play("loading", "launch-1", 1.0, loops=100)
+        pl.session_open("launch-1", 1.0)
+        self.assertFalse(pl.game_frame("launch-1", picture(6), 0, 1.1), "the loading scene is not cut")
+        self.assertEqual(pl.content.kind, "scene")
+        self.assertEqual(pl.clear("launch-1", 1.5), {"cleared": True}, "the game's frame does not wear the launch's scope")
+        self.assertEqual((pl.content.kind, pl.shown), ("game", picture(6)))
+        self.assertEqual(pl.clear("launch-1", 1.6), {"cleared": False}, "a late clear of the launch leaves the game's frame")
+
+    def test_a_frame_goes_at_its_expiry_and_with_the_session_and_nothing_replays(self):
+        pl, _ = player(self)
+        pl.session_open("s1", 1.0)
+        pl.game_frame("s1", picture(5), 0.5, 1.0)
+        pl.tick(1.4)
+        self.assertEqual(pl.content.kind, "game")
+        pl.tick(1.51)
+        self.assertEqual((pl.content, pl.panel.state), (None, "off"), "expired, nothing held: dark")
+        pl.game_frame("s1", picture(6), 0, 2.0)
+        self.assertEqual(pl.shown, picture(6))
+        self.assertTrue(pl.session_close("s1", 3.0))
+        self.assertEqual((pl.content, pl.panel.state, pl.session), (None, "off", None))
+        self.assertFalse(pl.game_frame("s1", picture(7), 0, 3.1), "a closed session's frames go nowhere")
+
+    def test_a_new_session_ends_the_one_before(self):
+        pl, _ = player(self)
+        pl.session_open("s1", 1.0)
+        pl.game_frame("s1", picture(5), 0, 1.0)
+        pl.session_open("s2", 2.0)
+        self.assertEqual((pl.content, pl.panel.state), (None, "off"))
+        self.assertFalse(pl.game_frame("s1", picture(6), 0, 2.1))
+        self.assertTrue(pl.game_frame("s2", picture(7), 0, 2.2))
+
+    def test_sleep_and_the_saver_keep_care_over_a_games_frame(self):
+        pl, _ = player(self)
+        pl.session_open("s1", 0.0)
+        pl.game_frame("s1", picture(5), 0, 0.0)
+        for step in range(1, 120):
+            pl.tick(step / 10.0)
+        self.assertEqual(pl.content.kind, "saver", "an unchanged frame gives way to the saver after static_after")
+        self.assertFalse(pl.game_frame("s1", picture(6), 0, 12.0))
+        pl.note_activity(12.5)
+        self.assertTrue(pl.game_frame("s1", picture(7), 0, 12.6), "after the player's action the game has it again")
+        pl.tick(12.6 + 120.0)
+        self.assertEqual(pl.panel.state, "off", "no frame moves the sleep deadline")
+
+
+class Wire(unittest.TestCase):
+    """`mun-display/1` datagrams (games.py's docstring)."""
+
+    def test_a_frame_a_hello_and_a_clear_are_read_and_everything_else_is_refused(self):
+        frame = bytes(range(256)) * 32
+        self.assertEqual(games.parse(games.message(games.FRAME_KIND, frame, 250)), (games.FRAME_KIND, 250, frame))
+        self.assertEqual(games.parse(games.message(games.HELLO)), (games.HELLO, 0, b""))
+        self.assertEqual(games.parse(games.message(games.CLEAR)), (games.CLEAR, 0, b""))
+        header = struct.Struct("<4sBBHII")
+        refused = {
+            "short": b"MUND",
+            "magic": header.pack(b"MUNX", 1, 2, 0, 0, 0) + frame,
+            "version": header.pack(b"MUND", 2, 2, 0, 0, 0) + frame,
+            "reserved": header.pack(b"MUND", 1, 2, 1, 0, 0) + frame,
+            "kind": header.pack(b"MUND", 1, 9, 0, 0, 0),
+            "frame length": header.pack(b"MUND", 1, 2, 0, 0, 0) + frame[:-1],
+            "expiry": header.pack(b"MUND", 1, 2, 0, 600_001, 0) + frame,
+            "payload": header.pack(b"MUND", 1, 1, 0, 0, 0) + b"x",
+        }
+        for why, datagram in refused.items():
+            with self.assertRaises(ValueError, msg=why) as caught:
+                games.parse(datagram)
+            self.assertEqual(str(caught.exception), why)
+
+    def test_hello_answers_the_panels_geometry_and_rate(self):
+        # the service's answer, read as a game reads it: the header, then the payload
+        magic, version, kind, flags, expiry, spare = struct.unpack_from("<4sBBHII", games.HELLO_REPLY)
+        self.assertEqual((magic, version, kind, flags, expiry, spare), (b"MUND", 1, games.HELLO, 0, 0, 0))
+        self.assertEqual(struct.unpack("<HHBBH", games.HELLO_REPLY[16:]), (256, 64, 4, panel.FPS, 0))
+
+
+class Service(unittest.TestCase):
+    """The process: its arguments, the control socket, and a clean stop."""
+
+    def setUp(self):
+        # A short path: a Unix socket's path has a small limit.
+        self.dir = Path(tempfile.mkdtemp(prefix="dd", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for sub in ("scenes", "state", "run"):
+            (self.dir / sub).mkdir()
+        (self.dir / "scenes" / "loading.bin").write_bytes(scene(solid(3), solid(5)))
+        (self.dir / "scenes" / "stars.bin").write_bytes(scene(solid(1), solid(2)))
+        self.sock, self.log = str(self.dir / "s"), self.dir / "panel.log"
+
+    def run_service(self, *extra):
+        return subprocess.run([sys.executable, str(SERVICE / "displayd.py"), *extra],
+                              capture_output=True, text=True, timeout=20)
+
+    def test_the_laboratory_players_arguments_and_unsafe_policies_are_refused_before_opening_the_panel(self):
+        old = self.run_service("serve", str(self.dir / "fifo"), str(self.dir / "scenes"),
+                               "--policy", "region_after=100000")
+        self.assertNotEqual(old.returncode, 0)
+        self.assertIn("laboratory player", old.stderr)
+        for policy in ("region_after=100000", "contrast=42", "off_after=86400", "dim_contrast=21"):
+            run = self.run_service("--scenes", str(self.dir / "scenes"), "--fake", str(self.log),
+                                   "--policy", policy)
+            self.assertNotEqual(run.returncode, 0, policy)
+            self.assertIn("refused before opening the panel", run.stderr)
+        self.assertFalse(self.log.exists(), "nothing was written to the panel")
+
+    def test_requests_over_the_socket_then_sigterm_leaves_the_panel_dark(self):
+        proc = subprocess.Popen([sys.executable, str(SERVICE / "displayd.py"), "--scenes", str(self.dir / "scenes"),
+                                 "--socket", self.sock, "--state", str(self.dir / "state"),
+                                 "--run", str(self.dir / "run"), "--fake", str(self.log)],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 10
+        while not os.path.exists(self.sock):
+            self.assertLess(time.monotonic(), deadline, "the socket appeared")
+            time.sleep(0.05)
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.connect(self.sock)
+        conn.settimeout(5)
+        replies = conn.makefile("r")
+
+        def ask(request):
+            conn.sendall((request if isinstance(request, str) else json.dumps(request)).encode() + b"\n")
+            return json.loads(replies.readline())
+
+        self.assertEqual(ask({"op": "play", "scene": "loading", "scope": "boot", "loops": 100}), {"ok": True, "shown": True})
+        self.assertEqual(ask({"op": "level", "contrast": 42})["error"]["code"], "bad_value")
+        self.assertEqual(ask("{oops")["error"]["code"], "bad_request")
+        self.assertEqual(ask({"op": "reboot"})["error"]["code"], "unknown_op")
+        status = ask({"op": "status"})
+        self.assertEqual((status["display"], status["content"]["scope"], status["level"]), ("on", "boot", 12))
+        self.assertEqual(ask({"op": "off"}), {"ok": True, "kept": "kept"})
+        self.assertFalse(ask({"op": "play", "scene": "loading", "scope": "boot"})["shown"])
+        conn.close()
+        proc.send_signal(signal.SIGTERM)
+        out, _ = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0, out)
+        lines = self.log.read_text().splitlines()
+        self.assertTrue(lines[0].endswith("C fd 12 ae"), "the first thing sent unlocks and turns off: %s" % lines[0])
+        self.assertTrue(any(line.endswith(" C af") for line in lines))
+        self.assertTrue(lines[-1].endswith("C fd 12 ae"), lines[-1])
+        self.assertTrue(json.loads((self.dir / "state" / "preferences.json").read_text())["off"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED"),
+                         "SOCK_SEQPACKET endpoints and SO_PEERCRED are Linux")
+    def test_a_sessions_endpoint_takes_its_game_user_shows_its_frames_and_goes_with_it(self):
+        run = self.dir / "run"
+        proc = subprocess.Popen([sys.executable, str(SERVICE / "displayd.py"), "--scenes", str(self.dir / "scenes"),
+                                 "--socket", self.sock, "--state", str(self.dir / "state"),
+                                 "--run", str(run), "--fake", str(self.log)],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 10
+        while not os.path.exists(self.sock):
+            self.assertLess(time.monotonic(), deadline, "the socket appeared")
+            time.sleep(0.05)
+        control = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        control.connect(self.sock)
+        control.settimeout(5)
+        replies = control.makefile("r")
+
+        def ask(request):
+            control.sendall(json.dumps(request).encode() + b"\n")
+            return json.loads(replies.readline())
+
+        def game(path):
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            conn.settimeout(5)
+            conn.connect(path)
+            return conn
+
+        # Another uid's session: our connection is refused, closed by the service.
+        other = ask({"op": "session_open", "session": "s0", "uid": os.getuid() + 1})
+        refused = game(other["socket"])
+        self.assertEqual(refused.recv(64), b"", "a peer with another uid is closed at once")
+        refused.close()
+        # Ours: hello answered, a frame shown, a second connection refused, and all gone with the session.
+        opened = ask({"op": "session_open", "session": "s1", "uid": os.getuid()})
+        self.assertTrue(opened["ok"])
+        self.assertFalse(os.path.exists(other["socket"]), "opening a session closes the one before")
+        conn = game(opened["socket"])
+        conn.send(games.message(games.HELLO))
+        self.assertEqual(conn.recv(64), games.HELLO_REPLY)
+        conn.send(games.message(games.FRAME_KIND, picture(5)))
+        conn.send(b"garbage")
+        conn.send(games.message(games.HELLO))
+        conn.recv(64)   # answered after the frame and the refused datagram: both were handled
+        status = ask({"op": "status"})
+        self.assertEqual((status["display"], status["content"]["kind"], status["session"]["received"]), ("on", "game", 1))
+        second = game(opened["socket"])
+        self.assertEqual(second.recv(64), b"", "one connection a session")
+        second.close()
+        self.assertEqual(ask({"op": "session_close", "session": "s1"}), {"ok": True, "closed": True})
+        self.assertFalse(os.path.exists(opened["socket"]))
+        status = ask({"op": "status"})
+        self.assertEqual((status["content"], status["session"], status["display"]), (None, None, "off"))
+        self.assertEqual(conn.recv(64), b"", "the game's connection goes with its session")
+        control.close()
+        proc.send_signal(signal.SIGTERM)
+        out, _ = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertIn("refusing a connection (uid", out)
+        self.assertIn("refused a datagram (short)", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

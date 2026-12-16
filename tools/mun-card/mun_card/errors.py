@@ -28,6 +28,7 @@ ERROR_CODES = {
     "arch_unsupported": "La arquitectura del contenido no es compatible",
     "profile_unsupported": "El perfil de ejecución no es compatible",
     "version_invalid": "La versión del contenido no tiene un formato válido",
+    "version_too_long": "La versión del contenido es más larga de lo que admite la consola",
     "path_unsafe": "Una ruta del manifiesto sale de la tarjeta o no es relativa",
     "path_missing": "Un archivo o carpeta referenciado no existe",
     "path_symlink": "Una ruta referenciada es un enlace simbólico",

@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "services" / "mun-cardd"))
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
 
 import cardd  # noqa: E402
+import card_saves  # noqa: E402
 from mun_card import ext4, image  # noqa: E402
 from mun_card.errors import CardError  # noqa: E402
 
@@ -85,8 +86,8 @@ class MountErrorPolicyTests(unittest.TestCase):
         info = {"id": "mun.collect", "saves": "saves", "version": "0.1.0"}
         card = cardd.Card(slot="c1", device="vdc", serial="NPT-game", state="valid", active=True,
                           info=info, mount=str(root))
-        outcome = cardd._write_save(self.mounter, card, info, b'{"format": "neptune-save/1", "payload": {}}\n',
-                                    0, lambda: 0)
+        outcome = card_saves._write_save(self.mounter, card, info, b'{"format": "neptune-save/1", "payload": {}}\n',
+                                    0, lambda: 0, log=cardd.log)
         self.assertTrue(outcome["ok"])
         self.assertEqual([self.options(cmd)[:2] for cmd in self.calls], [["remount", "rw"], ["remount", "ro"]])
         for cmd in self.calls:

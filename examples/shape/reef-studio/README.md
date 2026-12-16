@@ -12,7 +12,7 @@ motion
 ([trying it](../../../docs/shape-motion.md#trying-it)).
 
 Reef — MUN Shape example, the reef for short, is a sea scene built in code
-made into a Game Card's Shape: a 3D scene rendered into images, and those images set moving by the console's
+made into a game's Shape: a 3D scene rendered into images, and those images set moving by the console's
 player. It is MUN Shape's official example of motion, and meant as a first
 template: copy it, change what you need, and see how each thing is done.
 
@@ -40,7 +40,8 @@ its sources: [Taking it elsewhere](#taking-it-elsewhere).
 | Two crabs | Sideways a little way and back, rocking (`vary` with `phase`) |
 | Six jellyfish | Pulsing, rising, fading out at the top and in again below (`saw` and `fade` of one period) |
 | Bubbles and the sea's snow | Particles drawn into the disc and swallowed (`pull`) |
-| Play in focus | The disc's light grows and the amber school mills round below the card object; on launch the school dives into the disc; back from the game it comes out and goes round again (`react`). All three follow the card object wherever Home puts it: the light and the dive go to the `disc` anchor, and the milling's points are measured from it (`origin`); refused, the launch gives the school back |
+| The portal | The door into the game, where the disc is and of its size: shut at rest; a loop of 24 frames turning it, dissolving into each other, and 8 opening it (backwards, closing it) (`once` and `blend` clips; a state's `then`) |
+| Play in focus | The portal opens as it rises to the `disc` anchor and turns there, floating a little; it closes where it is when Play leaves focus. The disc's light grows and the amber school mills round below the card object; on launch the school dives into the disc; back from the game it comes out and goes round again (`react`). All three follow the card object wherever Home puts it: the light and the dive go to the `disc` anchor, and the milling's points are measured from it (`origin`); refused, the launch gives the school back |
 
 ## Start from it
 

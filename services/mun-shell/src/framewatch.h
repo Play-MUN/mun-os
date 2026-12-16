@@ -15,6 +15,15 @@
 // lowers a world for the rest of its insertion. The limits are the
 // proposal's hypotheses, measured in the laboratory.
 //
+// A screen that draws only what changes (qml/stage) is watched without
+// being asked for anything (keyObserved): no frame is drawn that it would
+// not draw. There the span after a key holds the world's own frames too,
+// at 10 or 20 a second, and nothing tells them from a late frame of the
+// interface, so intervals are logged and not judged. What is judged is
+// what the player feels: the median time from a key to the frame that
+// shows it (`shown`, below) over kKeyLimit, in kStrainedWindows windows in
+// a row. A window without a key is not strain and ends a run of it.
+//
 // With MUN_SHELL_TIMING set to a file path (laboratory only), every key's
 // latency, and each window's frame statistics, are appended to that file.
 // A key's latency as judged ends at the next frame on screen, which may be
@@ -55,6 +64,8 @@ class FrameWatch : public QObject {
     Q_PROPERTY(QQuickWindow *window READ window WRITE setWindow NOTIFY windowChanged)
     Q_PROPERTY(bool judging READ judging WRITE setJudging NOTIFY judgingChanged)
     Q_PROPERTY(bool animating READ animating WRITE setAnimating NOTIFY animatingChanged)
+    // Whether the laboratory's log is open (MUN_SHELL_TIMING): set at start.
+    Q_PROPERTY(bool recording READ recording CONSTANT)
 
 public:
     static constexpr qint64 kIdleMs = 100;
@@ -75,6 +86,12 @@ public:
     // the display's rate from its first frame even when the layers at rest
     // ask only for a few frames a second (src/sceneclock.h).
     Q_INVOKABLE void keyPressed();
+    // A key was pressed now, on a screen that draws only what changes
+    // (qml/stage): timed, and SceneClock is not asked for frames. From the
+    // first such key on, strain is judged by the time to the frame that
+    // shows a key, not by frame intervals (above).
+    Q_INVOKABLE void keyObserved();
+    bool recording() const { return m_log.isOpen(); }
     // A gamepad's input at its kernel time (CLOCK_MONOTONIC, ms, src/gamepads.h):
     // the time from it to the next frame on screen goes to the laboratory's
     // log ("pad"), the whole way from the kernel; not judged.
@@ -99,10 +116,12 @@ private:
     void onSwapped();          // the emitting thread: reads the time, hands it over
     void onFrame(qint64 at, qint64 syncNs);   // GUI thread
     void judge();
+    void noteKey();            // a key's time, for its latency
     void log(const QString &line);
 
     QPointer<QQuickWindow> m_window;
     bool m_judging = false;
+    bool m_observing = false;  // keyObserved() was used: judged by `shown`, intervals only logged
     bool m_animating = false;
     qint64 m_activeUntil = -1;
     qint64 m_activeSince = -1;   // the key that started the current motion
@@ -126,6 +145,7 @@ private:
     std::vector<qreal> m_intervals;     // while navigating: judged
     std::vector<qreal> m_transition;    // during a transition: logged
     std::vector<qreal> m_keys;
+    std::vector<qreal> m_shown;         // key to the frame that shows it: judged where keys are observed
     QTimer m_windowTimer;
     QTimer m_hold;   // keeps SceneClock at every frame after a key
     QFile m_log;

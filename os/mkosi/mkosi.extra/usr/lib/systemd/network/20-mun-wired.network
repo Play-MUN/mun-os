@@ -1,0 +1,14 @@
+# A wired network: an address by DHCP, and the DNS servers it gives handed to
+# the local resolver. Nothing waits for it. The console is offline by design
+# (docs/architecture.md, Offline): the link stays down, a cable in or not,
+# until the player allows the console to connect (the welcome, or
+# Settings › Network); then a runtime drop-in (mun-network, mun-internet.service)
+# brings it up, at every start and for a link that comes later.
+[Match]
+Type=ether
+
+[Link]
+ActivationPolicy=manual
+
+[Network]
+DHCP=yes

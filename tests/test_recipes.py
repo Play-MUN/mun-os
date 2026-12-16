@@ -37,6 +37,7 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
+@gitenv.needs_git
 class Fixture(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="mun-recipes-")

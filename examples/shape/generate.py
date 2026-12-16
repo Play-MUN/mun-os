@@ -13,7 +13,6 @@ the same pixels differently. Sounds and shape.json are compared byte for byte.
 """
 
 import argparse
-import json
 import math
 import random
 import sys
@@ -106,7 +105,13 @@ def supersampled(width, height, inside, colour, samples=4):
 
 # ------------------------------------------------------------------- sea
 
-SEA_STOPS = [hex_rgb(c) for c in ("#8FDDEB", "#2A9DBA", "#0B5A78", "#03263A", "#02141E")]
+# Deep water that ends in the console's night (#0B1420), so the world sits
+# under the dashboard's own sky and horizon; the surface is lit, not bright,
+# so light text over it keeps its contrast.
+SEA_STOPS = [hex_rgb(c) for c in ("#1F6F88", "#155C76", "#0B415A", "#06263A", "#0B1420")]
+# The card's window keeps the bright sea it was drawn with: it is the card's
+# object, not the world behind the dashboard.
+SEA_WINDOW_STOPS = [hex_rgb(c) for c in ("#8FDDEB", "#2A9DBA", "#0B5A78", "#03263A", "#02141E")]
 
 
 def sea_backdrop(width=1920, height=1080):
@@ -114,7 +119,7 @@ def sea_backdrop(width=1920, height=1080):
     gx = [math.exp(-((x - width * 0.38) / (width * 0.34)) ** 2) for x in range(width)]
     gy = [math.exp(-(y / (height * 0.42)) ** 2) for y in range(height)]
     rows_colour = [lerp_colour(SEA_STOPS, (y / (height - 1)) ** 0.9) for y in range(height)]
-    glow = (60, 50, 34)
+    glow = (36, 34, 26)
     return rgb_rows(width, height, lambda x, y: tuple(
         base + amount * gx[x] * gy[y] for base, amount in zip(rows_colour[y], glow)))
 
@@ -178,7 +183,10 @@ def sea_caustics(width=480, height=270):
         s = math.sin(a * x + 1.6 * math.sin(b * y)) + math.sin(b * y + 1.4 * math.sin(c * x)) \
             + math.sin(d * x + e * y)
         line = math.exp(-(s * s) * 2.2)
-        return (220, 250, 255, line * line * 190)
+        # Stretched over the screen: faint in the open water where the
+        # dashboard's panels and bar are read, full on the sea floor.
+        floor = min(1.0, max(0.0, (y / height - 0.45) / 0.35))
+        return (220, 250, 255, line * line * 190 * (0.2 + 0.8 * floor * floor * (3 - 2 * floor)))
     return rgba_rows(width, height, pixel)
 
 
@@ -214,7 +222,7 @@ def sea_window(size=512):
     fish = [(rng.uniform(80, 430), rng.uniform(170, 330), rng.uniform(0.6, 1.0)) for _ in range(9)]
 
     def pixel(x, y):
-        r, g, b = lerp_colour(SEA_STOPS, (y / (size - 1)) ** 0.8)
+        r, g, b = lerp_colour(SEA_WINDOW_STOPS, (y / (size - 1)) ** 0.8)
         angle = math.atan2(y + size * 0.3, x - size * 0.45)
         light = sum(math.exp(-((angle - c) / s) ** 2) for c, s in rays) * (1 - y / size) ** 1.4
         r, g, b = r + 90 * light, g + 80 * light, b + 60 * light
@@ -434,10 +442,10 @@ def sea():
                 ],
                 "emitters": [
                     {"sprite": "world/fish.png", "count": 18, "path": "school", "speed": 45, "band": [0.25, 0.6]},
-                    {"sprite": "world/bubble.png", "count": 40, "path": "rise", "speed": 36, "band": [0.1, 1], "scale": 0.8},
+                    {"sprite": "world/bubble.png", "count": 28, "path": "rise", "speed": 36, "band": [0.1, 1], "scale": 0.8},
                 ],
                 "light": [
-                    {"texture": "world/rays.png", "blend": "screen", "motion": "sway", "opacity": 0.55},
+                    {"texture": "world/rays.png", "blend": "screen", "motion": "sway", "opacity": 0.4},
                     {"texture": "world/caustics.png", "blend": "screen", "motion": "ripple", "opacity": 0.35},
                 ],
                 "rate": 20,
@@ -448,9 +456,9 @@ def sea():
                        "insert": "sfx/insert.wav"},
         },
         "world/backdrop.png": (sea_backdrop, False),
-        "world/reliefs-far.png": (lambda: sea_reliefs(1920, 1080, 760, ((1, 40), (2, 26), (3, 18), (5, 12), (8, 6), (13, 3)),
+        "world/reliefs-far.png": (lambda: sea_reliefs(1920, 1080, 640, ((1, 40), (2, 26), (3, 18), (5, 12), (8, 6), (13, 3)),
                                                       3, "#0E5A70", "#1B7A90", 200), True),
-        "world/reliefs-near.png": (lambda: sea_reliefs(1920, 1080, 905, ((1, 60), (2, 30), (4, 20), (7, 9), (11, 5), (17, 2)),
+        "world/reliefs-near.png": (lambda: sea_reliefs(1920, 1080, 770, ((1, 60), (2, 30), (4, 20), (7, 9), (11, 5), (17, 2)),
                                                        5, "#03283A", "#0B4A5E", 245, strands=14), True),
         "world/fish.png": (sea_fish, True),
         "world/bubble.png": (sea_bubble, True),

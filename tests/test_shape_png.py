@@ -341,7 +341,8 @@ class ShellAgreementTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             if "QImageReader" in text:
                 readers[path.name] = (text.count("QImageReader reader("), text.count("pngchunks::withinBounds("))
-        self.assertEqual(readers, {"shape.cpp": (1, 1), "shapeworld.cpp": (2, 2), "motionscene.cpp": (1, 1)})
+        self.assertEqual(readers, {"shape.cpp": (1, 1), "shapeworld.cpp": (2, 2), "motionscene.cpp": (1, 1),
+                                   "stageimages.cpp": (1, 1)})
         for name in readers:
             # the scan first, the reader after it, on the same open device
             text = (self.SOURCE / name).read_text(encoding="utf-8")

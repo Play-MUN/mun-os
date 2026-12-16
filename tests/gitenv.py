@@ -38,6 +38,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+# For the tests that make repositories: skipped where there is no Git, in
+# the words the whole check reads as a missing tool (scripts/check_complete.py).
+needs_git = unittest.skipUnless(shutil.which("git"), "Git is not installed")
+
 
 def _quoted(path: Path) -> str:
     """A path as a Git configuration value."""

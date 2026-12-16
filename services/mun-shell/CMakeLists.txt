@@ -39,10 +39,19 @@ qt_add_executable(mun-shell
     src/systeminfo.h
     src/powercontrol.cpp
     src/powercontrol.h
+    src/timecontrol.cpp
+    src/timecontrol.h
+    src/networkcontrol.cpp
+    src/networkcontrol.h
+    src/bluetoothcontrol.cpp
+    src/bluetoothcontrol.h
+    src/controllers.h
     src/cardclient.cpp
     src/cardclient.h
     src/launchclient.cpp
     src/launchclient.h
+    src/frontdisplay.cpp
+    src/frontdisplay.h
     src/shellsettings.cpp
     src/shellsettings.h
     src/systemsounds.cpp
@@ -58,9 +67,11 @@ qt_add_executable(mun-shell
     src/orbitalcard.h
     src/blur.cpp
     src/blur.h
-    src/bootintro.cpp
-    src/bootintro.h
-    src/bootintroshapes.h
+    src/shortintro.cpp
+    src/shortintro.h
+    src/shortintromark.h
+    src/shortintroitem.cpp
+    src/shortintroitem.h
     src/bootclock.cpp
     src/bootclock.h
     src/startupclock.h
@@ -97,6 +108,10 @@ qt_add_executable(mun-shell
     src/renderinfo.h
     src/memory.cpp
     src/memory.h
+    src/stageimages.cpp
+    src/stageimages.h
+    src/arcline.cpp
+    src/arcline.h
 )
 
 # The generated QML type registration includes headers by basename.
@@ -131,7 +146,30 @@ set(MUN_QML_FILES
     qml/StatusBar.qml
     qml/MoonPhase.qml
     qml/ModalLayer.qml
+    qml/KeyboardLayer.qml
     qml/BootLayer.qml
+    qml/stage/Tokens.qml
+    qml/stage/Label.qml
+    qml/stage/Icon.qml
+    qml/stage/TopBar.qml
+    qml/stage/Welcome.qml
+    qml/stage/NavArc.qml
+    qml/stage/Hints.qml
+    qml/stage/ScreenHeader.qml
+    qml/stage/SettingRow.qml
+    qml/stage/StageDialog.qml
+    qml/stage/SettingsScreen.qml
+    qml/stage/CoverTile.qml
+    qml/stage/GamesScreen.qml
+    qml/stage/UniverseScreen.qml
+    qml/stage/HomeScreen.qml
+    qml/stage/GameWorld.qml
+    qml/stage/WorldPanel.qml
+    qml/stage/WorldRow.qml
+    qml/stage/WorldScreen.qml
+    qml/stage/WorldTop.qml
+    qml/stage/Pairing.qml
+    qml/stage/Stage.qml
 )
 # Files under qml/ must appear at the module root to become module types;
 # fonts/ keeps its directory (the binary loads them from
@@ -140,7 +178,7 @@ foreach(qml_file IN LISTS MUN_QML_FILES)
     get_filename_component(qml_alias "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_alias}")
 endforeach()
-set_source_files_properties(qml/Theme.qml qml/I18n.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/I18n.qml qml/stage/Tokens.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(mun-shell
     URI MUN.Shell
     VERSION 1.0
@@ -152,6 +190,7 @@ qt_add_qml_module(mun-shell
     RESOURCES
         fonts/Archivo-Variable.ttf
         fonts/Michroma-Regular.ttf
+        fonts/Outfit-Variable.ttf
         sounds/move.wav
         sounds/enter.wav
         sounds/back.wav
@@ -165,9 +204,13 @@ qt_add_qml_module(mun-shell
         sounds/error.wav
         sounds/controller_connect.wav
         sounds/controller_disconnect.wav
-        sounds/startup.wav
-        images/boot-silhouette.png
-        images/boot-engraving.png
+        images/stage/sky.png
+        images/stage/horizon-glow.png
+        images/stage/horizon-far.png
+        images/stage/horizon-near.png
+        images/stage/moon.png
+        images/stage/icons.png
+        images/stage/icons.json
 )
 
 # The graphics path's own drawing (src/networknode.h): Vulkan-style GLSL,

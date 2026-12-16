@@ -7,7 +7,7 @@ They are not console components: the console runtime lives in the image.
 - `mundev.py` (`./mun dev`, `./mun get`, `./mun play`) builds an image in a
   disposable builder VM, bundles a build for download, installs a downloaded
   one and creates guests from builds ([image build](../os/README.md)).
-- `munvm.py` (`./mun vm`) operates a guest: start and stop, Game Cards, keys
+- `munvm.py` (`./mun vm`) operates a guest: start and stop, cards, keys
   and pointer, screenshots, commands and logs.
 - `host.py` holds what differs between hosts; `bundle.py` the download format;
   `sources.py` (`./mun dev sources`) fetches the source of a build's Debian
@@ -125,7 +125,7 @@ qcow2 build.
 
 The window shows the framebuffer the shell draws on and has the guest's
 keyboard focus while it is frontmost. Close the session from inside the shell
-(Turn off, confirm) and QEMU exits by itself; closing the window instead kills
+(Power off, confirm) and QEMU exits by itself; closing the window instead kills
 the guest without a clean shutdown. `open` (what `--window` runs) refuses while
 the same guest is already running in the background; stop it first.
 
@@ -154,7 +154,7 @@ If the shell fails, the console still answers through qemu-ga:
 messages. The privilege model is in
 [services/mun-shell](../services/mun-shell/README.md).
 
-## Game Cards
+## Cards
 
 A build leaves its example games in `.local/mun/builds/<name>/games/`.
 `mun-card` ([tools/mun-card](../tools/mun-card/README.md)) makes card images
@@ -165,7 +165,7 @@ python3 tools/mun-card/mun-card create demo              # valid MUN Test Card �
 python3 tools/mun-card/mun-card inspect demo             # offline check on the host, image untouched
 python3 tools/mun-card/mun-card create game --variant game --game .local/mun/builds/one/games/mun-collect/mun-collect
 ./mun vm card-attach game                                # Home shows "MUN Collect · juego" within a few seconds
-./mun vm send-key ret ret                                # Game Card → Play: the shell hands the screen to the game
+./mun vm send-key ret ret                                # Card → Play: the shell hands the screen to the game
 ./mun vm send-key esc                                    # game exits → shell back with "Session ended" → Enter
 ./mun vm card-detach game                                # safe removal, then unplug
 python3 tools/mun-card/mun-card hash game --files --ignore saves   # manifest, executable, content unchanged
@@ -264,6 +264,38 @@ laboratory, through the real card service and shell
 - At the end (Ctrl-C, or the console turned off) its card leaves safely if
   the console is still on and no game is being played, and its own cards are
   deleted. The guest stays: `./mun dev vm shape stop` or `destroy --yes`.
+
+## The shell's fast loop
+
+For working on the shell's look, a change can be seen in a running guest in
+about half a minute instead of a whole build:
+
+```sh
+./mun dev shell build                         # compile services/mun-shell of this working tree
+./mun dev shell push --guest dev              # compile it and put it in the running guest `dev`
+./mun dev shell push --source ../other --guest dev   # the shell of another checkout's working tree
+./mun dev shell restore --guest dev           # give the guest its image's own shell back
+./mun dev shell stop                          # stop the builder; its disk stays for the next run
+```
+
+- One builder is kept between runs (`.local/mun/builders/shell-dev`). The
+  first run makes it from the pinned builder image and installs the image's
+  build packages (`BuildPackages=` of `os/mkosi/mkosi.conf`) from the pinned
+  Debian snapshot (`os/inputs.json`), the same Debian and Qt a guest of
+  these inputs runs; it is provisioned again when either changes.
+- `build` sends the shell's tracked and untracked files that Git does not
+  ignore, committed or not, and compiles them with `deploy/build.sh` in a
+  build directory the builder keeps, so only what changed is compiled again.
+  The binary is `.local/mun/shell-dev/mun-shell`.
+- `push` copies it into the guest through qemu-ga, keeps the image's own
+  shell beside it the first time (`mun-shell.image`), and restarts the
+  shell.
+- Nothing it makes is a build: no BUILD-INFO, no behaviour checks, no image.
+  It is for looking at a change with someone, never for a board; a change is
+  committed with `make check` and seen whole in a build.
+- Measured on an ARM64 Mac: the first run, builder made and provisioned and
+  the shell compiled whole, 92 s; a change to a QML file imported
+  everywhere, compiled and pushed, 35 s (32 s of it compiling).
 
 ## Sound and pointer
 

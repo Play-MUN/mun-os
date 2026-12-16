@@ -84,6 +84,7 @@ class SourceTests(Fixture):
         git(repo, "commit", "-q", "-m", "first")
         return repo
 
+    @gitenv.needs_git
     def test_a_clean_checkout_is_built_from_its_commit(self):
         repo = self.repo()
         with patch.object(mundev, "REPO_ROOT", repo):
@@ -96,6 +97,7 @@ class SourceTests(Fixture):
         with tarfile.open(archive) as tar:
             self.assertEqual(sorted(tar.getnames()), [".gitignore", "tracked.txt"])
 
+    @gitenv.needs_git
     def test_uncommitted_changes_are_seen_and_ignored_files_never_sent(self):
         repo = self.repo()
         (repo / "tracked.txt").write_text("changed\n")
@@ -120,6 +122,38 @@ class SourceTests(Fixture):
             with self.assertRaises(vm.LabError) as ctx:
                 mundev.cmd_build(args)
         self.assertIn("--allow-dirty", str(ctx.exception))
+
+    def test_the_startup_sound_is_checked_before_a_builder_starts(self):
+        import wave
+
+        def write(name, rate=48000, channels=2, width=2, frames=4800):
+            path = self.root / name
+            with wave.open(str(path), "wb") as out:
+                out.setnchannels(channels)
+                out.setsampwidth(width)
+                out.setframerate(rate)
+                out.writeframes(bytes(channels * width * frames))
+            return path
+
+        good = write("good.wav")
+        self.assertEqual(mundev.check_startup_sound(good), good.read_bytes())
+        for path, why in ((write("rate.wav", rate=44100), "48 kHz"), (write("mono.wav", channels=1), "stereo"),
+                          (write("deep.wav", width=3), "16-bit"), (write("empty.wav", frames=0), "no whole samples"),
+                          (self.root / "absent.wav", "absent")):
+            with self.subTest(path=path.name), self.assertRaises(vm.LabError) as ctx:
+                mundev.check_startup_sound(path)
+            self.assertIn("start-up's sound", str(ctx.exception), why)
+        large = self.root / "large.wav"
+        large.write_bytes(good.read_bytes() + bytes(mundev.STARTUP_SOUND_MAX))
+        with self.assertRaises(vm.LabError):
+            mundev.check_startup_sound(large)
+        args = argparse.Namespace(profile="qemu-dev", name="b1", allow_dirty=False, recipe=None, keep_builder=False,
+                                  startup_sound=str(self.root / "mono.wav"))
+        with patch.object(mundev, "source_state", return_value={"clean": True}), \
+                patch.object(mundev, "builder_base_image", side_effect=AssertionError("nothing may start")):
+            with self.assertRaises(vm.LabError) as ctx:
+                mundev.cmd_build(args)
+        self.assertIn("start-up's sound", str(ctx.exception))
 
     def test_only_known_profiles_and_new_names_are_built(self):
         args = argparse.Namespace(profile="release", name="b1", allow_dirty=False, recipe=None, keep_builder=False)
@@ -233,6 +267,85 @@ class ImageFormatTests(Fixture):
             with self.assertRaises(vm.LabError) as refused:
                 mundev.cmd_sources(argparse.Namespace(build="b1", out=None, list=True))
         self.assertIn("linux-image-7.1.2-example 7.1.2-3", str(refused.exception))
+
+
+class ShellLoopTests(unittest.TestCase):
+    """The shell's fast loop (./mun dev shell): what its builder installs and what it sends."""
+
+    def test_the_builder_takes_the_images_build_packages_without_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "mkosi.conf"
+            conf.write_text("[Content]\nPackages=\n        bash\nBuildPackages=\n        gcc\n"
+                            "        # a comment line\n        cmake  # beside a name\n\n        qt6-base-dev\n"
+                            "[Build]\nTools=mkosi\n")
+            self.assertEqual(mundev.build_packages(conf), ["gcc", "cmake", "qt6-base-dev"])
+
+    def test_the_repositorys_list_is_the_one_the_image_builds_with(self):
+        packages = mundev.build_packages()
+        for name in ("cmake", "ninja-build", "qt6-base-dev", "qt6-declarative-dev", "qt6-shadertools-dev"):
+            self.assertIn(name, packages)
+        self.assertFalse([name for name in packages if name.startswith("#")])
+
+    @gitenv.needs_git
+    def test_it_sends_the_working_tree_of_the_shell_and_nothing_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Git as the other repository tests have it: none of the caller's GIT_* (a hook's GIT_DIR would
+            # point every command here at the repository being committed) and no configuration of theirs.
+            gitenv.isolate(self, Path(tmp) / "home")
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            shell = repo / "services" / "mun-shell"
+            (shell / "qml").mkdir(parents=True)
+            (shell / "CMakeLists.txt").write_text("project(x)\n")
+            (shell / "qml" / "A.qml").write_text("Item {}\n")
+            (repo / ".gitignore").write_text("build/\n")
+            git(repo, "add", ".")
+            git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x")
+            (shell / "qml" / "New.qml").write_text("Item {}\n")        # untracked: sent
+            (shell / "build").mkdir()
+            (shell / "build" / "out.o").write_text("x")              # ignored: never sent
+            (repo / "other.txt").write_text("x")                      # outside the shell
+            self.assertEqual(sorted(mundev.shell_sources(repo)), ["CMakeLists.txt", "qml/A.qml", "qml/New.qml"])
+
+
+class QgaPutTests(unittest.TestCase):
+    """`./mun vm put`: a file written into the guest in chunks, the handle always closed."""
+
+    class FakeQga:
+        def __init__(self, path, timeout):
+            self.calls, self.sock = [], type("S", (), {"settimeout": lambda *a: None})()
+
+        def execute(self, command, **arguments):
+            self.calls.append((command, arguments))
+            if command == "guest-file-open":
+                return 7
+            if command == "guest-file-write":
+                import base64
+                return {"count": len(base64.b64decode(arguments["buf-b64"]))}
+            return {}
+
+        def close(self):
+            pass
+
+    def test_a_file_goes_in_chunks_and_the_handle_is_closed(self):
+        made = []
+
+        def fake(path, timeout):
+            made.append(self.FakeQga(path, timeout))
+            return made[-1]
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(vm, "Qga", fake), \
+                patch.object(vm, "lab_lock", lambda *a, **k: contextlib.nullcontext()):
+            local = Path(tmp) / "blob"
+            data = bytes(range(256)) * 41    # 10,496 bytes: two whole chunks of 4,096 and a part
+            local.write_bytes(data)
+            self.assertEqual(vm.qga_put(local, "/opt/x.next", chunk=4096), len(data))
+        calls = made[0].calls
+        self.assertEqual(calls[0], ("guest-file-open", {"path": "/opt/x.next", "mode": "wb"}))
+        writes = [c for c in calls if c[0] == "guest-file-write"]
+        self.assertEqual(len(writes), 3)
+        self.assertEqual(calls[-1], ("guest-file-close", {"handle": 7}))
 
 
 class BuilderTests(Fixture):

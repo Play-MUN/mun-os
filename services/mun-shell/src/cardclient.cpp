@@ -1,10 +1,5 @@
 #include "cardclient.h"
 
-namespace {
-// Shared with mun-cardd (MAX_FRAME_BYTES) and mun-launchd: one line, cover included.
-const int kMaxFrameBytes = 2 * 1024 * 1024;
-}
-
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -16,7 +11,9 @@ CardClient::CardClient(QObject *parent) : QObject(parent)
 
     connect(&m_socket, &QLocalSocket::readyRead, this, &CardClient::readLines);
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
-        m_buffer.clear();
+        m_frames.clear();
+        m_libraryComing.clear();
+        m_libraryNext = -1;
         emit changed();
     });
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
@@ -59,23 +56,25 @@ void CardClient::connectToService()
 
 void CardClient::readLines()
 {
-    m_buffer += m_socket.readAll();
-    int newline;
-    while ((newline = m_buffer.indexOf('\n')) >= 0) {
-        const QByteArray line = m_buffer.left(newline);
-        m_buffer.remove(0, newline + 1);
+    const QByteArray arrived = m_socket.readAll();
+    m_frames.feed(std::string_view(arrived.constData(), std::size_t(arrived.size())));
+    std::string_view held;
+    LineFrames::Next next;
+    while ((next = m_frames.next(held)) == LineFrames::Next::Line) {
+        // Copied: handling a message can end the connection, and with it
+        // what the view points into.
+        const QByteArray line(held.data(), qsizetype(held.size()));
         QJsonParseError parseError{};
         const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
         if (parseError.error != QJsonParseError::NoError || !document.isObject())
             continue;  // a malformed line from the service is ignored, not fatal
         handleMessage(document.object());
     }
-    if (m_buffer.size() > kMaxFrameBytes) {
+    if (next == LineFrames::Next::TooLong) {
         // The service never sends a longer line (a 1 MiB cover as base64 plus
         // metadata fits in the budget), so this is a protocol break: do not
         // guess where the next line starts, reconnect and take a fresh snapshot.
-        qWarning("%s: unfinished line over %d bytes; reconnecting", "cardclient", kMaxFrameBytes);
-        m_buffer.clear();
+        qWarning("%s: a line over %zu bytes; reconnecting", "cardclient", kServiceFrameMaxBytes);
         m_snapshotSeen = false;
         m_cards.clear();
         recomputeActive();
@@ -98,12 +97,28 @@ void CardClient::handleMessage(const QJsonObject &message)
             m_cards.append(card);
         }
         m_snapshotSeen = true;
+        // Absent from a console without a library.
+        m_hasLibrary = message.contains("library");
+        if (m_hasLibrary)
+            takeLibraryPart(message.value("library").toObject());
+        else
+            m_library.clear();
+    } else if (type == QLatin1String("library")) {
+        m_hasLibrary = true;
+        takeLibraryPart(message.value("library").toObject());
     } else if (type == QLatin1String("card")) {
         const QVariantMap card = message.value("card").toObject().toVariantMap();
         const QString slot = card.value("slot").toString();
         bool replaced = false;
         for (QVariantMap &existing : m_cards) {
             if (existing.value("slot").toString() == slot) {
+                // Set aside by the console for a game of the library (the
+                // card service's select): it never left the reader, so
+                // when it is the card again that is not an arrival.
+                if (existing.value("active").toBool() && !card.value("active").toBool()
+                        && card.value("state").toString() == QLatin1String("waiting")
+                        && existing.value("insertion") == card.value("insertion"))
+                    m_found.insert(card.value("insertion").toString());
                 existing = card;
                 replaced = true;
                 break;
@@ -141,6 +156,40 @@ void CardClient::handleMessage(const QJsonObject &message)
     recomputeActive();
 }
 
+// More rows than the card service ever lists (library.py,
+// MAX_LIBRARY_PACKAGES, 1024): a telling that passes it is not the
+// service's, and is not kept.
+static constexpr qsizetype kLibraryRowsMax = 4096;
+
+void CardClient::takeLibraryPart(const QJsonObject &part)
+{
+    // A library told whole names no parts: it is the only one.
+    const int index = part.value("part").toInt(0);
+    const int count = part.value("parts").toInt(1);
+    const QString generation = part.value("generation").toVariant().toString();
+    const QVariantList rows = part.value("packages").toArray().toVariantList();
+    if (index == 0) {
+        m_libraryComing = rows;
+        m_libraryGeneration = generation;
+        m_libraryNext = 1;
+    } else if (index == m_libraryNext && generation == m_libraryGeneration) {
+        m_libraryComing += rows;
+        ++m_libraryNext;
+    } else {
+        m_libraryNext = -1;       // not the part that follows: this telling is not shown
+    }
+    if (m_libraryNext < 0 || m_libraryComing.size() > kLibraryRowsMax) {
+        m_libraryComing.clear();
+        m_libraryNext = -1;
+        return;
+    }
+    if (m_libraryNext >= count) {
+        m_library = m_libraryComing;
+        m_libraryComing.clear();
+        m_libraryNext = -1;
+    }
+}
+
 void CardClient::recomputeActive()
 {
     QVariantMap active;
@@ -151,7 +200,20 @@ void CardClient::recomputeActive()
         }
     }
     m_active = active;
+    if (coverSink())
+        coverSink()(QByteArray::fromBase64(m_active.value("info").toMap().value("cover_data").toString().toLatin1()));
     emit changed();
+}
+
+std::function<void(const QByteArray &)> &CardClient::coverSink()
+{
+    static std::function<void(const QByteArray &)> sink;
+    return sink;
+}
+
+void CardClient::setCoverSink(std::function<void(const QByteArray &)> sink)
+{
+    coverSink() = std::move(sink);
 }
 
 QString CardClient::state() const

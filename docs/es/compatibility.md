@@ -3,7 +3,7 @@
 [English](../compatibility.md) · **Español**
 
 En tu ordenador corren tres cosas distintas, con necesidades distintas: jugar
-con una imagen descargada, hacer Game Cards y construir una imagen.
+con una imagen descargada, hacer tarjetas y construir una imagen.
 «Comprobado» dice abajo cómo y dónde; también se dice qué no se ha probado.
 
 ## Jugar con una imagen descargada
@@ -52,7 +52,7 @@ tiene teclado y puntero. Los mandos manejan los menús de MUN Shell
 inglés), lo que se ha probado solo en la placa de desarrollo (abajo): a una
 consola virtual no se le ha pasado ninguno.
 
-## Hacer Game Cards
+## Hacer tarjetas
 
 `./mun card create`, `inspect`, `hash` y `convert` construyen y leen imágenes
 de tarjeta en el anfitrión sin montarlas. Necesitan Python y e2fsprogs 1.47 o
@@ -82,14 +82,12 @@ OpenSSH, QEMU, e2fsprogs, unos 10 GB de disco y red durante la construcción.
 
 ## Hardware
 
-Ningún hardware tiene soporte. MUN™ -1 tendrá una sola configuración de
-hardware con soporte oficial; se diseña alrededor de la Radxa Dragon Q8B,
-en la que MUN OS no se ha ejecutado.
+Todavía ningún hardware tiene soporte. MUN™ tendrá una sola configuración
+de hardware con soporte oficial, sobre la Radxa Dragon Q6A.
 
-MUN OS sí funciona en **MUN Dev**, nuestra placa de desarrollo, una Radxa
-Dragon Q6A, con un perfil experimental que construyes tú (no se publica
-ninguna imagen): 1080p a 60 Hz por HDMI con su GPU, sonido, Game Cards en
-tarjetas microSD. [MUN Dev](mun-dev.md#qué-se-ha-comprobado) dice qué se
-comprobó allí, con qué construcción, y qué queda pendiente. Es una
-plataforma de desarrollo: nada de lo comprobado en ella certifica el
-hardware de la consola.
+MUN OS funciona en esa placa como **MUN Dev**, nuestro perfil de desarrollo,
+que construyes tú (no se publica ninguna imagen): 1080p a 60 Hz por HDMI con
+su GPU, sonido, mandos Bluetooth y una biblioteca en microSD.
+[MUN Dev](mun-dev.md#qué-se-ha-comprobado) dice qué se comprobó allí, con
+qué construcción, y qué queda pendiente. Es un perfil de desarrollo: nada de
+lo comprobado en él certifica la consola montada.

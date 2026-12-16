@@ -29,7 +29,6 @@ import gitenv  # noqa: E402
 from mun_card import shapeexport  # noqa: E402
 from mun_card.errors import CardError  # noqa: E402
 
-HAVE_GIT = shutil.which("git") is not None
 
 
 def git(repo, *args):
@@ -37,7 +36,7 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout
 
 
-@unittest.skipUnless(HAVE_GIT, "Git is not installed")
+@gitenv.needs_git
 class ExportTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="shape-export-"))
@@ -421,7 +420,13 @@ class ExportTests(unittest.TestCase):
 
     def test_the_reef_example_and_its_studio_are_tracked_whole(self):
         # What the export of the official example takes from this repository.
-        tracked = git(ROOT, "ls-files", "examples/shape/reef", "examples/shape/reef-studio").split()
+        # In a checkout, what Git tracks; an exported tree has no
+        # repository to ask and holds exactly what was tracked.
+        if (ROOT / ".git").exists():
+            tracked = git(ROOT, "ls-files", "examples/shape/reef", "examples/shape/reef-studio").split()
+        else:
+            tracked = [path.relative_to(ROOT).as_posix() for name in ("reef", "reef-studio")
+                       for path in (ROOT / "examples" / "shape" / name).rglob("*") if path.is_file()]
         self.assertIn("examples/shape/reef/shape.json", tracked)
         self.assertIn("examples/shape/reef-studio/sea.js", tracked)
         self.assertFalse(any("/render/" in path or "node_modules" in path for path in tracked))

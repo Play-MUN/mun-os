@@ -1,0 +1,335 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import MUN.Shell
+
+// A controller paired without menus. While nothing can drive the console
+// (`wanted`: no gamepad, no keyboard, src/controllers.h), the console looks
+// for controllers in pairing mode, again and again: a device that says it is
+// one (BlueZ's icon "input-gaming"; a keyboard, a phone or headphones in
+// pairing mode are let be) is paired, and has to answer, held together for
+// kHoldMs, A and B within kConfirmSeconds; a controller that does not is
+// forgotten, and the looking goes on. A controller or keyboard by USB needs
+// none of it: it is there at once, and the layer goes.
+//
+// A controller disconnected by hand in Settings is kept away
+// (BluetoothControl.disconnectDevice). With nothing left to drive the
+// console it is let back here, so that the player is never locked out; one
+// that then comes back has to answer with A and B as a new one does, and
+// if it does not it is disconnected again, not forgotten.
+//
+// Every key goes here while the layer is shown (Stage.key()). Without
+// Bluetooth (no adapter, or no answer from services/mun-bluetooth), it says
+// to plug a controller or a keyboard in by USB.
+Rectangle {
+    id: root
+    // Set by the stage: nothing can drive the console, and it is on.
+    property bool wanted: false
+    // In both languages: none has been chosen yet (the welcome, Welcome.qml).
+    property bool bilingual: false
+
+    // "idle", "looking", "pairing", "checking" (a controller came: is it one
+    // let back here?), "confirming" or "forgetting".
+    property string phase: "idle"
+    // The controllers let back while the layer was wanted, by address, and
+    // whether the one being confirmed is one of them.
+    property var released: []
+    property bool known: false
+    property string address: ""
+    property string name: ""
+    readonly property int kConfirmSeconds: 30
+    readonly property int kHoldMs: 300
+    property int secondsLeft: kConfirmSeconds
+    property bool heldA: false
+    property bool heldB: false
+    // The helper has not answered: it is asked again now and then.
+    readonly property bool noBluetooth: BluetoothControl.available ? !BluetoothControl.adapter : tries > 2
+    property int tries: 0
+
+    readonly property bool shown: wanted || phase === "pairing" || phase === "confirming"
+    signal sound(string name)
+
+    objectName: "stagePairing"
+    visible: shown
+    color: Tokens.withAlpha("#04080E", 0.94)
+
+    function both(en, es) { return bilingual ? [es, en] : [I18n.t(en, es)] }
+
+    onWantedChanged: {
+        if (wanted && phase === "idle")
+            look()
+        else if (!wanted && phase === "looking")
+            released.length > 0 ? check() : stop()
+    }
+    Component.onCompleted: if (wanted) look()
+
+    function stop() {
+        again.stop()
+        phase = "idle"
+    }
+    function look() {
+        again.stop()
+        if (!wanted)
+            return stop()
+        phase = "looking"
+        if (!BluetoothControl.available || !BluetoothControl.adapter) {
+            // The adapter is read first; without one, read again later.
+            tries += 1
+            BluetoothControl.refresh()
+            again.interval = BluetoothControl.available ? 10000 : 2000
+            again.start()
+            return
+        }
+        const away = BluetoothControl.devices.filter(d => d.blocked && released.indexOf(d.address) < 0)
+        if (away.length > 0) {
+            released = released.concat(away.map(d => d.address))
+            console.info("mun-shell: pairing: nothing drives the console; letting back " + away.map(d => d.address).join(", "))
+            BluetoothControl.release()
+            // Its answer looks again; so does this, were it never to come.
+            again.interval = 3000
+            again.start()
+            return
+        }
+        BluetoothControl.scan()
+        // The helper answers one request at a time, and a search asked
+        // while another runs is not started: a controller disconnected by
+        // hand leaves the console without input while its disconnection is
+        // still being answered. Nothing would then look again, and the
+        // controller would stay away for good.
+        if (!BluetoothControl.scanning) {
+            again.interval = 1500
+            again.start()
+        }
+    }
+    // Something drives the console again. If it is a controller let back
+    // here, it has to answer; anything else (a cable, a keyboard) is taken.
+    function check() {
+        again.stop()
+        phase = "checking"
+        checking.restart()
+        BluetoothControl.refresh()
+    }
+    function checked() {
+        if (phase !== "checking")
+            return
+        const back = BluetoothControl.devices.filter(d => d.connected && released.indexOf(d.address) >= 0)
+        if (back.length === 0)
+            return
+        checking.stop()
+        address = back[0].address
+        name = back[0].name
+        known = true
+        confirm()
+        console.info("mun-shell: pairing: " + address + " is back; waiting for A and B")
+    }
+    function confirm() {
+        heldA = false
+        heldB = false
+        secondsLeft = kConfirmSeconds
+        phase = "confirming"
+        countdown.start()
+    }
+    Timer {
+        id: checking
+        interval: 4000
+        onTriggered: {
+            // Not one of them: what drives the console is something else.
+            root.released = []
+            root.phase = "idle"
+            if (root.wanted)
+                root.look()
+        }
+    }
+    readonly property bool scanning: BluetoothControl.scanning
+    onScanningChanged: if (!scanning && phase === "looking") choose()
+    function choose() {
+        if (!wanted)
+            return stop()
+        const found = BluetoothControl.found.filter(d => d.kind === "controller")
+        if (found.length === 0) {
+            again.interval = 1500
+            again.start()
+            return
+        }
+        address = found[0].address
+        name = found[0].name
+        phase = "pairing"
+        BluetoothControl.pair(address)
+    }
+    Connections {
+        target: BluetoothControl
+        function onChanged() { root.checked() }
+        function onFinished(ok, what, code, given) {
+            if (what === "release" && root.phase === "looking") {
+                root.look()
+            } else if (what === "pair" && root.phase === "pairing") {
+                if (!ok) {
+                    console.info("mun-shell: pairing: " + root.address + " did not pair (" + code + "); looking again")
+                    root.phase = "looking"
+                    again.interval = 1500
+                    again.start()
+                    return
+                }
+                root.name = given || root.name
+                root.known = false
+                root.confirm()
+                console.info("mun-shell: pairing: " + root.address + " paired; waiting for A and B")
+            } else if ((what === "forget" || what === "disconnect") && root.phase === "forgetting") {
+                root.phase = "idle"
+                if (root.wanted)
+                    root.look()
+            }
+        }
+    }
+    Timer {
+        id: again
+        interval: 1500
+        onTriggered: root.look()
+    }
+    Timer {
+        id: countdown
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            root.secondsLeft -= 1
+            if (root.secondsLeft <= 0)
+                root.giveUp()
+        }
+    }
+    Timer {
+        id: hold
+        interval: root.kHoldMs
+        onTriggered: if (root.heldA && root.heldB) root.keep()
+    }
+    function keep() {
+        countdown.stop()
+        console.info("mun-shell: pairing: " + address + " kept")
+        sound("enter")
+        released = []
+        phase = "idle"
+        if (wanted)
+            look()
+    }
+    function giveUp() {
+        countdown.stop()
+        hold.stop()
+        console.info("mun-shell: pairing: no A and B from " + address + " within " + kConfirmSeconds + " s; "
+                     + (known ? "disconnected again" : "forgotten"))
+        phase = "forgetting"
+        if (known) {
+            // Kept away again, and let back the next time the console looks.
+            released = released.filter(a => a !== address)
+            BluetoothControl.disconnectDevice(address)
+        } else {
+            BluetoothControl.forget(address)
+        }
+    }
+
+    // Keys: A (Return, Enter, A) and B (Escape, Back, B) held together.
+    function isA(code) { return [Qt.Key_Return, Qt.Key_Enter, Qt.Key_A].indexOf(code) >= 0 }
+    function isB(code) { return [Qt.Key_Escape, Qt.Key_Back, Qt.Key_Backspace, Qt.Key_B].indexOf(code) >= 0 }
+    function key(code, repeated) {
+        if (phase === "confirming" && !repeated) {
+            if (isA(code))
+                heldA = true
+            else if (isB(code))
+                heldB = true
+            if (heldA && heldB && !hold.running)
+                hold.start()
+        }
+        return true
+    }
+    function keyReleased(code) {
+        if (isA(code))
+            heldA = false
+        else if (isB(code))
+            heldB = false
+        hold.stop()
+    }
+
+    // What it says.
+    component Lines: Column {
+        id: lines
+        property var texts: []
+        property real size: 24
+        property int weight: Tokens.regular
+        property color color: Tokens.ivory
+        spacing: Tokens.px(6)
+        Repeater {
+            model: lines.texts
+            Label {
+                required property string modelData
+                required property int index
+                width: lines.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: modelData
+                size: index === 0 ? lines.size : lines.size * 0.8
+                weight: index === 0 ? lines.weight : Tokens.regular
+                color: index === 0 ? lines.color : Tokens.muted
+            }
+        }
+    }
+
+    Column {
+        anchors.centerIn: parent
+        width: Tokens.px(1100)
+        spacing: Tokens.px(30)
+
+        Lines {
+            width: parent.width
+            size: 44
+            weight: Tokens.semibold
+            texts: root.phase === "confirming" ? root.both("Press A and B together", "Pulsa A y B a la vez")
+                 : root.phase === "pairing" ? root.both("Connecting…", "Conectando…")
+                 : root.both("Connect a controller", "Conecta un mando")
+        }
+        Lines {
+            width: parent.width
+            color: Tokens.muted
+            texts: root.phase === "confirming"
+                   ? (root.known ? root.both("on the controller " + root.name + ", to use it.",
+                                             "en el mando " + root.name + ", para usarlo.")
+                                 : root.both("on the new controller, " + root.name + ", to keep it.",
+                                             "en el mando nuevo, " + root.name + ", para quedártelo."))
+                   : root.phase === "pairing" ? root.both("Pairing " + root.name + ".", "Emparejando " + root.name + ".")
+                   : root.noBluetooth ? root.both("Plug a controller or a keyboard in by USB.",
+                                                  "Conecta un mando o un teclado por cable USB.")
+                   : root.both("Put your controller in pairing mode: usually by holding its pairing button until its light flashes quickly. Or plug it in by USB.",
+                               "Pon tu mando en modo emparejamiento: normalmente, manteniendo pulsado su botón de emparejar hasta que la luz parpadee deprisa. O conéctalo por cable USB.")
+        }
+
+        // A and B, and the seconds left.
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.phase === "confirming"
+            spacing: Tokens.px(28)
+            Repeater {
+                model: [{ button: "A", held: root.heldA }, { button: "B", held: root.heldB }]
+                Rectangle {
+                    required property var modelData
+                    width: Tokens.px(84)
+                    height: width
+                    radius: width / 2
+                    color: modelData.held ? Tokens.accent : "transparent"
+                    border.width: Math.max(1, Tokens.px(3))
+                    border.color: modelData.held ? Tokens.accent : Tokens.ivory
+                    Label {
+                        anchors.centerIn: parent
+                        text: parent.modelData.button
+                        size: 40
+                        weight: Tokens.semibold
+                        color: parent.modelData.held ? Tokens.night : Tokens.ivory
+                    }
+                }
+            }
+        }
+        Label {
+            objectName: "stagePairingLeft"
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.phase === "confirming"
+            text: String(root.secondsLeft)
+            size: 30
+            color: Tokens.muted
+        }
+    }
+}

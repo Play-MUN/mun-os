@@ -1,16 +1,16 @@
-# Crear una Game Card
+# Crear una tarjeta
 
 [English](../../guides/create-game-card.md) · **Español**
 
-Haz tu propia Game Card con MUN Collect, el juego de ejemplo: dale una
+Haz tu propia tarjeta con MUN Collect, el juego de ejemplo: dale una
 identidad y una portada, compruébala, juégala en la consola, guarda en ella,
 retírala y continúa desde ella después de reiniciar la consola. Veinte
 minutos, sin compilar nada.
 
-Aquí una Game Card es una imagen de disco ext4; en la consola será una
-tarjeta física. Lleva un manifiesto (`mun.toml`), el juego en `content/`, una
+Aquí una tarjeta es una imagen de disco ext4; en MUN Dev se escribe entera en una
+tarjeta microSD. Lleva un manifiesto (`mun.toml`), el juego en `content/`, una
 portada opcional y un directorio `saves/` donde la consola escribe el
-progreso del jugador. Las reglas están en [Game Cards](../../game-cards.md) y
+progreso del jugador. Las reglas están en [formato de tarjeta](../../game-cards.md) y
 en [partidas](../../saves.md), en inglés.
 
 ## Antes de empezar
@@ -21,7 +21,7 @@ en [partidas](../../saves.md), en inglés.
 - e2fsprogs 1.47 o posterior, que la herramienta de tarjetas usa para
   escribir y leer imágenes de tarjeta sin montarlas: `brew install e2fsprogs`
   en macOS, el paquete `e2fsprogs` en Linux. En Windows: usa WSL 2
-  ([compatibilidad](../compatibility.md#hacer-game-cards)).
+  ([compatibilidad](../compatibility.md#hacer-tarjetas)).
 
 Esta guía cita los menús de la consola en español; arranca en inglés y se
 cambia en *Settings* › *Language and time* › *Language*
@@ -107,10 +107,10 @@ archivo de la tarjeta con su SHA-256.
 ./mun play --card mycollect
 ```
 
-La consola arranca en una ventana y la tarjeta entra: la entrada *MUN Disk*
+La consola arranca en una ventana y la tarjeta entra: la entrada de la tarjeta
 dice «My Collect», con tu color de acento. **Intro, Intro** juega. Mueve el
-cuadrado con las flechas, recoge un disco o dos y pulsa **S**: «GUARDADO EN
-LA GAME CARD». La consola ha escrito tu progreso en `saves/` de la tarjeta,
+cuadrado con las flechas, recoge un disco o dos y pulsa **S**: «PARTIDA
+GUARDADA». La consola ha escrito tu progreso en `saves/` de la tarjeta,
 de forma atómica y conservando la copia anterior. **Esc** termina el juego;
 **Intro** para *Aceptar* en *Sesión terminada*.
 
@@ -118,9 +118,9 @@ de forma atómica y conservando la copia anterior. **Esc** termina el juego;
 
 En el panel de la tarjeta elige **Retirar con seguridad**: la consola termina
 con la tarjeta, la desmonta y la tarjeta sale de la ranura («Puedes retirar
-la Game Card»). Después, **Apagar** (Arriba desde *MUN Disk*, la entrada de
-la tarjeta en la pantalla principal, Intro, Intro):
-la consola se apaga y la ventana se cierra.
+la tarjeta»). Después, **Apagar** en el arco al pie de la pantalla, Intro,
+e Intro otra vez en «¿Apagar MUN?»: la consola se apaga y la ventana se
+cierra.
 
 Arráncala otra vez, con la tarjeta:
 
@@ -137,7 +137,7 @@ antes de jugar: el juego y su contenido nunca cambian, solo `saves/`.
 
 ## Empaquetar no es portar
 
-Una Game Card lleva un programa que la consola puede ejecutar: un ejecutable
+Una tarjeta lleva un programa que la consola puede ejecutar: un ejecutable
 Linux para AArch64, para uno de los perfiles de ejecución de la consola, con
 las bibliotecas que ese perfil aporta. Poner en una tarjeta un programa de
 Windows o de macOS, o uno de Linux para x86_64, no lo convierte en un juego
@@ -155,7 +155,7 @@ que guarde donde la consola guarda las partidas:
   `./mun card variants` y después `./mun card create broken --variant bad-arch`.
 - Dos consolas, una tarjeta: una tarjeta solo está en una consola en marcha a
   la vez; las órdenes del laboratorio insertan y retiran tarjetas desde un
-  script ([laboratorio](../../../vm/README.md#game-cards), en inglés).
-- Los contratos: [Game Cards](../../game-cards.md),
+  script ([laboratorio](../../../vm/README.md#cards), en inglés).
+- Los contratos: [formato de tarjeta](../../game-cards.md),
   [partidas](../../saves.md) y [ejecutar un juego](../../runtime.md), en
   inglés.

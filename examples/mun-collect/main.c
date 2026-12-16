@@ -1,4 +1,4 @@
-/* MUN Collect: a deliberately small test game that lives on a Game Card.
+/* MUN Collect: a deliberately small test game that runs from a card.
  * Move the ink square with the arrow keys, collect the five copper discs,
  * press S to save your progress on the card, Esc to return to the console.
  *
@@ -102,7 +102,7 @@ static int request_save(const char *socket_path, const char *payload, char *msg,
     close(fd);
     reply[got] = 0;
     if (strstr(reply, "\"ok\": true") || strstr(reply, "\"ok\":true")) {
-        snprintf(msg, msglen, "GUARDADO EN LA GAME CARD");
+        snprintf(msg, msglen, "PARTIDA GUARDADA");
         return 0;
     }
     const char *code = strstr(reply, "\"code\": \"");

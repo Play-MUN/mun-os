@@ -3,7 +3,7 @@
 **English** · [Español](es/compatibility.md)
 
 Three different things run on your computer, with different needs: playing a
-downloaded image, making Game Cards, and building an image. "Checked" below
+downloaded image, making cards, and building an image. "Checked" below
 says how and where; what was not tried is said as well.
 
 ## Playing a downloaded image
@@ -49,7 +49,7 @@ keyboard and a pointer. Controllers drive MUN Shell's menus
 been tried on the development board only (below): none has been passed to
 a virtual console.
 
-## Making Game Cards
+## Making cards
 
 `./mun card create`, `inspect`, `hash`, `convert` build and read card images
 on the host without mounting them. They need Python and e2fsprogs 1.47 or
@@ -78,13 +78,12 @@ VM from pinned inputs, and needs Git, Make, OpenSSH, QEMU, e2fsprogs, about
 
 ## Hardware
 
-No hardware is supported. MUN™ -1 will have one officially supported
-hardware configuration; it is being designed around the Radxa Dragon Q8B,
-on which MUN OS has not run.
+No hardware is supported yet. MUN™ will have one officially supported
+hardware configuration, built on the Radxa Dragon Q6A.
 
-MUN OS does run on **MUN Dev**, our development board, a Radxa Dragon Q6A,
-from an experimental profile you build yourself (no image is published):
-1080p at 60 Hz over HDMI through its GPU, sound, Game Cards on microSD
-cards. [MUN Dev](mun-dev.md#what-has-been-checked) says what was checked
-there, on which build, and what is pending. It is a development platform:
-nothing checked on it is a qualification of the console's hardware.
+MUN OS runs on that board as **MUN Dev**, our development profile, which you
+build yourself (no image is published): 1080p at 60 Hz over HDMI through its
+GPU, sound, Bluetooth controllers, a library on microSD.
+[MUN Dev](mun-dev.md#what-has-been-checked) says what was checked there, on
+which build, and what is pending. It is a development profile: nothing
+checked on it is a qualification of the assembled console.

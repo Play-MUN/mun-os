@@ -199,6 +199,29 @@ Item {
             panelOverWorld: canvas ? (find(canvas, it => it.plating !== undefined) || {}).overWorld === true : false,
             dimmed: main ? main.dimmed : false, mainIndex: main ? main.mainIndex : -1,
             sections: main ? main.settingsEntries.map(e => e.key) : [],
+            // What the status line says of the reader or the library, and the
+            // option of the panel in focus (its label), when one is.
+            slot: main ? main.slotText : "",
+            title: main ? (main.panel.title || "") : "",
+            // A dialog's title, and the time being set by hand (its draft,
+            // and whether a field of it was changed).
+            modalTitle: main && main.modal ? (main.modal.title || "") : "",
+            timeDraft: main ? main.timeDraft : null, timeEdited: main ? main.timeDraftEdited : false,
+            option: main && main.level === 2 && main.options[main.optionIndex]
+                    ? main.options[main.optionIndex].label : "",
+            optionValue: main && main.level === 2 && main.options[main.optionIndex]
+                    ? (main.options[main.optionIndex].value || "") : "",
+            optionNote: main && main.level === 2 && main.options[main.optionIndex]
+                    ? (main.options[main.optionIndex].note || "") : "",
+            // The keyboard on screen: shown, its title, how many characters
+            // were typed (never what); and Network's list in view.
+            keyboard: main ? main.keyboardLayer.shown : false,
+            keyboardTitle: main && main.keyboardLayer.shown ? (main.keyboardLayer.content.title || "") : "",
+            typed: main ? main.keyboardLayer.value.length : 0,
+            networkPicker: main ? main.networkPicker : "",
+            controllerPicker: main ? main.controllerPicker : "",
+            // Home's entries, in order, by their keys.
+            home: main ? main.mainEntries.map(e => e.key) : [],
             design: main ? (main.orbital ? "orbital" : "previous") : "",
             entriesFound: canvas ? findAll(canvas, isEntry, []).length : 0,
             // The menu entries drawn as chosen, and the one Main has in focus

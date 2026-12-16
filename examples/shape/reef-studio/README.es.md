@@ -12,7 +12,7 @@ o una consola construida desde este código reproduce el movimiento
 ([probarlo](../../../docs/shape-motion.md#trying-it), en inglés).
 
 Reef — ejemplo de MUN Shape, el arrecife para abreviar, es una escena
-marina construida en código convertida en el Shape de una Game Card: una
+marina construida en código convertida en el Shape de un juego: una
 escena 3D horneada en imágenes, y esas imágenes puestas en
 movimiento por el reproductor de la consola. Es el ejemplo oficial del
 movimiento de MUN Shape, pensado como primera plantilla: cópiala, cambia lo
@@ -43,7 +43,8 @@ sitio](#llevarlo-a-otro-sitio).
 | Dos cangrejos | De lado, un trecho y vuelta, balanceándose (`vary` con `phase`) |
 | Seis medusas | Latiendo, subiendo, desvaneciéndose arriba y volviendo a aparecer abajo (`saw` y `fade` del mismo periodo) |
 | Burbujas y nieve marina | Partículas que el disco atrae y se traga (`pull`) |
-| Jugar en foco | Crece la luz del disco y el banco ámbar se arremolina por debajo del objeto de la tarjeta; al jugar, el banco se zambulle en el disco; al volver del juego sale de él y vuelve a dar vueltas (`react`). Las tres cosas siguen al objeto de la tarjeta dondequiera que lo ponga Home: la luz y la zambullida van al ancla `disc`, y los puntos del remolino se miden desde ella (`origin`); si el lanzamiento se rechaza, el banco vuelve |
+| El portal | La puerta al juego, donde está el disco y de su tamaño: cerrada en reposo; un bucle de 24 fotogramas que la hace girar, fundiéndose unos en otros, y 8 que la abren (al revés, la cierran) (clips `once` y `blend`; el `then` de un estado) |
+| Jugar en foco | El portal se abre mientras sube al ancla `disc` y gira allí, flotando un poco; se cierra donde está cuando Jugar deja de estar en foco. Crece la luz del disco y el banco ámbar se arremolina por debajo del objeto de la tarjeta; al jugar, el banco se zambulle en el disco; al volver del juego sale de él y vuelve a dar vueltas (`react`). Las tres cosas siguen al objeto de la tarjeta dondequiera que lo ponga Home: la luz y la zambullida van al ancla `disc`, y los puntos del remolino se miden desde ella (`origin`); si el lanzamiento se rechaza, el banco vuelve |
 
 ## Empezar desde ella
 

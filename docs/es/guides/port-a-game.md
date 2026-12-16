@@ -3,7 +3,7 @@
 [English](../../guides/port-a-game.md) · **Español**
 
 Lo que hace falta para que un juego funcione en MUN™, más allá de ponerlo en
-una tarjeta ([crear una Game Card](create-game-card.md) cubre esa parte). Es
+una tarjeta ([crear una tarjeta](create-game-card.md) cubre esa parte). Es
 para quien tiene el código fuente del juego, o puede compilarlo: MUN ejecuta
 programas hechos para él, y nada más.
 
@@ -36,7 +36,7 @@ software: cuesta CPU, y un juego debe marcar su propio ritmo.
 - **Quien trae el juego** necesita construirlo para Linux ARM64 contra las
   bibliotecas de la consola, hacer la tarjeta y probarla en la consola
   virtual: [construir una imagen](../compatibility.md#construir-una-imagen) y
-  [hacer tarjetas](../compatibility.md#hacer-game-cards) dicen dónde funciona.
+  [hacer tarjetas](../compatibility.md#hacer-tarjetas) dicen dónde funciona.
 
 ## Construirlo contra las bibliotecas de la imagen
 
@@ -99,7 +99,7 @@ un juego no debe contar con nada que deje en otro sitio.
 
 En la consola virtual: inserta la tarjeta, juega, guarda, termina el juego,
 retira la tarjeta, reinicia la consola y continúa
-([crear una Game Card](create-game-card.md#5-jugar-y-guardar) lo recorre). El
+([crear una tarjeta](create-game-card.md#5-jugar-y-guardar) lo recorre). El
 resultado de la sesión dice cómo terminó el juego; el diario del lanzador
 (`./mun dev vm GUEST launchd-log`) dice por qué no arrancó. Retira también la
 tarjeta con el juego en marcha: el juego termina y las partidas ya escritas

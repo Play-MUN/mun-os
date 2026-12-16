@@ -1,0 +1,15 @@
+# Whether the console may connect at all, as the player answered (the
+# welcome, or Settings › Network): keeps the answer in /var/lib/mun-internet,
+# brings the wired links up or down and starts or stops mun-wifi.service.
+# Started by `mun-network internet on|off`, which runs inside the shell's
+# sandbox and so cannot write the answer itself.
+[Unit]
+Description=MUN OS connection allowed: %i
+After=systemd-networkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/mun-network internet-switch %i
+StateDirectory=mun-internet
+StateDirectoryMode=0700
+UMask=0077

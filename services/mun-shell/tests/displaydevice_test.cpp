@@ -253,7 +253,38 @@ void modeTests()
     check("1080p120 is not the target", picks({k1080p120, k1080p60}, 1, Pick::Target));
     check("equal modes: the preferred one", picks({k1080p60, preferred(k1080p60)}, 1, Pick::Target));
     check("equal modes, none preferred: the first", picks({k1080p60, k1080p60}, 0, Pick::Target));
+    // What a capped board offers: its cap's size and smaller, never larger,
+    // whatever the display lists; an uncapped one, everything.
+    check("cap 1080p: 720p and 1080p offered", withinCap(1280, 720, kCap) && withinCap(1920, 1080, kCap));
+    check("cap 1080p: 1440p not offered", !withinCap(2560, 1440, kCap));
+    check("cap 1080p: wider at the same height not offered", !withinCap(2560, 1080, kCap));
+    check("no cap: everything offered", withinCap(2560, 1440, std::nullopt) && withinCap(3840, 2160, std::nullopt));
     check("only interlaced: nothing", !chooseMode({k1080i60}, kCap));
+    // A size is offered at a rate only where the display lists it there.
+    Timing wide60 = k1080p60, wide144 = k1080p60;
+    wide60.hdisplay = 2560; wide60.vdisplay = 1440; wide60.htotal = 2720; wide60.vtotal = 1481; wide60.clock = 241500;
+    wide144.hdisplay = 2560; wide144.vdisplay = 1440; wide144.htotal = 2720; wide144.vtotal = 1525; wide144.clock = 597310;
+    check("1440p listed at 60: offered at 60", listedAtRate({k1080p60, wide60}, 2560, 1440, 60).has_value());
+    check("and the mode asked for is that one", listedAtRate({wide144, k1080p60, wide60}, 2560, 1440, 60) == std::optional<size_t>(2));
+    check("1440p listed at 144 only: not offered at 60", !listedAtRate({k1080p60, wide144}, 2560, 1440, 60));
+    check("1440p not listed: not offered", !listedAtRate({k1080p60}, 2560, 1440, 60));
+    // The rates offered at a size: each once, highest first, progressive
+    // only, none above a cap; the mode asked for at one of them.
+    const std::vector<Timing> listed{k1080p60, k1080p5994, k1080p50, k1080p120, k1080i60, k720p60, k720p50, k1080p60};
+    check("rates at 1080p, highest first, each once", ratesAt(listed, 1920, 1080, std::nullopt)
+              == std::vector<std::uint32_t>({120000, 60000, 59940, 50000}));
+    check("rates at 1080p under a 60 Hz cap", ratesAt(listed, 1920, 1080, kCap) == std::vector<std::uint32_t>({60000, 59940, 50000}));
+    check("rates at 720p", ratesAt(listed, 1280, 720, kCap) == std::vector<std::uint32_t>({60000, 50000}));
+    check("no rates at a size not listed", ratesAt(listed, 2560, 1440, std::nullopt).empty());
+    check("only an interlaced size: no rates", ratesAt({k1080i60}, 1920, 1080, std::nullopt).empty());
+    check("the mode at 1080p 50 Hz", modeAtRate(listed, 1920, 1080, 50000) == std::optional<size_t>(2));
+    check("the mode at 1080p 59.94 Hz, not 60", modeAtRate(listed, 1920, 1080, 59940) == std::optional<size_t>(1));
+    check("no mode at a rate not listed", !modeAtRate(listed, 1920, 1080, 24000));
+    Timing preferred = k1080p60;
+    preferred.preferred = true;
+    check("of equals, the display's preferred", modeAtRate({k1080p60, preferred}, 1920, 1080, 60000) == std::optional<size_t>(1));
+    check("1080p at 59.94 counts as 60", listedAtRate({k1080p5994}, 1920, 1080, 60).has_value());
+    check("only an interlaced 1080: not offered", !listedAtRate({k1080i60}, 1920, 1080, 60));
     check("no modes: nothing", !chooseMode({}, kCap));
 
     const std::optional<std::string> line = modeline(k1080p60);

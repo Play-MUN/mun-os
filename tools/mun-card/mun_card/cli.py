@@ -4,29 +4,64 @@ import argparse
 import contextlib
 import hashlib
 import json
-import shutil
 import sys
 import tempfile
 from pathlib import Path
 from typing import Optional
 
-from . import convert, ext4, image, shape, shapetools
+from . import convert, edition, ext4, image, shape, shapetools
+from . import package as game_package
 from .errors import CardError
 from .source import DebugfsSource, DirectorySource
-from .validate import COVER_MAX_BYTES, validate_card
+from .validate import COVER_MAX_BYTES, MENU_ICONS, validate_card
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CARD_ROOT = REPO_ROOT / ".local" / "gamecards"
 SHAPE_EXAMPLES = REPO_ROOT / "examples" / "shape"
 
 
-def card_path(name_or_path: str) -> Path:
+def card_path(name_or_path: str, *, writing: bool = False) -> Path:
+    """The image a name or a path stands for: an existing file or an explicit `.img` as given; a game package
+    (`NAME.mun`, or `NAME.mundisk`) as the file it names, bare or in a path, if its base name follows the
+    package rule (mun_card.package); a bare name otherwise, the laboratory's `<CARD_ROOT>/<name>.img`. A
+    package that is not there never stands for a laboratory image. A package being written (`writing`: create,
+    convert) follows the rule even over a file of that name: one the console would not read is never written."""
     candidate = Path(name_or_path)
+    if writing and game_package.ending(candidate.name):
+        _refuse_unread_package(candidate.name)
     if candidate.suffix == ".img" or candidate.exists():
+        return candidate
+    if game_package.ending(candidate.name):    # a package meant, in any case: never a laboratory image
+        _refuse_unread_package(candidate.name)
         return candidate
     if "/" in name_or_path or name_or_path.startswith("."):
         raise CardError("name_invalid", "Nombre de tarjeta no válido", name_or_path)
     return CARD_ROOT / f"{name_or_path}.img"
+
+
+def _refuse_unread_package(name: str) -> None:
+    """name_invalid, with the rule's reason and a name it accepts, for a package name the library would skip."""
+    problem = game_package.problem(name)
+    if problem is not None:
+        raise CardError("name_invalid", "Nombre de paquete del juego no válido",
+                        f"{name}: {problem}; por ejemplo {game_package.suggested(name)}")
+
+
+def cmd_package_name(args: argparse.Namespace) -> int:
+    """Whether a file's base name is a game package's, by the one rule the console's library reads (exit 0 or
+    1); with --json, the rule's facts too. A system that has this command reads `.mun`."""
+    name = Path(args.name).name
+    problem = game_package.problem(name)
+    if args.json:
+        print(json.dumps({"name": name, "valid": problem is None, "problem": problem,
+                          "suggested": None if problem is None else game_package.suggested(name),
+                          "suffixes": list(game_package.SUFFIXES), "written": game_package.WRITTEN,
+                          "stem_max": game_package.STEM_MAX}, ensure_ascii=False))
+    elif problem is None:
+        print(f"{name}: a game package's name")
+    else:
+        print(f"{name}: not a game package's name: {problem}; for example {game_package.suggested(name)}")
+    return 0 if problem is None else 1
 
 
 def replacing(destination: Path):
@@ -43,8 +78,25 @@ def replacing(destination: Path):
     return contextlib.nullcontext()
 
 
+def _menu_entries(given):
+    """--menu ID:LABEL[:ICON] values as (id, label, icon). The id ends at the first ":"; a label may hold ":" of its
+    own, and a last ":ICON" is the icon when it names one of the console's (MENU_ICONS). The validator decides the
+    rest, before the image is written (cmd_create)."""
+    entries = []
+    for value in given:
+        ident, _, label = value.partition(":")
+        icon = None
+        head, _, last = label.rpartition(":")
+        if head and (last in MENU_ICONS or not last):
+            label, icon = head, last or None
+        if not ident or not label:
+            raise CardError("manifest_field", "--menu necesita ID:NOMBRE o ID:NOMBRE:ICONO", value)
+        entries.append((ident, label, icon))
+    return tuple(entries)
+
+
 def cmd_create(args: argparse.Namespace) -> int:
-    destination = card_path(args.name)
+    destination = card_path(args.name, writing=True)
     if destination.exists() and not args.force:
         raise CardError("image_exists", f"{destination} ya existe; usa --force para sobrescribir")
     with replacing(destination), tempfile.TemporaryDirectory(prefix="mun-card-") as tmp:
@@ -60,13 +112,20 @@ def cmd_create(args: argparse.Namespace) -> int:
             pairs = [unit.rsplit(":", 1) for unit in args.saves_unit]
             saves = {"directory": args.saves_directory, "units": [p[0] for p in pairs],
                      "checks": [p[1] for p in pairs], "max_bytes": args.saves_max_bytes}
-        image.populate(staging, args.variant, args.title, Path(args.game) if args.game else None,
-                       Path(args.content) if args.content else None, args.access,
-                       Path(args.cover) if args.cover else None, args.accent, args.background, saves,
-                       naming="earlier" if args.earlier_names else "mun", card_id=args.card_id,
-                       version=args.version)
+        spec = image.CardSpec(variant=args.variant, title=args.title, card_id=args.card_id,
+                              version=args.version, naming="earlier" if args.earlier_names else "mun")
+        game = image.GameFiles(binary=Path(args.game) if args.game else None,
+                               directory=Path(args.content) if args.content else None, access=args.access)
+        art = image.Presentation(cover=Path(args.cover) if args.cover else None,
+                                 accent=args.accent, background=args.background, menu=_menu_entries(args.menu),
+                                 front_display=args.front_display)
+        image.stage_card(staging, spec, game, art, saves)
         if args.shape:
             _stage_shape(staging, Path(args.shape), args.shape_partial)
+        if args.menu or args.front_display:
+            # The game's menu and its front display are read by the validator: one it refuses is said here, before
+            # an image is written, not when the console reads the card.
+            validate_card(DirectorySource(staging))
         info = image.create_image(destination, staging, args.size, label=f"{image.CARD_LABEL_PREFIX}")
         if args.variant == "full":
             added = image.fill_to_capacity(destination)
@@ -121,6 +180,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         report["valid"] = True
         report["card"] = info.to_dict()
         report["shape"] = shape_summary(shape.check_card(source, info.root, version=info.version))
+        # The content's own name, whatever holds it (docs/library.md).
+        manifest = "mun.toml" if source.stat("mun.toml") is not None else "neptune.toml"
+        report["edition"] = edition.of_image(path, image.find_tool("debugfs"), manifest, info.root, info.entry, info.cover)
     except CardError as exc:
         report["valid"] = False
         report["error"] = exc.to_dict()
@@ -170,7 +232,7 @@ def cmd_hash(args: argparse.Namespace) -> int:
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
-    source, destination = card_path(args.source), card_path(args.destination)
+    source, destination = card_path(args.source), card_path(args.destination, writing=True)
     result = convert.convert(source, destination, CARD_ROOT, args.game_supports_mun_names,
                              report=lambda line: print(f"  {line}"))
     print(f"convertida {result['destination']}")
@@ -508,8 +570,10 @@ def cmd_shape_verify_export(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mun-card", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("create", help="build a lab card image under .local/gamecards/")
-    p.add_argument("name", help="card name (becomes <name>.img) or an explicit .img path")
+    p = sub.add_parser("create", help="build an image: a game package NAME.mun where it is named, "
+                                      "or a lab card image under .local/gamecards/ for a bare name")
+    p.add_argument("name", help="a game package, NAME.mun (written as the file it names; NAME.mundisk too), a lab "
+                                "card name (becomes .local/gamecards/<name>.img) or an explicit .img path")
     p.add_argument("--variant", default="valid", choices=sorted(image.VARIANTS), help="valid or a deliberate defect")
     p.add_argument("--title", default="MUN Test Card")
     p.add_argument("--id", dest="card_id", metavar="ID", help="card.id instead of the variant's (3-64 lowercase letters, digits, '.', '-', '_'); keep it for every edition of the same game")
@@ -519,7 +583,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--access", choices=("copy", "mount"), default=None, help="game-gl: content.access; --content implies mount")
     p.add_argument("--cover", metavar="PNG", help="cover image (PNG, at most 1 MiB and 1024x1024) instead of the generated one")
     p.add_argument("--accent", metavar="#RRGGBB", help="[presentation] accent colour the shell adopts while the card is active")
+    p.add_argument("--menu", action="append", default=[], metavar="ID:LABEL[:ICON]",
+                   help="an option of the game's menu besides Play, in order (docs/game-cards.md); "
+                        "ICON one of the console's: achievements, gallery, settings")
     p.add_argument("--background", metavar="#RRGGBB", help="[presentation] glow colour the shell adopts while the card is active")
+    p.add_argument("--front-display", action="store_const", const="mun-display/1", default=None,
+                   help="the game puts frames on the front display: [front_display] api = \"mun-display/1\" (docs/front-display.md)")
     p.add_argument("--saves-directory", metavar="PATH", help="game-gl: directory saves, relative to the game's HOME (docs/saves.md)")
     p.add_argument("--saves-unit", action="append", default=[], metavar="PATTERN:CHECK",
                    help="a file name pattern that is one complete save, with its check (zlib-xml, zlib, xml, any); repeatable")
@@ -534,11 +603,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=cmd_create)
     p = sub.add_parser("inspect", help="validate an image offline without mounting or modifying it")
-    p.add_argument("card")
+    p.add_argument("card", help="a game package (NAME.mun, NAME.mundisk), an image file, or a lab card name")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_inspect)
     p = sub.add_parser("hash", help="print the SHA-256 of an image, or of every file on it")
-    p.add_argument("card")
+    p.add_argument("card", help="a game package (NAME.mun, NAME.mundisk), an image file, or a lab card name")
     p.add_argument("--files", action="store_true", help="one line per regular file: sha256 and path")
     p.add_argument("--ignore", action="append", default=[], metavar="PREFIX",
                    help="with --files: skip this path or directory (e.g. saves)")
@@ -551,6 +620,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="state that the card's game works with MUN names (MUN_*, mun-save/1, /run/mun/card), "
                         "e.g. a current build of a recipe in this repository; the tool cannot prove it")
     p.set_defaults(func=cmd_convert)
+    p = sub.add_parser("package-name", help="check a game package's file name (NAME.mun) by the rule the console "
+                                            "reads; exit 0 or 1")
+    p.add_argument("name", metavar="NAME", help="a file name or a path; only its base name is checked")
+    p.add_argument("--json", action="store_true", help="the result and the rule's facts as one JSON object")
+    p.set_defaults(func=cmd_package_name)
     sub.add_parser("variants", help="list the test card variants").set_defaults(func=cmd_variants)
     sub.add_parser("tools", help="show the e2fsprogs binaries and versions in use").set_defaults(func=cmd_tools)
     p = sub.add_parser("shape", help="MUN Shape packages (docs/shape.md): template, check, defective fixtures")

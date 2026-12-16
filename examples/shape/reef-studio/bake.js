@@ -16,6 +16,8 @@
 //   the shark (16 headings, its body's sway), the crabs, the jellyfish
 //   (their pulse), the kelp (each strand straight; the player bends it),
 //   the rays, a bubble and a speck of snow;
+// - the portal, the game's door where the disc is: turning, opening and
+//   closing;
 // - the poster (everything at rest) and the game's cover (the card's
 //   window);
 // - layout: the camera and depth model, every place, path and size in the
@@ -23,7 +25,7 @@
 //   make_package.py.
 
 import * as THREE from 'three'
-import { buildSea, seaAt, floorY } from './sea.js'
+import { buildSea, seaAt, floorY, seeded } from './sea.js'
 
 const W = 640
 const H = 360
@@ -223,6 +225,164 @@ function wide(render) {
 }
 
 // ------------------------------------------------------------ the bake
+
+// ---- the portal: the door into the game, where the disc is, of its size:
+// an upright oval, a tunnel from deep blue and indigo to a bright core a
+// little above its middle, rings and two streams of light turning in with
+// motes, a bright rim, runes round it and sparks drawn towards it. Drawn
+// in code on the look's grid (15 bits a channel, the ordered dither,
+// opacity in 8 steps, as the jellyfish): a loop of frames turning it once,
+// and frames opening it from a point (played backwards, closing it).
+function portal(images, layout) {
+  const TURN = 24
+  const OPEN = 8
+  const GLOW = [0x9f, 0xe7, 0xf2].map((v) => v / 255)
+  const DEEP = [0x06, 0x12, 0x2e].map((v) => v / 255)
+  const INDIGO = [0x22, 0x18, 0x5a].map((v) => v / 255)
+  const CORE = [0xf2, 0xff, 0xff].map((v) => v / 255)
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+  const GLYPHS = [['#.#', '.#.', '#.#'], ['###', '..#', '###'], ['#..', '###', '..#'], ['.#.', '###', '.#.'],
+                  ['##.', '#.#', '.##'], ['#.#', '###', '#.#']]
+  const ry = layout.disc.radius / K
+  const rx = ry * 0.79
+  const hw = Math.ceil(rx * 1.6) + 2
+  const hh = Math.ceil(ry * 1.6) + 2
+  const w = 2 * hw
+  const h = 2 * hh
+  // the cell's place on the scene's grid, so the dither lines up with it
+  const gx = Math.round(layout.disc.at[0] / K) - hw
+  const gy = Math.round(layout.disc.at[1] / K) - hh
+  const rand = seeded(7)
+  const motes = Array.from({ length: 46 }, () => [rand(), rand() * 2 * Math.PI])
+  const sparks = Array.from({ length: 36 }, () => [rand(), rand() * 2 * Math.PI])
+  const smooth = (a, b, v) => { const k = Math.min(1, Math.max(0, (v - a) / (b - a))); return k * k * (3 - 2 * k) }
+  const mix = (a, b, k) => a.map((v, i) => v * (1 - k) + b[i] * k)
+
+  // one frame: the door open by `e` (0 to 1), turned `p` of its loop
+  function door(e, p) {
+    const rgb = new Float32Array(w * h * 3)
+    const alpha = new Float32Array(w * h)
+    const sx = rx * e
+    const sy = ry * e
+    const lift = 6 * e                    // the core sits a little above the middle
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const px = x + 0.5 - hw
+        const py = y + 0.5 - hh
+        const r = Math.hypot(px / sx, py / sy)
+        const i = y * w + x
+        let c = [0, 0, 0]
+        let a = 0
+        if (r < 1) {
+          const depth = Math.min(1, Math.hypot(px / sx, (py + lift) / sy))
+          c = DEEP.map((v, k) => v * depth + INDIGO[k] * (1 - depth) * 0.9)
+          const dc = Math.hypot(px, py + lift)
+          const core = Math.exp(-((dc / (7 * e)) ** 2))
+          const haze = Math.exp(-((dc / (18 * e)) ** 2))
+          c = c.map((v, k) => v + CORE[k] * core * 0.95 + GLOW[k] * haze * 0.35)
+          // rings drawn closer together inward, moving in; the outermost
+          // comes in from the rim and the innermost fades at the core
+          let rings = 0
+          for (let k = 0; k < 9; k++) {
+            const j = k + p
+            const s = 0.8 ** j
+            const d = Math.abs(Math.hypot(px / (sx * s), (py + lift * (1 - s)) / (sy * s)) - 1) * sx * s
+            rings += Math.max(0, 1 - d / 0.7) * (0.25 + 0.5 * (1 - s)) * smooth(0, 1, j) * (1 - smooth(7, 9, j))
+          }
+          let spiral = 0
+          const turn = Math.atan2(py / sy, px / sx)
+          for (const arm of [0, Math.PI]) {
+            const q = (((turn - arm - 2.6 * Math.log(Math.max(depth, 1e-3)) - 2 * Math.PI * p) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
+            spiral += Math.max(0, 1 - Math.min(q, 2 * Math.PI - q) / 0.35) * depth * (1 - depth) * 2.2
+          }
+          const lit = Math.min(1.2, rings + spiral) * 0.55
+          c = c.map((v, k) => v + GLOW[k] * lit)
+          a = 0.96
+        }
+        // the rim: a bright band, a dimmer one within
+        const band = Math.max(0, 1 - (Math.abs(r - 1) * sx) / 1.6)
+        const inner = Math.max(0, 1 - (Math.abs(r - 0.9) * sx) / 0.8) * 0.45 * (r < 1 ? 1 : 0)
+        const edge = Math.max(band, inner)
+        c = mix(c, mix(GLOW, CORE, 0.4), edge)
+        a = Math.max(a, band)
+        rgb.set(c, i * 3)
+        alpha[i] = a
+      }
+    const put = (x, y, c, a) => {
+      x = Math.floor(x)
+      y = Math.floor(y)
+      if (x < 0 || y < 0 || x >= w || y >= h) return
+      rgb.set(c, (y * w + x) * 3)
+      alpha[y * w + x] = Math.max(alpha[y * w + x], a)
+    }
+    // motes falling in with the streams, inside the door
+    for (const [u, spin] of motes) {
+      const t = 0.15 + (((u - p) % 1) + 1) % 1 * 0.8
+      const turn = spin - 2.6 * Math.log(t)
+      const x = hw + sx * t * Math.cos(turn)
+      const y = hh - lift * (1 - t) + sy * t * Math.sin(turn)
+      const i = Math.floor(y) * w + Math.floor(x)
+      if (Math.hypot((x - hw) / sx, (y - hh) / sy) < 1) put(x, y, mix(Array.from(rgb.subarray(i * 3, i * 3 + 3)), CORE, 0.7), 0.96)
+    }
+    // eighteen runes of three by three dots a little outside the rim, each
+    // glinting in its own time
+    for (let n = 0; n < 18; n++) {
+      const ang = (n / 18) * 2 * Math.PI + Math.PI / 18
+      const ox = hw + (sx + 7 * e) * Math.cos(ang) - 1
+      const oy = hh + (sy + 7 * e) * Math.sin(ang) - 1
+      const glint = 0.7 + 0.3 * Math.sin(2 * Math.PI * (p + (n * 5) / 18))
+      GLYPHS[n % GLYPHS.length].forEach((row, dy) => [...row].forEach((ch, dx) => {
+        if (ch === '#') put(ox + dx, oy + dy, mix(GLOW, CORE, 0.45).map((v) => v * glint), 0.9 * e)
+      }))
+    }
+    // sparks in the water, drawn in towards the rim, a short trail behind
+    for (const [u, spin] of sparks) {
+      const t = 1.15 + (((u - p) % 1) + 1) % 1 * 0.45
+      const x = hw + sx * t * Math.cos(spin)
+      const y = hh + sy * t * Math.sin(spin)
+      const fade = (1.6 - t) / 0.45
+      put(x, y, CORE, 0.7 * fade * e)
+      put(x + Math.cos(spin) * 1.2, y + Math.sin(spin) * 1.2, GLOW, 0.35 * fade * e)
+    }
+    // the look: 15 bits with the dither by the place on the scene's grid,
+    // opacity in 8 steps; straight colour
+    const out = image(w, h)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x
+        const a = Math.floor(Math.min(1, alpha[i]) * 8 + 0.5) / 8
+        if (!a) continue
+        const d = BAYER[((gy + y) % 4) * 4 + ((gx + x) % 4)] / 16
+        for (let k = 0; k < 3; k++)
+          out.data[i * 4 + k] = Math.round((Math.floor(Math.min(1, Math.max(0, rgb[i * 3 + k])) * 31 + d) / 31) * 255)
+        out.data[i * 4 + 3] = Math.round(a * 255)
+      }
+    return out
+  }
+
+  const frames = []
+  for (let k = 0; k < TURN; k++) frames.push(door(1, k / TURN))
+  const opening = []
+  for (let k = 0; k < OPEN; k++) {
+    const e = smooth(0, 1, (k + 1) / OPEN)
+    opening.push(door(Math.max(0.08, e), k / TURN))
+  }
+  frames.push(...opening, ...opening.slice().reverse())
+  const columns = 8
+  const out = image(w * columns, h * Math.ceil(frames.length / columns))
+  frames.forEach((img, i) => blit(img, 0, 0, w, h, out, (i % columns) * w, Math.floor(i / columns) * h))
+  images.portal = out
+  layout.actors.portal = {
+    // a little nearer than the disc, so that the disc's light stays behind
+    // it, a halo round the rim, and does not wash its tunnel out
+    sheet: 'portal', frame: [w, h], columns, at: layout.disc.at, z: round(layout.disc.z - 0.02, 3),
+    clips: [
+      { name: 'turn', first: 0, count: TURN, fps: 8 },
+      { name: 'open', first: TURN, count: OPEN, fps: 16 },
+      { name: 'close', first: TURN + OPEN, count: OPEN, fps: 16 },
+    ],
+  }
+}
 
 export async function bake() {
   // the textures loaded from files must have arrived
@@ -625,6 +785,8 @@ export async function bake() {
               speed: round((0.035 * 0.36 * 3 * 60 * f) / distance(sea.disc)), swirl: 0.48 },
     }
   }
+
+  portal(images, layout)
 
   // ---- the poster: everything at rest (the floor's light as it was)
   seaAt(sea, START)

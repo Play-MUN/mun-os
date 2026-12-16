@@ -2,7 +2,7 @@
 
 **English** · [Español](README.es.md)
 
-A small test game that lives on a Game Card: move the ink square with the
+A small test game that lives on a card: move the ink square with the
 arrow keys, collect the five copper discs, press S to save your progress on
 the card, Esc to return to the console. Its purpose is to prove the launch
 path and the save path, not to be fun.
@@ -31,7 +31,7 @@ path and the save path, not to be fun.
   incompatible file is announced on the HUD and is not overwritten unless the
   player saves on purpose. **S** asks
   for a save over `MUN_SAVE_SOCKET`: the HUD shows "GUARDANDO..." while
-  the console writes and only then "GUARDADO EN LA GAME CARD", or "ERROR AL
+  the console writes and only then "PARTIDA GUARDADA", or "ERROR AL
   GUARDAR: <cause>" (`NO_SPACE`, `CARD_REMOVED`, `SAVE_BUSY`, …). Without
   either variable the game plays but cannot save.
 - Save payload (schema 1, `save.c`): `{"seed","x","y","elapsed","collected",

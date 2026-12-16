@@ -63,6 +63,14 @@ class CleanupHelperTests(unittest.TestCase):
             self.assertTrue((dest / "session.json").exists(), "the record the next launcher reports from stays")
             self.assertEqual((dest / "work" / ".Sample" / "save" / "save-0000.sav").read_bytes(), b"slot")
 
+    def test_restore_releases_performance_before_home_unless_a_game_survived(self):
+        code, calls = self.run_helper("--restore-only", FAKE_GAMES="mun-game-running.service")
+        self.assertEqual(code, 0)
+        self.assertFalse(any("mun-performance" in x for x in calls))
+        code, calls = self.run_helper("--restore-only")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[-2:], ["stop mun-performance.service", "start --no-block mun-shell.service"])
+
     def test_with_a_launcher_running_the_shell_is_left_to_it(self):
         dest = self.session("slive")
         code, calls = self.run_helper(dest.name, FAKE_LAUNCHD="active")

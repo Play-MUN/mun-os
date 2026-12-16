@@ -4,7 +4,6 @@ import sys
 from unittest.mock import Mock, patch
 import os
 import json
-import os
 import stat as statmod
 import tempfile
 import threading
@@ -16,6 +15,8 @@ sys.path.insert(0, str(ROOT / "services" / "mun-cardd"))
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
 
 import cardd  # noqa: E402
+import card_saves  # noqa: E402
+import card_wire  # noqa: E402
 from mun_card.errors import CardError  # noqa: E402
 
 
@@ -280,7 +281,7 @@ class TransportTests(unittest.TestCase):
 
     def test_partial_write_is_queued_not_dropped_and_completes_when_drained(self):
         import json, selectors
-        server = cardd.Server(Path("/nonexistent.sock"), "nobody")
+        server = card_wire.Server(Path("/nonexistent.sock"), "nobody", log=cardd.log)
         sel = selectors.DefaultSelector(); server.selector = sel
         a, b = self.pair()
         server.clients.append(a); sel.register(a, selectors.EVENT_READ, "client")
@@ -303,10 +304,10 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(rest, b"")
         self.assertEqual(json.loads(line)["cards"][0]["info"]["cover_data"], self.big_snapshot()["cards"][0]["info"]["cover_data"])
         self.assertGreater(len(line), 1 << 20, "a legal cover produces a line over 1 MiB")
-        self.assertLessEqual(len(line) + 1, cardd.MAX_FRAME_BYTES)
+        self.assertLessEqual(len(line) + 1, card_wire.MAX_FRAME_BYTES)
 
     def test_client_that_never_reads_is_dropped_at_the_outbox_limit(self):
-        server = cardd.Server(Path("/nonexistent.sock"), "nobody")
+        server = card_wire.Server(Path("/nonexistent.sock"), "nobody", log=cardd.log)
         server.outbox.limit = 3 * 1024 * 1024
         a, b = self.pair(); server.clients.append(a)
         for _ in range(3):
@@ -316,16 +317,16 @@ class TransportTests(unittest.TestCase):
 
     def test_frame_over_budget_keeps_state_and_omits_cover(self):
         import json
-        frame = cardd.encode_frame(self.big_snapshot(cover_bytes=2 * 1024 * 1024))
-        self.assertLessEqual(len(frame), cardd.MAX_FRAME_BYTES)
+        frame = card_wire.encode_frame(self.big_snapshot(cover_bytes=2 * 1024 * 1024), cardd.log)
+        self.assertLessEqual(len(frame), card_wire.MAX_FRAME_BYTES)
         card = json.loads(frame)["cards"][0]
         self.assertEqual((card["state"], card["info"]["id"], card["info"].get("cover_omitted")), ("valid", "mun.big", True))
         self.assertNotIn("cover_data", card["info"])
-        self.assertEqual(json.loads(cardd.encode_frame({"type": "removed", "slot": "c1"})), {"type": "removed", "slot": "c1"})
+        self.assertEqual(json.loads(card_wire.encode_frame({"type": "removed", "slot": "c1"}, cardd.log)), {"type": "removed", "slot": "c1"})
 
     def test_two_clients_one_slow_do_not_disturb_each_other(self):
         import json
-        server = cardd.Server(Path("/nonexistent.sock"), "nobody")
+        server = card_wire.Server(Path("/nonexistent.sock"), "nobody", log=cardd.log)
         slow_a, slow_b = self.pair(); fast_a, fast_b = self.pair()
         fast_a.setsockopt(__import__("socket").SOL_SOCKET, __import__("socket").SO_SNDBUF, 4 * 1024 * 1024)
         fast_b.setsockopt(__import__("socket").SOL_SOCKET, __import__("socket").SO_RCVBUF, 4 * 1024 * 1024)
@@ -357,8 +358,9 @@ class ClientBoundTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="cardd-", dir="/tmp" if os.name == "posix" else None)  # nosec B108
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "cardd.sock"
-        self.server = cardd.Server(self.path, "nobody")
-        self.server.manager = type("Manager", (), {"snapshot": lambda _: TransportTests.big_snapshot(None, self.COVER)})()
+        self.server = card_wire.Server(self.path, "nobody", log=cardd.log)
+        big = lambda _: TransportTests.big_snapshot(None, self.COVER)   # noqa: E731
+        self.server.manager = type("Manager", (), {"snapshot": big, "greeting": lambda manager: [big(manager)]})()
         self.listener = self.server.start()
         self.addCleanup(self.listener.close)
         self.addCleanup(lambda: [self.server.drop(conn) for conn in list(self.server.clients)])
@@ -394,25 +396,25 @@ class ClientBoundTests(unittest.TestCase):
         return [json.loads(line) for line in bytes(received).splitlines()]
 
     def test_clients_that_never_read_are_bounded_in_number_and_in_unread_bytes(self):
-        for _ in range(cardd.MAX_CLIENTS + 8):
+        for _ in range(card_wire.MAX_CLIENTS + 8):
             self.connect()
-        self.assertLessEqual(len(self.server.clients), cardd.MAX_CLIENTS)
-        self.assertLessEqual(self.pending(), cardd.OUTBOX_TOTAL_MAX_BYTES)
+        self.assertLessEqual(len(self.server.clients), card_wire.MAX_CLIENTS)
+        self.assertLessEqual(self.pending(), card_wire.OUTBOX_TOTAL_MAX_BYTES)
         for _ in range(4):
             self.server.broadcast(self.server.manager.snapshot())
-            self.assertLessEqual(self.pending(), cardd.OUTBOX_TOTAL_MAX_BYTES)
+            self.assertLessEqual(self.pending(), card_wire.OUTBOX_TOTAL_MAX_BYTES)
 
     def test_a_reader_keeps_its_events_while_clients_that_never_read_are_dropped(self):
         reader, reader_conn = self.connect(reading=True)
         reader.setsockopt(self.socket.SOL_SOCKET, self.socket.SO_RCVBUF, 4 * 1024 * 1024)
-        for _ in range(cardd.MAX_CLIENTS - 1):
+        for _ in range(card_wire.MAX_CLIENTS - 1):
             self.connect()
         events = []
         for number in range(6):
             event = dict(self.server.manager.snapshot(), type="card", number=number)
             self.server.broadcast(event)
             events += self.drain(reader, reader_conn)
-            self.assertLessEqual(self.pending(), cardd.OUTBOX_TOTAL_MAX_BYTES)
+            self.assertLessEqual(self.pending(), card_wire.OUTBOX_TOTAL_MAX_BYTES)
             self.assertIn(reader_conn, self.server.clients, "the reader is never the one dropped")
         self.assertEqual([event.get("number") for event in events if event["type"] == "card"], list(range(6)))
         self.assertEqual(events[0]["type"], "snapshot")
@@ -420,45 +422,45 @@ class ClientBoundTests(unittest.TestCase):
                          self.server.manager.snapshot()["cards"][0]["info"]["cover_data"], "covers arrive whole")
 
     def test_a_reader_reconnects_when_the_slots_are_held_by_clients_that_never_read(self):
-        for _ in range(cardd.MAX_CLIENTS):
+        for _ in range(card_wire.MAX_CLIENTS):
             self.connect()
         reader, conn = self.connect(reading=True)
         self.assertIsNotNone(conn, "admitted in place of a client that leaves its events unread")
         self.assertEqual(self.drain(reader, conn)[0]["type"], "snapshot")
 
     def test_readers_that_read_are_not_dropped_for_a_newcomer(self):
-        readers = [self.connect(reading=True) for _ in range(cardd.MAX_CLIENTS)]
+        readers = [self.connect(reading=True) for _ in range(card_wire.MAX_CLIENTS)]
         for peer, conn in readers:
             peer.setsockopt(self.socket.SOL_SOCKET, self.socket.SO_RCVBUF, 4 * 1024 * 1024)
             self.drain(peer, conn)
         refused, conn = self.connect()
         self.assertIsNone(conn, "full, and every client reads: the newcomer is refused")
-        self.assertEqual(len(self.server.clients), cardd.MAX_CLIENTS)
+        self.assertEqual(len(self.server.clients), card_wire.MAX_CLIENTS)
         refused.settimeout(5)
         self.assertEqual(refused.recv(1), b"", "the refused connection is closed")
 
     def small_snapshot(self):
         """A console with no disk: a snapshot the kernel's buffers hold whole,
         so a client that never reads has nothing queued in the outbox."""
-        self.server.manager = type("Manager", (), {"snapshot": lambda _: {"type": "snapshot", "cards": []}})()
+        self.server.manager = type("Manager", (), {"greeting": lambda _: [{"type": "snapshot", "cards": []}]})()
 
     @unittest.skipUnless(sys.platform.startswith("linux"),
                          "only Linux says how much a Unix socket's peer left unread (where the service runs)")
     def test_clients_that_never_read_a_small_snapshot_do_not_keep_a_reader_out(self):
         self.small_snapshot()
-        idle = [self.connect() for _ in range(cardd.MAX_CLIENTS)]
+        idle = [self.connect() for _ in range(card_wire.MAX_CLIENTS)]
         self.assertIsNone(self.server.outbox.most_behind(), "nothing queued here: the kernel holds each snapshot")
         reader, conn = self.connect(reading=True)
         self.assertIsNotNone(conn, "admitted in place of a client that left its snapshot unread")
-        self.assertEqual(len(self.server.clients), cardd.MAX_CLIENTS)
-        self.assertEqual(sum(1 for _, kept in idle if kept in self.server.clients), cardd.MAX_CLIENTS - 1)
+        self.assertEqual(len(self.server.clients), card_wire.MAX_CLIENTS)
+        self.assertEqual(sum(1 for _, kept in idle if kept in self.server.clients), card_wire.MAX_CLIENTS - 1)
         self.assertEqual(self.drain(reader, conn)[0]["type"], "snapshot")
 
     def test_the_client_that_left_most_unread_in_the_kernel_makes_room(self):
         self.small_snapshot()
-        clients = [self.connect()[1] for _ in range(cardd.MAX_CLIENTS)]
+        clients = [self.connect()[1] for _ in range(card_wire.MAX_CLIENTS)]
         unread = dict.fromkeys(clients, 0)
-        with patch.object(cardd, "unread_by_peer", lambda conn: unread.get(conn)):
+        with patch.object(card_wire, "unread_by_peer", lambda conn: unread.get(conn)):
             unread[clients[2]], unread[clients[3]], unread[clients[4]] = 5, 9, 9
             _, conn = self.connect()
             self.assertIsNotNone(conn)
@@ -468,7 +470,7 @@ class ClientBoundTests(unittest.TestCase):
                 unread[client] = 0
             _, refused = self.connect()
             self.assertIsNone(refused, "everyone has read everything: the newcomer is refused")
-        with patch.object(cardd, "unread_by_peer", lambda conn: None):
+        with patch.object(card_wire, "unread_by_peer", lambda conn: None):
             _, refused = self.connect()
             self.assertIsNone(refused, "where the kernel does not say, a full socket refuses")
 
@@ -481,12 +483,12 @@ class SpecialFileTests(unittest.TestCase):
     SCRIPT = r'''
 import json, os, sys
 sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[2])
-import cardd
+import cardd, card_saves
 mount, mode = sys.argv[3], sys.argv[4]
 info = {"id": "mun.collect", "saves": "saves", "version": "0.1.0", "kind": "game", "entry": "content/mun-collect"}
 if mode == "restore":
     os.makedirs(os.path.join(mount, "work"), exist_ok=True)
-    out = cardd._copy_save_out(__import__("pathlib").Path(mount), info, __import__("pathlib").Path(mount, "work", "save.json"))
+    out = card_saves._copy_save_out(__import__("pathlib").Path(mount), info, __import__("pathlib").Path(mount, "work", "save.json"), log=cardd.log)
     print(json.dumps(out))
 else:
     class Mounter:
@@ -496,7 +498,7 @@ else:
     card = cardd.Card(slot="c1", device="vdc", serial="NPT-game", state="valid", active=True, info=info, mount=mount)
     m = Mounter()
     try:
-        out = cardd._write_save(m, card, info, b'{"format": "neptune-save/1", "schema": 1, "payload": {"n": 9}}\n', 0, lambda: 0)
+        out = card_saves._write_save(m, card, info, b'{"format": "neptune-save/1", "schema": 1, "payload": {"n": 9}}\n', 0, lambda: 0, log=cardd.log)
     except cardd.CardError as exc:
         out = {"ok": False, "error": exc.to_dict()}
     out["remounts"] = m.log
@@ -562,7 +564,7 @@ else:
                 raise TimeoutError("blocked on a special file")
             signal.signal(signal.SIGALRM, alarm); signal.alarm(3)
             try:
-                self.assertIsNone(cardd._read_regular(dir_fd, "save.json", 1024))
+                self.assertIsNone(card_saves._read_regular(dir_fd, "save.json", 1024))
             finally:
                 signal.alarm(0)
         finally:
@@ -658,11 +660,20 @@ class SaveWriteTests(unittest.TestCase):
         return ('{"format": "neptune-save/1", "schema": 1, "payload": {"n": %d}}\n' % n).encode()
 
     def write(self, payload=None, generation=0, current=None):
-        return cardd._write_save(self.mounter, self.card, self.info, payload or self.envelope(1), generation, current or (lambda: 0))
+        return card_saves._write_save(self.mounter, self.card, self.info, payload or self.envelope(1), generation, current or (lambda: 0), log=cardd.log)
+
+    def test_a_card_unmounted_under_a_save_is_a_removed_card(self):
+        # The reader's thread unmounts a pulled card after the writer has
+        # compared generations: the writer finds no mount.
+        self.card.mount = None
+        with self.assertRaises(CardError) as refused:
+            self.write()
+        self.assertEqual(refused.exception.code, "card_removed")
+        self.assertEqual(self.mounter.log, [])
 
     def handout(self):
         work = self.tmp / "work"; work.mkdir(exist_ok=True)
-        return cardd._copy_save_out(self.tmp, self.info, work / "save.json"), work / "save.json"
+        return card_saves._copy_save_out(self.tmp, self.info, work / "save.json", log=cardd.log), work / "save.json"
 
     def names(self):
         return sorted(p.name for p in self.game_dir.iterdir()) if self.game_dir.exists() else []
@@ -856,7 +867,7 @@ class SaveWriteTests(unittest.TestCase):
 
     def test_an_unforeseen_failure_leaves_no_temporary_and_the_card_read_only(self):
         self.write(self.envelope(1))
-        with patch.object(cardd, "_is_envelope", side_effect=RuntimeError("not a failure the protocol expects")):
+        with patch.object(card_saves, "_is_envelope", side_effect=RuntimeError("not a failure the protocol expects")):
             with self.assertRaises(RuntimeError):
                 self.write(self.envelope(2))
         self.assertEqual(self.names(), ["save.json"]); self.assertIn(b'"n": 1', self.target.read_bytes())
@@ -1021,6 +1032,78 @@ class SaveRequestTests(unittest.TestCase):
         self.assertEqual(self.h.manager.snapshot()["cards"][0]["state"], "released")
         self.assertEqual(self.mounter.log[-1], ("umount", "c1"))
 
+    def held_writes(self):
+        """`_write_save` waiting on a gate; how many ran at once at most."""
+        gate, seen = threading.Event(), {"now": 0, "most": 0, "writes": 0}
+        original = cardd._write_save
+        def slow_write(*args, **kwargs):
+            seen["now"] += 1
+            seen["writes"] += 1
+            seen["most"] = max(seen["most"], seen["now"])
+            try:
+                gate.wait(5)
+                return original(*args, **kwargs)
+            finally:
+                seen["now"] -= 1
+        patcher = patch.object(cardd, "_write_save", slow_write)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return gate, seen
+
+    def saved_payloads(self):
+        folder = self.tmp / "c1" / "saves" / "mun.collect"
+        return [json.loads((folder / name).read_text())["payload"] if (folder / name).exists() else None
+                for name in ("save.json", "save.json.prev")]
+
+    def test_a_later_save_of_the_same_session_waits_for_the_write_under_way(self):
+        gate, seen = self.held_writes()
+        self.h.manager.save(self.request(payload={"n": 1}), self.replies.append)
+        self.h.manager.save(self.request(payload={"n": 2}), self.replies.append)
+        self.assertEqual(self.replies, [], "the second is neither refused nor written yet")
+        # One waits, no more; and only the session whose save is being written.
+        self.h.manager.save(self.request(payload={"n": 3}), self.replies.append)
+        self.h.manager.save(self.request(payload={"n": 4}, session="s2"), self.replies.append)
+        self.assertEqual([r["error"]["code"] for r in self.replies], ["save_busy", "save_busy"])
+        gate.set()
+        self.h.pump(); self.h.pump()
+        self.assertEqual([r["ok"] for r in self.replies[2:]], [True, True])
+        self.assertEqual(self.saved_payloads(), [{"n": 2}, {"n": 1}], "in the order asked, the later one last")
+        self.assertEqual((seen["writes"], seen["most"]), (2, 1), "never two writes at once")
+        self.assertFalse(self.h.manager.cards["vdc"].saving)
+
+    def test_a_save_that_waited_is_examined_again_before_it_is_written(self):
+        # What was true when it was asked may not be when its turn comes.
+        def released(manager):
+            manager.release({"type": "release", "serial": "NPT-game"}, lambda reply: None)
+        def taken_out(manager):
+            manager.device_removed("vdc")
+        def another_put_in(manager):
+            manager.device_removed("vdc")
+            manager.device_added("vdc", "NPT-game", "/dev/vdc")
+        for meanwhile in (released, taken_out, another_put_in):
+            with self.subTest(meanwhile=meanwhile.__name__):
+                self.setUp()
+                gate, seen = self.held_writes()
+                self.h.manager.save(self.request(payload={"n": 1}), self.replies.append)
+                self.h.manager.save(self.request(payload={"n": 2}), self.replies.append)
+                meanwhile(self.h.manager)
+                gate.set()
+                for _ in range(4):
+                    self.h.pump(0.3)
+                self.assertEqual(len(self.replies), 2, self.replies)
+                self.assertEqual((self.replies[1]["ok"], self.replies[1]["error"]["code"]), (False, "card_unavailable"))
+                self.assertEqual(seen["writes"], 1, "the save that waited was never written")
+                self.assertNotEqual(self.saved_payloads()[0], {"n": 2})
+                self.assertFalse((self.tmp / "c2" / "saves" / "mun.collect").exists(), "nothing on another insertion")
+
+    def test_a_save_with_no_write_under_way_does_not_wait(self):
+        gate, seen = self.held_writes()
+        gate.set()
+        for n in (1, 2, 3):
+            self.assertTrue(self.save(payload={"n": n})["ok"])
+            self.assertIsNone(self.h.manager.cards["vdc"].next_save)
+        self.assertEqual((seen["writes"], seen["most"], self.saved_payloads()[0]), (3, 1, {"n": 3}))
+
     def test_release_of_idle_card_unmounts_at_once(self):
         released = []
         self.h.manager.release({"type": "release", "serial": "NPT-game"}, released.append)
@@ -1100,8 +1183,8 @@ class DirectorySaveCardTests(unittest.TestCase):
         self.card = self.h.manager.snapshot()["cards"][0]
         self.replies = []
         self.sequence = 0
-        patches = [patch.object(cardd, "LAUNCH_ROOT_PREFIX", str(self.launch) + "/"),
-                   patch.object(cardd, "PAYLOAD_OWNER_UID", os.getuid())]
+        patches = [patch.object(card_saves, "LAUNCH_ROOT_PREFIX", str(self.launch) + "/"),
+                   patch.object(card_saves, "PAYLOAD_OWNER_UID", os.getuid())]
         for p in patches:
             p.start(); self.addCleanup(p.stop)
 
@@ -1119,7 +1202,9 @@ class DirectorySaveCardTests(unittest.TestCase):
         path.write_bytes(raw)
         request = {"type": "save", "slot": "c1", "insertion": self.card["insertion"], "serial": "NPT-game",
                    "version": "0.1.0", "game": "sample.lab", "session": "s1", "schema": 1, "payload_kind": "files",
-                   "payload_file": str(path), "payload_size": len(raw), "payload_sha256": hashlib.sha256(raw).hexdigest()}
+                   "payload_file": str(path), "payload_size": len(raw), "payload_sha256": hashlib.sha256(raw).hexdigest(),
+                   # As a launcher that asked first: over what the card would hand out now.
+                   "base": card_saves._offered_units(self.tmp / "cards" / "c1", self.info)}
         request.update(over)
         before = len(self.replies)
         self.h.manager.save(request, self.replies.append)
@@ -1191,13 +1276,131 @@ class DirectorySaveCardTests(unittest.TestCase):
         self.assertTrue(self.save_files({"save-0000.sav": b"two"})["ok"])
         target = self.tmp / "work"; target.mkdir()
         (self.save_dir() / "save.json").write_text('{"format": "neptune-save/1", "payload_kind": "files", "payload": {"files": 3}}')
-        out = cardd._copy_save_out(self.tmp / "cards" / "c1", self.info, target / "save.json")
+        out = card_saves._copy_save_out(self.tmp / "cards" / "c1", self.info, target / "save.json", log=cardd.log)
         self.assertEqual((out["copied"], out["recovered"]), (True, True))
         restored = json.loads((target / "save.json").read_text())
         self.assertEqual(restored["recovered_from"], "save.json.prev")
         (self.save_dir() / "save.json.prev").write_text("not json")
-        out = cardd._copy_save_out(self.tmp / "cards" / "c1", self.info, target / "save2.json")
+        out = card_saves._copy_save_out(self.tmp / "cards" / "c1", self.info, target / "save2.json", log=cardd.log)
         self.assertEqual((out["copied"], out["error"]["code"]), (False, "save_damaged"))
+
+    # --- what the card holds of a session, and what a save is made over --------
+    def asked(self, **over):
+        request = {"type": "save_state", "slot": "c1", "insertion": self.card["insertion"], "serial": "NPT-game",
+                   "version": "0.1.0", "game": "sample.lab", "session": "s1"}
+        request.update(over)
+        before = len(self.replies)
+        self.h.manager.save_state(request, self.replies.append)
+        if len(self.replies) == before:
+            self.h.pump()
+        return self.replies[-1]
+
+    @staticmethod
+    def digests(files):
+        import hashlib
+        return {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+
+    def test_the_units_the_next_launch_would_be_given_by_their_digests(self):
+        self.assertEqual(self.asked(), {"type": "save_state", "session": "s1", "ok": True, "units": {}})
+        first = {"save-0000.sav": b"one", "save-0001.sav": b"two"}
+        self.assertTrue(self.save_files(first)["ok"])
+        self.assertEqual(self.asked()["units"], self.digests(first))
+        # The current envelope damaged: the previous copy is what the next
+        # launch would be given, and what is told.
+        second = {"save-0000.sav": b"three", "save-0001.sav": b"two"}
+        self.assertTrue(self.save_files(second)["ok"])
+        document = json.loads((self.save_dir() / "save.json").read_text())
+        document["payload"]["files"][0]["sha256"] = "0" * 64
+        (self.save_dir() / "save.json").write_text(json.dumps(document))
+        self.assertEqual(self.asked()["units"], self.digests(first))
+        # Damaged with no copy to fall back to: nothing would be given.
+        (self.save_dir() / "save.json.prev").write_text("not json")
+        self.assertEqual(self.asked()["units"], {})
+
+    def test_asked_only_of_the_session_s_card_and_edition(self):
+        for over, code in (({"insertion": "another"}, "card_mismatch"), ({"version": "0.2.0"}, "card_mismatch"),
+                           ({"game": "other.game"}, "card_mismatch"), ({"serial": "NPT-other"}, "card_mismatch"),
+                           ({"slot": "c9"}, "card_unavailable")):
+            with self.subTest(over=over):
+                self.assertEqual(self.asked(**over)["error"]["code"], code)
+
+    def test_a_directory_save_is_written_only_over_the_units_it_names(self):
+        first = {"save-0000.sav": b"one", "save-0001.sav": b"two"}
+        self.assertTrue(self.save_files(first)["ok"])
+        written = (self.save_dir() / "save.json").read_bytes()
+        older = {"save-0000.sav": b"zero", "save-0001.sav": b"two"}
+        for base, code in ((None, "save_invalid"), ({"save-0000.sav": "no digest"}, "save_invalid"),
+                           (self.digests(older), "save_changed"), (self.digests({"save-0000.sav": b"one"}), "save_changed"),
+                           ({}, "save_changed")):
+            with self.subTest(base=base):
+                reply = self.save_files({"save-0000.sav": b"new"}, base=base)
+                self.assertEqual((reply["ok"], reply["error"]["code"]), (False, code))
+                self.assertEqual((self.save_dir() / "save.json").read_bytes(), written, "nothing written over the card")
+        self.assertTrue(self.save_files({"save-0000.sav": b"new", "save-0001.sav": b"two"}, base=self.digests(first))["ok"])
+        self.assertEqual(self.asked()["units"], self.digests({"save-0000.sav": b"new", "save-0001.sav": b"two"}))
+
+    def test_a_question_during_a_write_is_answered_once_it_ends(self):
+        first = {"save-0000.sav": b"one"}
+        gate, entered = threading.Event(), threading.Event()
+        real = cardd._write_save
+
+        def slow(*args, **kwargs):
+            entered.set()
+            gate.wait(10)
+            return real(*args, **kwargs)
+        with patch.object(cardd, "_write_save", slow):
+            self.sequence += 1
+            raw = json.dumps(self.payload(first)).encode()
+            path = self.launch / "s1" / "sync" / f"payload-{self.sequence}.json"
+            path.write_bytes(raw)
+            import hashlib
+            self.h.manager.save({"type": "save", "slot": "c1", "insertion": self.card["insertion"], "serial": "NPT-game",
+                                 "version": "0.1.0", "game": "sample.lab", "session": "s1", "schema": 1,
+                                 "payload_kind": "files", "payload_file": str(path), "payload_size": len(raw),
+                                 "payload_sha256": hashlib.sha256(raw).hexdigest(), "base": {}}, self.replies.append)
+            self.assertTrue(entered.wait(5))
+            earlier, later = [], []
+            request = {"type": "save_state", "slot": "c1", "insertion": self.card["insertion"], "serial": "NPT-game",
+                       "version": "0.1.0", "game": "sample.lab", "session": "s1"}
+            self.h.manager.save_state(dict(request), earlier.append)
+            self.h.manager.save_state(dict(request), later.append)
+            self.assertEqual((earlier[0]["error"]["code"], later), ("save_busy", []), "the later takes the earlier's place")
+            gate.set()
+            for _ in range(5):
+                self.h.pump()
+                if later:
+                    break
+        self.assertEqual(later[0]["units"], self.digests(first), "answered with the write that was under way in it")
+
+    def test_a_session_s_save_and_question_reach_only_its_edition(self):
+        card = self.h.manager.cards["vdc"]
+        card.edition = "a" * 64
+        other = "b" * 64
+        reply = self.save_files({"save-0000.sav": b"one"}, edition=other)
+        self.assertEqual((reply["ok"], reply.get("error", {}).get("code")), (False, "card_mismatch"))
+        self.assertFalse((self.save_dir() / "save.json").exists(), "nothing of it written")
+        self.assertEqual(self.asked(edition=other).get("error", {}).get("code"), "card_mismatch")
+        # The same edition, or a request that names none (an edition not
+        # known to the session), as before.
+        self.assertTrue(self.save_files({"save-0000.sav": b"one"}, edition="a" * 64)["ok"])
+        self.assertTrue(self.save_files({"save-0000.sav": b"two"})["ok"])
+        self.assertEqual(self.asked(edition="a" * 64)["units"], self.digests({"save-0000.sav": b"two"}))
+
+    def test_a_save_is_read_to_its_end_whatever_each_read_returns(self):
+        import errno
+        data = bytes(range(256)) * 40
+        (self.tmp / "piece.json").write_bytes(data)
+        fd = os.open(self.tmp, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        real = os.read
+        with patch.object(os, "read", lambda descriptor, count: real(descriptor, min(count, 7))):
+            self.assertEqual(card_saves._read_regular(fd, "piece.json", len(data) + 1), data)
+            self.assertEqual(card_saves._read_regular(fd, "piece.json", 1000), data[:1000], "never past the bound")
+
+        def failing(descriptor, count):
+            raise OSError(errno.EIO, "Input/output error")
+        with patch.object(os, "read", failing), self.assertRaises(OSError):
+            card_saves._read_regular(fd, "piece.json", len(data) + 1)
 
     def test_bounds_follow_the_card(self):
         self.assertEqual(cardd.save_bounds({}), (cardd.SAVE_MAX_BYTES, cardd.SAVE_FILE_MAX_BYTES))
@@ -1236,7 +1439,7 @@ class NamingGenerationSaveTests(unittest.TestCase):
         target = self.tmp / "work" / "save.json"
         if target.exists():
             target.unlink()
-        return cardd._copy_save_out(self.tmp, info, target), target
+        return card_saves._copy_save_out(self.tmp, info, target, log=cardd.log), target
 
     def test_each_generation_writes_its_own_format(self):
         for naming, expected in (("mun", "mun-save/1"), ("earlier", "neptune-save/1"), (None, "neptune-save/1")):
@@ -1291,7 +1494,7 @@ class NamingGenerationSaveTests(unittest.TestCase):
         info = game_info(naming="mun")
         card = cardd.Card(slot="c1", device="vdc", serial="NPT-game", state="valid", active=True, info=info, mount=str(self.tmp))
         (self.game_dir / "save.json").write_bytes(self.envelope("neptune-save/1", 3))
-        outcome = cardd._write_save(FakeMounter(), card, info, self.envelope("mun-save/1", 4), 0, lambda: 0)
+        outcome = card_saves._write_save(FakeMounter(), card, info, self.envelope("mun-save/1", 4), 0, lambda: 0, log=cardd.log)
         self.assertTrue(outcome["ok"], outcome)
         aside = list(self.game_dir.glob("save.json.damaged-*"))
         self.assertEqual(len(aside), 1)

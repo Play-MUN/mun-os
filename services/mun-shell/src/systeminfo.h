@@ -63,6 +63,13 @@ class SystemInfo : public QObject {
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY networkChanged)
     Q_PROPERTY(QStringList addresses READ addresses NOTIFY networkChanged) // "eth0 192.0.2.10"
 
+    // Where the console's sound goes, as the image declares it in the
+    // shell's unit (MUN_SHELL_SOUND_OUTPUT): "hdmi" on a board whose sound
+    // is routed to HDMI, "virtual" in the laboratory's guests; empty when
+    // the image declares none. A declaration, not a measurement: whether a
+    // sound card is there is soundCard()'s to say.
+    Q_PROPERTY(QString soundOutput READ soundOutput CONSTANT)
+
     Q_PROPERTY(QString shellVersion READ shellVersion CONSTANT)
     Q_PROPERTY(QString buildId READ buildId CONSTANT)
 
@@ -76,6 +83,10 @@ public:
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshNetwork();
+    // The short name of the system's first sound card (src/soundcards.h),
+    // read from /proc/asound/cards at each call, since a board's card comes
+    // some seconds after the shell starts; empty when there is none.
+    Q_INVOKABLE QString soundCard() const;
 
     QString osTitle() const { return m_osTitle; }
     QString environment() const { return m_environment; }
@@ -105,6 +116,7 @@ public:
     bool wifiPresent() const { return m_wifiPresent; }
     bool wifiConnected() const { return m_wifiConnected; }
     QStringList addresses() const { return m_addresses; }
+    QString soundOutput() const;
     QString shellVersion() const;
     QString buildId() const;
 

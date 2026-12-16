@@ -911,6 +911,50 @@ def qga_run(argv: List[str], timeout: float = 120.0, connect_timeout: float = 10
             qga.close()
 
 
+def qga_put(local: Path, remote: str, chunk: int = 256 * 1024) -> int:
+    """Copy a file of this computer to `remote` in the guest, through qemu-ga
+    (guest-file-open, -write, -close), in chunks a message carries easily.
+    Returns the bytes written. The file is written in place: a caller that
+    replaces a running program writes beside it and renames it in the guest."""
+    written = 0
+    with lab_lock(PATHS["qga_lock"], "qemu-ga", timeout=LOCK_TIMEOUT):
+        try:
+            qga = Qga(PATHS["qga"], timeout=10)
+        except OSError as exc:
+            raise LabError(f"qemu-ga unreachable: {exc}") from exc
+        try:
+            qga.sock.settimeout(60.0)
+            handle = qga.execute("guest-file-open", path=remote, mode="wb")
+            try:
+                with local.open("rb") as source:
+                    while True:
+                        block = source.read(chunk)
+                        if not block:
+                            break
+                        reply = qga.execute("guest-file-write", handle=handle,
+                                            **{"buf-b64": base64.b64encode(block).decode("ascii")})
+                        if reply.get("count") != len(block):
+                            raise LabError(f"qemu-ga wrote {reply.get('count')} of {len(block)} bytes to {remote}")
+                        written += len(block)
+            finally:
+                qga.execute("guest-file-close", handle=handle)
+        except OSError as exc:
+            raise LabError(f"qemu-ga failed: {exc}") from exc
+        finally:
+            qga.close()
+    return written
+
+
+def cmd_put(args: argparse.Namespace) -> None:
+    """Copy one file into the guest."""
+    if read_pid() is None:
+        raise LabError("VM is not running")
+    local = Path(args.local)
+    if not local.is_file():
+        raise LabError(f"{local} is not a file")
+    print(f"{qga_put(local, args.remote)} bytes written to {args.remote}")
+
+
 def guest_ready() -> bool:
     """True when the guest can be asked to run a command right now."""
     try:
@@ -1584,6 +1628,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=float, default=300.0)
     p.add_argument("command", nargs=argparse.REMAINDER)
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("put", help="copy one file of this computer into the guest (through qemu-ga)")
+    p.add_argument("local")
+    p.add_argument("remote", help="absolute path in the guest; the file is written in place")
+    p.set_defaults(func=cmd_put)
 
     p = sub.add_parser("stop", help="ACPI power-down (or --hard to quit QEMU)")
     p.add_argument("--hard", action="store_true")

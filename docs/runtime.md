@@ -1,7 +1,7 @@
 # Running a game
 
-What MUN™ OS does when the player chooses Play, and what a game on a Game
-Card may expect and must do. The card format is in
+What MUN™ OS does when the player chooses Play, and what a game on a
+card may expect and must do. The card format is in
 [game-cards.md](game-cards.md), saves in [saves.md](saves.md). The launcher's
 internals (states, recovery, adoption after a restart) are in
 [services/mun-launchd](../services/mun-launchd/README.md).
@@ -9,9 +9,10 @@ internals (states, recovery, adoption after a restart) are in
 ## Launch
 
 1. The shell asks the launcher to start the active card, naming its slot,
-   serial and content version. The launcher checks, at that moment, that the
-   card is exactly that one, valid, of kind `game` with an entry; otherwise
-   nothing changes.
+   serial and content version, and the option of the game's menu when one
+   was chosen. The launcher checks, at that moment, that the card is exactly
+   that one, valid, of kind `game` with an entry, and that the option is one
+   the card declares (`entry_unknown`); otherwise nothing changes.
 2. The card service copies `content.entry` into a session directory on an
    executable RAM file system (`/run/mun/launch/<session>/game`, 128 MiB in
    all). The entry must be a regular file of at most 64 MiB whose header is a
@@ -48,6 +49,12 @@ stay inserted during play: removing it ends the session.
 - **Devices.** Only those of its runtime profile (below).
 - **Command line.** Always the fixed path of the copy; nothing from the
   manifest becomes an argument or a command.
+- **Speed.** The console's CPU and GPU frequency governors at
+  `performance` from just before the game starts until its session is
+  cleaned up, where the device offers it. The launcher requests the
+  original governors on exit or on recovery without a surviving game (`mun-performance.service`,
+  [services/mun-launchd](../services/mun-launchd/README.md)). A hot board is
+  still held below its top frequencies by the kernel's thermal limits.
 
 A game must exit 0 on its own quit action, end cleanly on SIGTERM (it gets
 3 s before SIGKILL), need no network, and keep its files in its working
@@ -95,6 +102,8 @@ is software rendered; it costs CPU, and a game must pace itself.
 | `MUN_CONTENT_DIR` | with `content.access = "mount"`: the content directory, read-only |
 | `MUN_SAVE_FILE`, `MUN_SAVE_SOCKET` | single-object saves ([saves.md](saves.md)); absent for a directory-save game |
 | `MUN_DISPLAY_MODE` | with `linux-arm64-gl-v0`: the display's mode as the game starts, `WIDTHxHEIGHT` (*Display*) |
+| `MUN_MENU_ENTRY` | the `ID` of the option of the game's menu the player chose ([game-cards.md](game-cards.md#the-games-menu)); absent for Play |
+| `MUN_DISPLAY_SOCKET` | its session's endpoint to the front display, for a game that declares `mun-display/1` ([front-display.md](front-display.md)); absent when the console gives none |
 | `HOME` | the session's `work/` |
 
 For a card of the earlier naming generation (`neptune.toml`), every `MUN_`
@@ -115,10 +124,49 @@ restart, and the display stays in it when a game starts.
   the shell shows it and, once the shell has stopped, sets it again with a
   black picture, so the display is not left to the kernel's console mode in
   between; nobody is the display's master when the game opens the card, so
-  the game is. A game may set another of the display's modes itself.
+  the game is. Should the card refuse to let the launcher stop being its
+  master, the launcher closes its descriptor, which ends it for certain:
+  the game then starts with the display as the kernel leaves it, and the
+  journal says so. A game may set another of the display's modes itself.
 - **`linux-arm64-v0`.** The game draws on the kernel console's framebuffer,
   whose size the kernel sets at boot from the display's preferred mode: it
   gets that size (query it), not a resolution chosen afterwards.
+
+### First picture
+
+A game that runs and shows nothing would leave the console on a black
+display with no word about it. Where the launcher can tell a game's first
+picture it notes it (`first_image` in the [launch record](#launch-record),
+with the seconds since the launch was accepted) and ends a session that has
+shown none 120 s after its unit started, as `no_image`: the unit is stopped
+as at any other end and the shell comes back and says so.
+
+- **`linux-arm64-gl-v0`.** The first picture is the first buffer of its own
+  the game puts on the display: the launcher asks the card which buffer the
+  display shows, twice a second, until it is no longer the black one it put
+  there. It only reads, as any descriptor of the card may. A game whose
+  black picture could not be put up (above) is not bounded, nor is one
+  whose card stops answering: what cannot be told ends no game. A game
+  that drew only on a plane other than the display's primary one would not
+  be seen, and one that shows a black buffer of its own counts as having
+  shown a picture.
+- **`linux-arm64-v0`.** Nothing changes hands when such a game draws: its
+  first picture cannot be told and its session is not bounded.
+
+The 120 s are a choice, not a measurement of this profile: three times the
+longest start to a first picture measured for any game on a Radxa Dragon
+Q6A, 40 s. Checked with a stand-in for the card (`tests/test_first_image.py`)
+and, in a QEMU guest (Linux 6.12, virtio-gpu) with [MUN GL Probe](../examples/mun-gl-probe/README.md):
+its first picture was noted 1.27 s after the launch was accepted; stopped
+with `SIGSTOP` before it had drawn, it was ended as `no_image` 120.7 s after
+the launch and the shell came back saying so. Not yet seen on a board.
+
+The launcher's unit has no `CAP_SYS_ADMIN`, and to such a process the kernel
+answers "you are not the display's master" with `EACCES`, not `EINVAL`. The
+launcher took that for a failure and held nothing: in an image, the mode was
+not kept from the shell to a game until this was read as the kernel means
+it. Measured in that guest, in a process with the unit's capabilities:
+`EACCES` while another is master, success when the descriptor is.
 
 ## Content during play
 
@@ -144,18 +192,119 @@ The shell shows one result per session: the game `exited` (exit 0), `failed`
 (`start_failed`, `prepare_failed`, or a staging code such as
 `entry_not_executable`); or the session ended because the card was removed
 (`card_removed`), the card reader was lost for more than 5 s (`reader_lost`),
-or the launcher found the session ended while it was not running
-(`interrupted`). A failure of the platform around a clean exit is shown
+the card in the slot could not be shown to be the session's edition when the
+launcher took the session up again (`edition_unverified`; nothing is written
+to it), the launcher found the session ended while it was not running
+(`interrupted`), or the player held the system button (`cancelled` while the
+game was still being prepared or started, `closed_by_player` once it ran),
+or the game ran without showing a picture (`no_image`, [below](#first-picture)). A failure of the platform around a clean exit is shown
 apart, never as the game's error. The result also carries the outcome of
 saving ([saves.md](saves.md)).
+
+## Before the dashboard stops
+
+Once the launcher stops the shell, anything that goes wrong is told only
+after the session has been taken down and the shell started again. So what
+would keep a game from being seen, or should keep it from being started, is
+read while the dashboard is still on screen, and a launch it refuses is
+answered like any other refusal: nothing is copied and the shell is never
+stopped.
+
+- `no_display`: no display is plugged in. Every connector of the display's
+  card says so in `/sys/class/drm`; the launch is refused when at least one
+  reads `disconnected` and none reads `connected`. A connector whose state
+  the kernel does not know refuses nothing.
+- `too_hot`: a thermal zone is at its limit. The limits are the kernel's, the
+  trip points of each zone in `/sys/class/thermal`: a zone's lowest `hot`
+  trip, and 10 K below its lowest `critical` trip, at which the kernel powers
+  the machine off; the lower of the two. `passive` and `active` trips are
+  the kernel's ordinary throttling and refuse nothing. A zone without trip
+  points is not read: nothing says what its figure means.
+
+The launcher does not wait for the console to cool, and a console that is
+merely warm starts its game. The 10 K are a choice, not a measurement.
+
+On a Radxa Dragon Q6A, read at its dashboard, 30 of the 34 zones have trip
+points: the limit comes to 90 °C for the zones with a `hot` trip, 100 °C for
+the processor's and the graphics processor's, 105 °C and 115 °C for the power
+management chips'. All read between 37 and 41 °C. `ufs-thermal`, which read
+74 °C with no storage of that kind fitted, has no trip points and is not
+read. Checked with trees that stand in for sysfs (`tests/test_preflight.py`);
+neither refusal has been seen on a board or in a guest, and a running game
+is not ended by either: that is the kernel's throttling and, at the critical
+trip, its power-off.
+
+## The system button
+
+From the moment a launch is accepted until the shell is back, the launcher
+reads one button itself, so that a game that hangs, or never shows a
+picture, does not keep the console: a controller's system button
+(`BTN_MODE`) or a keyboard's Home page key (`KEY_HOMEPAGE`), held for one
+second. The launcher looks twice a second, so the session ends between 1 and
+1.5 s after the press. A press shorter than that is the game's.
+
+- While the game is being prepared or started, the hold cancels the launch
+  (`cancelled`). A launch cancelled before its copy ends never stops the
+  shell.
+- While the game runs, the hold closes it (`closed_by_player`): its unit is
+  stopped as at any other end, SIGTERM first, and its saves are taken as
+  after an exit ([saves.md](saves.md)).
+
+The devices are opened read-only and none is grabbed: the game receives
+every event it would receive otherwise, the system button's included. The
+launcher asks each device for those two keys only (`EVIOCSMASK`), so a
+controller's sticks do not wake it; a device that cannot be asked so is not
+read. Checked with stand-ins for the devices (`tests/test_system_button.py`)
+and, in a QEMU guest, with a controller made through `uinput`: a short press
+left MUN Collect running, a hold closed it and brought the shell back. On a
+Radxa Dragon Q6A, with a DualShock 4-type controller over Bluetooth, a hold
+closed a running game 22 s into its session and brought the shell back
+(`closed_by_player`); cancelling a launch that is still loading has not been
+seen on a board.
+
+## Launch record
+
+The launcher also keeps, on the console's permanent storage, the stages
+each launch reached: `/var/lib/mun/launchd/launches.jsonl`, one JSON line
+per stage, written and synced before the launcher goes on. It is what
+remains when the console loses power during a launch or a game, since the
+session's own files are in memory.
+
+| Stage | Written when |
+|---|---|
+| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card) and its edition when it is known at the launch |
+| `staged` | the entry was copied and verified; the shell is still on screen |
+| `shell_stopped` | the shell released the display |
+| `unit_started` | the game's unit was asked to start |
+| `running` | the unit is active |
+| `first_image` | the game showed its first picture, where that can be told ([first picture](#first-picture)); carries the seconds since the launch was accepted |
+| `result` | the session's result is known; carries its reason and, for the game's own ending, its exit code or signal |
+| `shell_restored` | the session was cleaned up and the shell started again |
+
+A session ends with `shell_restored`. One whose last stage is anything
+else was cut short. The next launcher to start closes it with
+`not_finished`, naming that last stage and what restarted
+(`console_restarted` or `launcher_restarted`), and when it was the console
+the shell shows an `interrupted` result for that game, with the place and
+edition its `accepted` stage carries. A session taken up
+again after a launcher restart is marked `adopted` and continues.
+
+Every line carries the session, the boot's identity (`boot`), the seconds
+since that boot started (`up`) and the calendar time (`at`); a console
+without a battery-backed clock can only be trusted for the first two. The
+record is bounded: past 256 KiB the file becomes `launches.jsonl.1`, the
+one predecessor kept. Lines end at a line feed alone. A line cut short by
+a loss of power is skipped when the record is read, and the next stage is
+written on a line of its own, so a session is closed only once. A record
+that cannot be written is logged once and never stops a launch.
 
 ## Limits
 
 - The game runs from a RAM copy; assets are not streamed from the card
   except through a `mount` card's read-only view, and direct execution from
   the medium is not supported.
-- No controller path for games yet: their input is keyboard and pointer
-  (USB HID in the development environment). MUN Shell's menus do take
-  controllers.
+- Games read the console's input devices, controllers among them, as they
+  are (read-only evdev, `char-input`); MUN OS gives them no controller layer
+  of its own yet. MUN Shell's menus take controllers through their own.
 - Both profiles are measured in QEMU guests only; the libraries, limits and
   performance of the official hardware are not qualified yet.

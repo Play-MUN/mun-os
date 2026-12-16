@@ -3,7 +3,7 @@
 **English** · [Español](../es/guides/port-a-game.md)
 
 What it takes for a game to run on MUN™, beyond putting it on a card
-([create a Game Card](create-game-card.md) covers that part). This is for
+([create a card](create-game-card.md) covers that part). This is for
 someone who has, or may compile, the game's source: MUN runs programs built
 for it, and nothing else.
 
@@ -35,7 +35,7 @@ itself.
 - **Whoever brings the game** needs to build it for ARM64 Linux against the
   console's libraries, make the card, and try it in the virtual console:
   [building an image](../compatibility.md#building-an-image) and
-  [making cards](../compatibility.md#making-game-cards) say where that works.
+  [making cards](../compatibility.md#making-cards) say where that works.
 
 ## Build it against the image's libraries
 
@@ -93,7 +93,7 @@ and a game must not rely on anything it leaves elsewhere.
 ## Try it, then check the whole path
 
 In the virtual console: insert the card, play, save, end the game, eject the
-card, restart the console and continue ([create a Game Card](create-game-card.md#5-play-and-save)
+card, restart the console and continue ([create a card](create-game-card.md#5-play-and-save)
 walks through it). The session's result says how the game ended; the
 launcher's journal (`./mun dev vm GUEST launchd-log`) says why a start
 failed. Remove the card while the game runs, too: the game ends and the

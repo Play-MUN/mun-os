@@ -145,6 +145,25 @@ def main():
                                         "opacity": [0, 1, j["riseSeconds"], "fade"],
                                         "x": [-j["sway"], j["sway"], j["swaySeconds"]]}}
 
+    # The portal, the door into the game where the disc is: shut at rest; with
+    # Play in focus it opens as it rises to the disc and turns there, floating
+    # a little; when Play leaves focus it closes where it is.
+    o = A["portal"]
+    clip = {c["name"]: c for c in o["clips"]}
+    sheets["portal"] = {"image": take("portal", "sheets"), "frame": o["frame"],
+                        "clips": {"turn": [clip["turn"]["first"], clip["turn"]["count"], clip["turn"]["fps"], "blend"],
+                                  "open": [clip["open"]["first"], clip["open"]["count"], clip["open"]["fps"], "once"],
+                                  "close": [clip["close"]["first"], clip["close"]["count"], clip["close"]["fps"], "once"]}}
+    actors["portal"] = {"sheet": "portal", "clip": "turn", "at": o["at"], "z": o["z"], "keep": "identity", "rest": "shut"}
+    opening = round(clip["open"]["count"] / clip["open"]["fps"], 2)
+    paths["portal-rise"] = {"to": "disc", "seconds": opening, "ease": "out"}
+    paths["portal-float"] = {"points": [[0, 0], [2, -3], [0, -6], [-2, -3]], "origin": "disc", "seconds": 6, "loop": True,
+                             "pace": "even"}
+    states["portal.shut"] = {"hidden": True}
+    states["portal.opening"] = {"path": "portal-rise", "clip": "open", "then": "open"}
+    states["portal.open"] = {"path": "portal-float", "clip": "turn"}
+    states["portal.closing"] = {"clip": "close", "then": "shut"}
+
     # What the console does to the sea: with Play in focus the amber school
     # mills round below the disc and the disc's light grows; when Play is
     # pressed it dives into the disc; back from the game, it comes out and
@@ -193,8 +212,8 @@ def main():
         },
         "sheets": sheets, "actors": actors, "paths": paths, "states": states, "emitters": emitters, "lights": lights,
         "react": {
-            "focus.play": {"do": {ANSWERS: "gather", "glow": "bright"}},
-            "focus.away": {ANSWERS: "swim", "glow": "on"},
+            "focus.play": {"do": {ANSWERS: "gather", "glow": "bright", "portal": "opening"}},
+            "focus.away": {ANSWERS: "swim", "glow": "on", "portal": "closing"},
             "launch": {ANSWERS: "dive", "glow": "bright"},
             "return": {ANSWERS: "swim", "glow": "on"},
         },

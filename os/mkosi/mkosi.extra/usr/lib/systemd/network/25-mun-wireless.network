@@ -1,0 +1,8 @@
+# Wi-Fi's address once wpa_supplicant has joined a network the player chose
+# (mun-wifi.service, services/mun-network): by DHCP, its DNS servers handed
+# to the local resolver, as on a cable.
+[Match]
+Type=wlan
+
+[Network]
+DHCP=yes

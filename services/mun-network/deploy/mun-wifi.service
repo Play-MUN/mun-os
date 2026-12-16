@@ -1,0 +1,22 @@
+# The console's Wi-Fi: wpa_supplicant on its radio, joining by itself the
+# networks the player chose in Settings › Network (mun-network run-wifi).
+# The radio may come some seconds into the boot (the Q6A's is a USB device
+# that loads its firmware); a console without one ends this quietly. Off
+# while /var/lib/mun-wifi/off exists (mun-wifi-switch@off). systemd-networkd
+# configures the address once a network is joined.
+[Unit]
+Description=MUN OS Wi-Fi (wpa_supplicant on the console's radio)
+Before=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/mun-network run-wifi
+Restart=on-failure
+RestartSec=2
+StateDirectory=mun-wifi
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

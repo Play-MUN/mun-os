@@ -14,12 +14,17 @@
 // check or its MUN Shape copy takes afterwards.
 #pragma once
 
+#include "lineframes.h"
+
 #include <QLocalSocket>
 #include <QObject>
 #include <QSet>
 #include <QTimer>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
+
+#include <functional>
 
 class CardClient : public QObject {
     Q_OBJECT
@@ -36,6 +41,11 @@ class CardClient : public QObject {
     Q_PROPERTY(int waitingCount READ waitingCount NOTIFY changed)
     Q_PROPERTY(QString arrival READ arrival NOTIFY changed)
     Q_PROPERTY(QString socketPath READ socketPath CONSTANT)
+    // The console's library (docs/library.md): whether this console has
+    // one, and its packages as the service describes them ({key, location,
+    // state, id, title, version, kind, runnable, edition, trust, cover}).
+    Q_PROPERTY(bool libraryAvailable READ libraryAvailable NOTIFY changed)
+    Q_PROPERTY(QVariantList library READ library NOTIFY changed)
 
 public:
     explicit CardClient(QObject *parent = nullptr);
@@ -50,6 +60,16 @@ public:
     int waitingCount() const;
     QString arrival() const;
     QString socketPath() const { return m_path; }
+    bool libraryAvailable() const { return readerAvailable() && m_hasLibrary; }
+    QVariantList library() const { return m_library; }
+
+    // Who is handed the active card's cover (its PNG bytes; empty: none)
+    // each time the active card changes, before `changed` says so. The
+    // interface asks its image provider for the picture as it hears
+    // `changed`, from another thread: a listener of the signal could only
+    // hand it over after that. Set before the interface is loaded, called
+    // on the thread the client lives on; one for the process.
+    static void setCoverSink(std::function<void(const QByteArray &)> sink);
 
 signals:
     void changed();
@@ -57,6 +77,7 @@ signals:
     void activeCardRemoved(const QString &slot);
 
 private:
+    static std::function<void(const QByteArray &)> &coverSink();
     void connectToService();
     void readLines();
     void handleMessage(const QJsonObject &message);
@@ -65,9 +86,18 @@ private:
     QString m_path;
     QLocalSocket m_socket;
     QTimer m_reconnect;
-    QByteArray m_buffer;
+    LineFrames m_frames;
     bool m_snapshotSeen = false;
     QList<QVariantMap> m_cards;   // in service order
+    bool m_hasLibrary = false;
+    QVariantList m_library;
+    // The library is told in parts (the card service's library.py, parts):
+    // those of one generation, in order, are one whole, shown when the last
+    // has come. Until then, and if a part is missing, the list shown stays.
+    void takeLibraryPart(const QJsonObject &part);
+    QVariantList m_libraryComing;
+    QString m_libraryGeneration;
+    int m_libraryNext = -1;       // the part expected next; -1 when none is
     QSet<QString> m_found;        // the insertions active in this connection's snapshot
     QVariantMap m_active;
 };

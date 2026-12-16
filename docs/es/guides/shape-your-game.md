@@ -2,7 +2,7 @@
 
 [English](../../guides/shape-your-game.md) · **Español**
 
-Mientras tu Game Card está en la consola, MUN puede tomar la identidad de tu
+Mientras tu tarjeta está en la consola, MUN puede tomar la identidad de tu
 juego: sus colores en el menú, cristal o papel bajo las palabras, el objeto
 de la tarjeta con tu arte, un mundo que se mueve detrás de la pantalla
 principal, una transición que la trae y se la lleva, y los sonidos de tu
@@ -31,9 +31,9 @@ cambia en *Settings* › *Language and time* › *Language*
   es válida y se juega en ellas, con el aspecto de MUN). `./mun dev list`
   dice qué imágenes lo muestran: `shape mun-shape/1`.
 - e2fsprogs 1.47 o posterior para la herramienta de tarjetas
-  ([crear una Game Card](create-game-card.md#antes-de-empezar)).
+  ([crear una tarjeta](create-game-card.md#antes-de-empezar)).
 - Un juego en una tarjeta, o MUN Collect como en
-  [crear una Game Card](create-game-card.md) (secciones 1 a 3). La vista
+  [crear una tarjeta](create-game-card.md) (secciones 1 a 3). La vista
   previa de abajo no necesita ninguno: viste MUN Collect por ti.
 
 ## 1. Crea un paquete
@@ -216,8 +216,8 @@ verlos, mete la tarjeta cuando ya se vea la pantalla principal, como arriba
   bajo el diálogo *Sesión terminada*.
 - **Retirar.** *Retirar con seguridad* mantiene tu identidad hasta que la
   consola ha terminado con la tarjeta y la ha liberado; solo entonces se va la
-  identidad, con tu transición de salida, y aparece «Puedes retirar la Game
-  Card». Si la consola no puede liberar la tarjeta, la identidad se queda.
+  identidad, con tu transición de salida, y aparece «Puedes retirar la
+  tarjeta». Si la consola no puede liberar la tarjeta, la identidad se queda.
 - **Sacarla** sin retirarla con seguridad, incluso a mitad de una transición:
   MUN vuelve en medio segundo, por el mismo camino por el que entró tu
   identidad. En el laboratorio, `./mun dev vm play card-detach mygame --abrupt`
@@ -320,5 +320,5 @@ escribe un paquete defectuoso pequeño por caso, para verlos en la consola.
   código.
 - [Los paquetes de ejemplo](../../../examples/shape/README.es.md) y cómo se
   hace su arte.
-- [Crear una Game Card](create-game-card.md) y
+- [Crear una tarjeta](create-game-card.md) y
   [traer un juego a MUN](port-a-game.md).

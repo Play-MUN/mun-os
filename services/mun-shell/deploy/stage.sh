@@ -23,6 +23,12 @@ for licence in "$SRC"/fonts/*-OFL.txt; do
     install -m 0644 "$licence" "$DESTDIR/usr/share/doc/mun-shell/$(basename "$licence")"
 done
 install -m 0755 "$SRC/deploy/mun-power" "$DESTDIR/usr/local/libexec/mun-power"
+# The clock: the settings' helper, and a timer that keeps the time as the
+# floor the system starts from after a power cut (deploy/mun-time).
+install -m 0755 "$SRC/deploy/mun-time" "$DESTDIR/usr/local/libexec/mun-time"
+install -m 0644 "$SRC/deploy/mun-time-save.service" "$DESTDIR/etc/systemd/system/mun-time-save.service"
+install -m 0644 "$SRC/deploy/mun-time-save.timer" "$DESTDIR/etc/systemd/system/mun-time-save.timer"
+install -m 0644 "$SRC/deploy/mun-time-stop.service" "$DESTDIR/etc/systemd/system/mun-time-stop.service"
 # The standby picture while the console starts: drawn by the shell just
 # built (deploy/standby-frame.py, run by the image build after the shell's
 # checks), shown at boot by mun-standby.service.

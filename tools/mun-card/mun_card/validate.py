@@ -4,7 +4,7 @@ import re
 import struct
 import unicodedata
 import zlib
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from typing import Any, Dict, List, Optional
 
 from . import minitoml
@@ -31,6 +31,21 @@ MANIFEST_MAX_BYTES = 64 * 1024
 COVER_MAX_BYTES = 1024 * 1024
 COVER_MAX_SIDE = 1024
 TITLE_MAX_CHARS = 120
+# The game's own row on its pre-screen (docs/game-cards.md#the-games-menu): the
+# options a game offers besides Play, each a [menu.ID] table, in the file's
+# order. One dotted level, so that the console's TOML reader of any version
+# reads the manifest, and a console that predates the row ignores it.
+MENU_MAX = 4
+MENU_LABEL_MAX_CHARS = 24
+MENU_ICONS = ("achievements", "gallery", "settings")
+# The console's own actions in the row.
+MENU_RESERVED = ("play", "eject")
+_MENU_ID = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+# The front display (docs/front-display.md): a game names in a [front_display]
+# table the API it speaks, and only then gets an endpoint of its session's
+# own. A version this console does not know is not an error: the game is
+# played as by a console without the panel, as every game must be playable.
+FRONT_DISPLAY_APIS = ("mun-display/1",)
 
 # What a PNG may carry besides its pixels, for every image the console opens
 # (a cover, and each image of a Shape package: shape.png_header). A PNG
@@ -51,8 +66,32 @@ PNG_EXPANDED_MAX_BYTES = 1024 * 1024
 
 _ID = re.compile(r"[a-z0-9][a-z0-9._-]{2,63}")
 _VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.-]{1,32})?")
+# A version is carried whole wherever the game is named: the card's record,
+# every row of the library, a launch, each save's envelope. Its pattern sets
+# no length on the numbers, so the length is set here.
+VERSION_MAX_CHARS = 64
 # The same rules, for the tool that writes manifests (image.populate).
 ID_PATTERN, VERSION_PATTERN = _ID, _VERSION
+
+
+def valid_version(version: str) -> bool:
+    return len(version) <= VERSION_MAX_CHARS and _VERSION.fullmatch(version) is not None
+
+
+def check_version(version: str) -> None:
+    """Refuse a version this format does not carry, saying which of the two
+    it is. One that is well formed and only too long was accepted by the
+    readers up to v0.1.0-dev.5, so a card may exist with it: it is refused
+    whole, under its own code, with the two lengths. Nothing is ever played
+    or saved under a shortened version: a save names the version it was
+    written by."""
+    if valid_version(version):
+        return
+    if _VERSION.fullmatch(version) is not None:
+        raise CardError("version_too_long", "La versión del contenido es más larga de lo que admite la consola",
+                        f"{len(version)} caracteres; el máximo es {VERSION_MAX_CHARS}")
+    raise CardError("version_invalid", "La versión del contenido no tiene un formato válido",
+                    version[:VERSION_MAX_CHARS] + ("…" if len(version) > VERSION_MAX_CHARS else ""))
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 # [presentation] colours: the shell tints its accent and glow with them while
@@ -97,6 +136,10 @@ class CardInfo:
     # "earlier" (neptune.toml, neptune-save/1). Not the card service's
     # insertion counter, which it calls generation.
     naming: str = "earlier"
+    # The game's menu (docs/game-cards.md#the-games-menu): [{"id", "label", "icon"}], icon None when not given.
+    menu: List[Dict[str, Optional[str]]] = field(default_factory=list)
+    # The front display's API the game speaks and this console knows, or None.
+    front_display: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -147,8 +190,7 @@ def validate_card(source) -> CardInfo:
                         steering)
 
     version = _field(content, "content", "version", str)
-    if not _VERSION.fullmatch(version):
-        raise CardError("version_invalid", "La versión del contenido no tiene un formato válido", version)
+    check_version(version)
     kind = _field(content, "content", "kind", str)
     if kind not in KINDS:
         raise CardError("kind_unsupported", "El tipo de contenido no es compatible", kind)
@@ -188,6 +230,9 @@ def validate_card(source) -> CardInfo:
         accent = _colour(presentation, "accent")
         background = _colour(presentation, "background")
 
+    menu = _menu(data, kind)
+    front_display = _front_display(data, kind)
+
     saves_location = "saves"
     if "location" in saves:
         saves_location = _safe_path(_field(saves, "saves", "location", str), "saves.location")
@@ -202,7 +247,7 @@ def validate_card(source) -> CardInfo:
                     saves_directory=saves_directory, saves_units=saves_units,
                     saves_checks=saves_checks, saves_max_bytes=saves_max_bytes,
                     saves=saves_location, runnable=(kind == "game" and entry_path is not None),
-                    naming=naming)
+                    naming=naming, menu=menu, front_display=front_display)
 
 
 def manifest_of(source):
@@ -264,6 +309,55 @@ def _directory_saves(saves: Dict[str, Any], kind: str):
 # (Unicode's Bidi_Control): marks, embeddings, overrides and isolates. Among
 # other text they make it show in another order than it is written.
 _BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def _menu(data: Dict[str, Any], kind: str) -> List[Dict[str, Optional[str]]]:
+    """[menu.ID] tables: the options a game offers on its pre-screen besides Play."""
+    tables = data.get("menu")
+    if tables is None:
+        return []
+    if not isinstance(tables, dict) or not all(isinstance(entry, dict) for entry in tables.values()):
+        raise CardError("manifest_field", "Cada opción del menú es una tabla [menu.ID]")
+    if kind != "game" and tables:
+        raise CardError("manifest_field", "Solo un juego ofrece opciones de menú")
+    if len(tables) > MENU_MAX:
+        raise CardError("manifest_field", f"El menú admite como mucho {MENU_MAX} opciones además de Jugar", str(len(tables)))
+    return [_menu_option(entry_id, entry) for entry_id, entry in tables.items()]
+
+
+def _front_display(data: Dict[str, Any], kind: str) -> Optional[str]:
+    """[front_display]: the API version a game speaks, when this console knows it."""
+    table = data.get("front_display")
+    if table is None:
+        return None
+    if not isinstance(table, dict):
+        raise CardError("manifest_field", "[front_display] debe ser una tabla")
+    if kind != "game":
+        raise CardError("manifest_field", "Solo un juego usa la pantalla frontal")
+    api = _field(table, "front_display", "api", str)
+    return api if api in FRONT_DISPLAY_APIS else None
+
+
+def _menu_option(entry_id: str, entry: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """One [menu.ID] table: its id, its label as the row shows it, and its icon (None without one)."""
+    if not _MENU_ID.fullmatch(entry_id) or entry_id in MENU_RESERVED:
+        raise CardError("manifest_field", "El identificador de una opción del menú no es válido",
+                        f"{entry_id}: minúscula inicial, hasta 32 minúsculas, dígitos, - o _; ni play ni eject")
+    label = _field(entry, f"menu.{entry_id}", "label", str).strip()
+    if not label or len(label) > MENU_LABEL_MAX_CHARS:
+        raise CardError("manifest_field", "El nombre de una opción del menú está vacío o es demasiado largo",
+                        f"menu.{entry_id}.label: 1-{MENU_LABEL_MAX_CHARS} caracteres")
+    steering = _steering_character(label)
+    if steering is not None:
+        raise CardError("manifest_field", "El nombre de una opción del menú contiene un carácter de control o de dirección del texto",
+                        steering)
+    icon = None
+    if "icon" in entry:
+        icon = _field(entry, f"menu.{entry_id}", "icon", str)
+        if icon not in MENU_ICONS:
+            raise CardError("manifest_field", "El icono de una opción del menú no es uno de los de la consola",
+                            f"{icon}; admitidos: {', '.join(MENU_ICONS)}")
+    return {"id": entry_id, "label": label, "icon": icon}
 
 
 def _steering_character(text: str) -> Optional[str]:

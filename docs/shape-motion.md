@@ -58,7 +58,9 @@ and the v1 look stays.
 
 Positions are pixels of the 1920 × 1080 design canvas; depth `z` goes from
 0 (near) to 1 (far). The only anchor today is `disc`, the card object,
-wherever the console draws it. A path's `origin` (`canvas` by default, or
+wherever the console draws it; a game's pre-screen, which draws no card
+object, puts it at (960, 470), between the screen's title and the game's
+row. A path's `origin` (`canvas` by default, or
 `disc`) is what its points are measured from: with `disc`, `[dx, dy]` or
 `[dx, dy, z]` from where the card object is when the course starts, so a
 course composed round the card object keeps its shape wherever Home draws
@@ -258,7 +260,7 @@ but `shape_motion_not_drawn`, drops the motion as a whole.
 
 MUN Shell plays the motion the card service exported, behind Home and in
 place of the v1 world, with one player for every package
-([`MotionScene`](../services/mun-shell/README.md#a-game-cards-identity-mun-shape)).
+([`MotionScene`](../services/mun-shell/README.md#a-games-identity-mun-shape)).
 Its images are decoded once, off the interface's thread; nothing is drawn
 until they are. One simulation decides each frame and can be drawn two
 ways: composed into one image at the look's resolution on a thread of its
@@ -268,7 +270,7 @@ is being measured, so neither is fixed yet.
 
 The console's events reach it as follows: `arrive` when a card's Shape comes
 in after an insertion, `return` when it comes back after a game, `leave`
-when the card is released, `focus.play` while MUN Disk's Play is in focus
+when the card is released, `focus.play` while the card's Play is in focus
 (`focus.away` when it no longer is), and `launch` when Play is pressed. A
 launch the launcher refuses, or one it accepted that ends before the game
 starts (its preparation failed), gives back what `launch` changed, and
@@ -382,8 +384,8 @@ While it is a draft:
   shell's checks compare with). Fixed positions in a package assume where Home's
   card object is; the `disc` anchor, and points measured from it
   (`origin`), follow it wherever it is. In the reef, the light, the dive
-  into the disc and the school's milling with Play in focus (below the
-  card object) all do.
+  into the disc, the school's milling with Play in focus (below the card
+  object) and the portal opening there all do.
 
 ## Where it stands
 

@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import card_link  # noqa: E402
+import directory_saves as session_saves  # noqa: E402
 import launchd  # noqa: E402
 import test_directory_saves as directory_saves  # noqa: E402
 
@@ -82,7 +84,7 @@ class RunningLauncher:
         real_manager, patch = launchd.SessionManager, unittest.mock.patch.object
         with patch(launchd, "LAUNCH_ROOT", self.root), patch(launchd, "RESULT_FILE", self.root / "last-result.json"), \
                 patch(launchd, "CARDD_SOCKET", self.folder / "no-cardd.sock"), \
-                patch(launchd, "CARDD_CONTROL", self.folder / "no-control.sock"), \
+                patch(card_link, "CARDD_CONTROL", self.folder / "no-control.sock"), \
                 patch(launchd, "CONTENT_MOUNT", self.folder / "cm"), patch(launchd, "log", self.lines.append), \
                 unittest.mock.patch.multiple(launchd, **self.settings), \
                 patch(launchd.subprocess, "run", self.systemctl), patch(launchd.Runner, "__init__", runner_init), \
@@ -181,6 +183,51 @@ def _lines(conn: socket.socket):
 
 
 class LoopSurvivalTests(unittest.TestCase):
+    def test_late_removal_through_the_feed_preserves_the_new_game(self):
+        launcher = RunningLauncher(self)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as reader:
+            reader.bind(str(launcher.folder / "no-cardd.sock"))
+            reader.listen(1)
+            reader.settimeout(5)
+            with launcher:
+                feed, _ = reader.accept()
+                self.addCleanup(feed.close)
+                feed.settimeout(5)
+                current = {"slot": "c1", "insertion": "new", "active": True}
+                messages = [
+                    {"type": "snapshot", "cards": [current]},
+                    {"type": "removed", "slot": "c1", "insertion": "old"},
+                    {"type": "card", "card": {"slot": "c2", "active": False}},
+                ]
+                feed.sendall(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
+                # The second slot proves the loop has consumed the preceding removal.
+                launcher.wait(lambda: "c2" in launcher.manager.cards.cards, "reader events not processed")
+                self.assertEqual(launcher.manager.cards.active(), current)
+            self.assertIsNone(launcher.error)
+            self.assertEqual(feed.recv(1), b"")
+
+    def test_shutting_down_closes_the_loop_sockets_including_failed_connections(self):
+        launcher = RunningLauncher(self)
+        owned = []
+        register_cleanup = self.addCleanup
+
+        class ObservedSocket(socket.socket):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                if threading.current_thread() is launcher.thread:
+                    owned.append(self)  # hold a reference so garbage collection cannot close it
+                    register_cleanup(self.close)
+
+        with unittest.mock.patch.object(socket, "socket", ObservedSocket), launcher:
+            client = launcher.connect(launcher.socket)
+            self.assertEqual(next(_lines(client))["type"], "snapshot")
+            launcher.open_gate("active")
+        self.assertFalse(launcher.thread.is_alive())
+        self.assertIsNone(launcher.error)
+        self.assertTrue(owned)
+        self.assertEqual([conn for conn in owned if conn.fileno() >= 0], [])
+        self.assertEqual(client.recv(1), b"")
+
     def test_hostile_lines_on_both_sockets_are_refused_requests(self):
         with RunningLauncher(self) as launcher:
             gate = launcher.open_gate("s1")
@@ -344,7 +391,7 @@ class StepFailureTests(unittest.TestCase):
 
     def test_an_unexpected_failure_of_a_capture_is_that_captures_failure(self):
         h, sid = self.start()
-        with unittest.mock.patch.object(launchd, "unit_check", side_effect=RuntimeError("check broke")):
+        with unittest.mock.patch.object(session_saves, "unit_check", side_effect=RuntimeError("check broke")):
             self.write(h, "save-0000.sav", directory_saves.SLOT)
             h.advance(0.5)
             self.assertEqual(h.m.state, "running")

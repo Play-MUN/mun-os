@@ -1,6 +1,6 @@
-# Saves on the Game Card
+# Saves on the card
 
-Saves live on the Game Card and travel with it: a player can continue on
+Saves live on the card and travel with it: a player can continue on
 another console with nothing but the card. The console writes them; a game
 never writes to the card itself. A game on a `mount`-access card reads its
 content through a read-only mount ([runtime.md](runtime.md#content-during-play));
@@ -67,7 +67,7 @@ tarjeta no pudo cerrarse; no la retires todavía": the bytes are on the card,
 but a card pulled while writable is one the console would refuse. The
 console does not leave it so: it tries the remount again every 5 s and before
 any safe removal, which answers `card_busy` for as long as the card is still
-writable.
+writable (`game_busy` for a game of the library, which cannot be taken out).
 
 The writer reaches the save directory one component at a time without
 following links; a link or a component of the wrong type anywhere on the way
@@ -130,6 +130,9 @@ To save, the game connects, sends one line and reads one line:
   `card_removed`, `card_mismatch`, `save_path_unsafe`, `save_too_large`,
   `save_invalid`, `sync_failed`, `write_failed`, `save_failed`, `no_session`,
   `reader_unavailable`, `card_unavailable`.
+  `save_timeout` is neither: the request reached the card service and no
+  answer came back within 20 s, so the save may or may not be written. A
+  game shows it as unconfirmed, not as lost, and may ask again.
 - A save is bound to the session and the insertion it was started from; a
   late reply for a session that has ended is not delivered, and a card that
   replaced the original in the same slot never receives it.
@@ -199,7 +202,19 @@ The console copies units only at an instant it can show to be a save point:
 The freeze lasts milliseconds. A unit that fails its check or has vanished
 keeps its last saved version (it is *carried*), so a torn file never costs
 another unit's new progress; a new unit that fails is left out. Both are
-reported. A copy identical to the last one written is not written again.
+reported. A unit is carried as the card holds it. While no write is in
+doubt the console knows that: the save it restored or last confirmed.
+After a write that was not confirmed, or whose record the console could
+not keep through a restart of its launcher, it asks the card service
+which units the next launch would be given, each by its SHA-256, and
+carries each from a copy it keeps with that digest: its record of the
+last confirmed save, or the payload of a write in doubt. A unit the card
+holds and the console keeps no readable copy of is carried from nothing
+else: that save is not written, the card keeps every unit it has, the
+player is told, and the next save point, or the last capture when the
+game stops, asks again. Once the copy can be read, or the game has the
+unit whole in its directory, the save is written with every other unit
+kept. A copy identical to the last one written is not written again.
 After the game stops, the console accounts for every write it made, captures
 once more and returns to the shell only when the card has answered.
 
@@ -211,27 +226,161 @@ player is told. Directory-save games get neither `MUN_SAVE_FILE` nor
 
 ### What the player is told
 
-The session result carries the outcome, shown under the result line:
-"Partida guardada en la Game Card (HH:MM)"; "La última partida no se guardó:
-<cause>" when the last attempt failed; "Se perdieron los cambios de la
-partida posteriores a las HH:MM" when the card was removed, or the reader
-lost, with unsaved changes, HH:MM being the time of the save the card holds,
-or "Los cambios de la partida de esta sesión no llegaron a la Game Card" when
-it holds none; "Una ranura no estaba completa; se conservó su versión
-anterior" when a unit was carried and "Una ranura nueva estaba incompleta y
-no se guardó" when a new one was left out; and whether the save was
-restored, recovered from the previous copy ("Partida recuperada de la copia
-anterior") or could not be loaded.
+The session result carries the outcome as notes, each a stable code, and
+the shell words them under the result line in the console's language:
 
-If the console cannot take a read lease at all, it cannot tell whether the
-game is writing, and nothing is copied while the game runs (`save_unverified`):
-the result then says "No se pudo comprobar si el juego estaba escribiendo sus
-partidas, y no se copiaron mientras se jugaba".
+| Note | When | In English |
+| --- | --- | --- |
+| `saved` (`saved_at`) | the last save was written | "Progress saved on the card (HH:MM)." |
+| `not_saved` (`error`, when a write failed) | the last attempt was refused, never left the console, or could not be checked whole | "The latest progress was not saved on the card." |
+| `lost_after` (`held_at`) | the card was removed, or the reader lost, with unsaved changes and no write of them on its way; `held_at` is the time of the save the card holds | "Progress after HH:MM was not saved on the card." |
+| `not_delivered` | the same, when the card holds no save | "This session's progress was not saved on the card." |
+| `save_unverified` | the console could not take a read lease at all: it cannot tell whether the game is writing, and nothing is copied while the game runs | "The console could not check whether the game was writing its saves, and did not copy them during play." |
+| `slot_kept_previous` | a unit was carried | "A save slot was not complete; its previous version was kept." |
+| `slot_left_out` | a new unit was left out | "A new save slot was incomplete and was not saved." |
+| `restored_previous` | the save was recovered from the previous copy | "The save was recovered from its previous copy." |
+| `restore_damaged` | the save could not be loaded | "The save could not be loaded." |
+| `save_other_generation` | the card's save belongs to another card and was kept from the game | "The save on the card was not used: it does not belong to this game. It is kept on it." |
+| `not_watched` | the launcher restarted and could not watch the saves again | "This session's progress could not be saved: the launcher restarted and could not watch it again." |
+| `save_unconfirmed` | the last save, the game's own or the console's write of its directory, was sent and never answered (`save_timeout`): also when the card was removed or the reader lost while it was on its way | "The console could not confirm the last save on the card." |
+| `saved_earlier` (`saved_at`) | beside `save_unconfirmed` or `not_saved`: an earlier save of the session was confirmed | "An earlier save was confirmed at HH:MM." |
+| `earlier_unconfirmed` | beside `not_saved`, for directory saves: the last write was refused, and one before it with other contents was never answered | "The console could not confirm an earlier save of this session." |
+| `no_save_asked` | the game asked for no save | nothing |
+| `unchecked` | the session ended while no launcher supervised it, or the launcher restarted and the game asked for no save afterwards | "The console could not check whether the latest progress reached the card." |
 
-With the console in English the shell shows the outcome in its own words:
-"Progress saved on the Game Card."; "Progress after HH:MM was not saved on
-the Game Card." when the card left with unsaved changes; and "The latest
-progress was not saved on the Game Card." for any other failure.
+The rule is one for both contracts. Progress is said saved only when the
+card service confirmed the write; a write it refused, or one that never
+left the console, is `not_saved`; a write that was sent and never answered
+is `save_unconfirmed`, because the card service may still complete it. An
+earlier confirmed save is named as earlier, with its time, and never
+stands for what came after it.
+
+A game that asks for its saves itself (`MUN_SAVE_SOCKET`) is told of the
+last save it asked for, in the order it asked: an answer belongs to the
+request that caused it, so the confirmation of an earlier request never
+makes a later one that was refused read as saved, whichever comes first.
+A request answered `save_busy` is not counted. If the game ends, by itself
+or not, while a save is still unanswered, the session waits for the answer
+as long as a save may take (25 s) before the shell returns: the result
+reads `save_unconfirmed` meanwhile, and what the answer says once it
+comes, also after the wait was given up. The reason the game ended
+(`exited`, `crashed`, …) is kept beside it. The answer is never handed to
+another session.
+
+For directory saves, a write left unanswered during the session is tried
+once more when the game stops, with what the directory holds then.
+
+Every directory save names the units it was prepared over, by their
+SHA-256 (its `base`). The card service writes it only if, at its turn,
+the card would still give the next launch exactly those units, and
+otherwise refuses it before anything is written (`save_changed`): a
+write that ended after the console asked, or one it never had an answer
+for, is then on the card, and the console asks again and captures the
+same save point again, also as the session's last capture. So a unit is
+never written over with a version older than the one the card holds.
+The card service answers the question about what the card holds only
+when no write of that card is under way or waiting, and answers it with
+what such a write left; the console does not send a save while its
+question is out.
+
+The card service writes one save of a card at a time and never drops the
+newer one for that: a save of the same session that arrives while its
+earlier one is still being written waits, one at most, and is written
+when the first ends, if the card then holds what it was prepared over. It waits with the payload it was accepted with,
+one payload within the card's bound: the launcher may stop waiting for
+its answer meanwhile, or be restarted, and keep that file under another
+name, and the save is still the session's newest. Everything else is
+examined again then as if it had just been asked: a card taken out or
+replaced, a release asked for meanwhile, or a session that is over (its
+directory is gone with it) refuse it, so a save never reaches another
+insertion, edition or session, and the card service's journal says that
+it was not written and why. Nothing is
+tried again by itself and the session's one deadline (25 s from the
+game's stop) is not moved: what is unanswered when it passes is
+`save_unconfirmed`. A save of another session, or a third while one
+waits, is `save_busy`.
+
+Until a write is confirmed after an unanswered one, the result does not
+say saved. If the attempt that followed carried the same contents and was
+refused, it stays `save_unconfirmed`: the first may yet be written. If it
+carried newer contents and was refused, those are known not to be on the
+card and the first is still not known: `not_saved` with
+`earlier_unconfirmed`. The pair is said of the session's last capture and
+of no earlier one: a last capture that never left the console (no payload
+could be prepared for it, or it is more than a save may be) is compared
+in the same way, and one that could not be compared at all, because the
+game's files could not be read, leaves the result `save_unconfirmed`.
+Same or newer is told by the files themselves,
+their names and their bytes, never by when each was captured, and holds
+across any number of launcher restarts: each adopting launcher reads the
+unanswered writes back from the copies kept of them, and leaves those
+copies for the launcher after it. If a copy cannot be read, or more
+writes went unanswered than are kept apart (two), what the card may hold
+is not known from them and nothing is said to differ from it: the result
+stays `save_unconfirmed`. Where the card service has said what the card
+holds and the save could not be written for want of a copy, progress of
+the game's own that the card does not hold is known not saved, and is
+said so. When the card service does not say what the card holds (it is
+out of reach, refuses the question or does not answer in time), nothing
+is written over the card's save: the result names the error
+`card_unverified` ("the console could not check what the card
+holds; its save was kept unchanged"), beside `not_saved` or within the
+pair above, as the game's progress compares with the writes in doubt. A card removed, or a reader lost, while a write is
+on its way leaves it `save_unconfirmed`; with nothing on its way, the
+changes after the last confirmed save are `lost_after`. Whatever
+happened, the console keeps at most four copies of a save beside its
+record of the last one written.
+
+The console skips a write when the directory holds exactly what the card
+does. It knows what the card holds after restoring it and after a
+confirmed write. After a write that was sent and not answered, or that
+failed in the writing, it does not, and the next capture is written even
+if it equals the last confirmed one: a game that goes back to an earlier
+state is given that state at its next launch, not the write nobody
+confirmed. A write refused before anything was written (`save_busy`), or
+one that never left the console, changes nothing of what is known.
+
+That doubt belongs to the session, not to the launcher's memory: the
+payload of the write in doubt is itself kept in the session's own
+directory, beside the record of the last confirmed write, and a launcher
+that adopts the session after a restart finds it. Keeping it is one
+rename and writes nothing new, so a directory with no room left cannot
+refuse it; if the rename fails all the same, the payload stays where it
+was written, which says the same. It goes only after a confirmed payload
+has become the record, or when a newer payload in doubt stands in its
+place; a write still in flight when the launcher stopped is a doubt as
+well, and so is a confirmed write whose record could not be kept. One
+such payload is kept, the newest: while the record cannot be kept, each
+confirmed write takes the place of the one before, so a session leaves
+one payload behind and not one for every save. A payload that cannot be
+removed either is tried again at each later save; with two of them
+still there no further save is prepared until they can be removed, and
+the result says the last state was not saved. Unanswered writes beyond
+those kept apart that could not be set aside under one name count with
+them, so that neither kind grows with the number of saves or of
+restarts. A launcher
+that adopts a session and cannot list what its directory keeps does not
+conclude that it keeps nothing: until the listing can be read whole it
+captures nothing, and a session that ends first is `save_unconfirmed`.
+Nor does one that cannot read its record of the last save written
+conclude that nothing was saved before: a unit the game removed or left
+incomplete is kept from that record, so without it no save is written,
+the card keeps every unit it had, and the read is tried again until the
+session ends.
+With a
+doubt the adopted session asks what the card holds, writes what the
+directory holds at its next capture over that, and says saved only for
+that write; without one it skips what the card already holds, as a
+session never interrupted does.
+Nothing is written when there is nothing to save and nothing was ever
+confirmed: no empty save is made.
+
+Times are seconds since the epoch, shown as the console's clock. For a game
+of the library the place reads "on this console". The result also carries
+`message`, the same in a Spanish sentence, for the journal: the shell does
+not show it. A note the shell does not know, or a result with no notes,
+reads as a plain line that claims no more than `ok` says ("The latest
+progress may not have been saved on the card.").
 
 ### Limits
 

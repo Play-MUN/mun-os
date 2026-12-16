@@ -29,6 +29,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import shlex
 import tarfile
 import tempfile
 import time
@@ -343,7 +344,218 @@ growpart:
             shutil.rmtree(self.qmp.parent, ignore_errors=True)
 
 
+# ------------------------------------------------------------------- shell
+
+# A fast loop for the shell's look, apart from builds: one builder kept
+# between runs, provisioned once from the pinned Debian snapshot with the
+# image's own build packages, compiles services/mun-shell of a working tree
+# (committed or not) incrementally, and the binary is copied into a running
+# guest. Nothing it makes is a build: no BUILD-INFO, no behaviour checks, and
+# never for a board. A guest made from a build of these inputs runs the same
+# Debian and Qt the binary is compiled against.
+SHELL_BUILDER = "shell-dev"
+SHELL_OUT = MUN_ROOT / "shell-dev"
+SHELL_TARGET = "/opt/mun/shell/bin/mun-shell"
+
+
+def build_packages(conf: Optional[Path] = None) -> List[str]:
+    """The image's build packages: mkosi.conf's BuildPackages= list, comments left out."""
+    conf = conf or REPO_ROOT / "os" / "mkosi" / "mkosi.conf"
+    packages: List[str] = []
+    inside = False
+    for line in conf.read_text().splitlines():
+        if line.startswith("BuildPackages="):
+            inside = True
+            packages += line.split("=", 1)[1].split("#", 1)[0].split()
+            continue
+        if inside:
+            if line and not line[0].isspace():
+                break
+            packages += line.split("#", 1)[0].split()
+    return packages
+
+
+class ShellBuilder(Builder):
+    """The shell's builder: kept between runs, its SSH port written beside it so that a later run finds it."""
+
+    def __init__(self) -> None:
+        super().__init__(SHELL_BUILDER)
+        self.portfile = self.dir / "ssh.port"
+        self.ready = self.dir / "provisioned"
+
+    def start(self) -> None:
+        super().start()
+        self.portfile.write_text(f"{self.port}\n")
+
+    def attach(self) -> bool:
+        if self.pid() is None:
+            return False
+        try:
+            self.port = int(self.portfile.read_text())
+        except (OSError, ValueError):
+            return False
+        return True
+
+    def up(self) -> None:
+        """Running and provisioned; made the first time, provisioned again when the inputs change."""
+        if not self.dir.exists():
+            self.create(builder_base_image())
+        if not self.attach():
+            self.start()
+            self.wait()
+        wanted = "\n".join(build_packages()) + "\n" + INPUTS_FILE.read_text()
+        if self.ready.exists() and self.ready.read_text() == wanted:
+            return
+        log("provisioning the shell's builder from the pinned Debian snapshot (once) ...")
+        with tempfile.TemporaryDirectory(prefix="mun-shell-inputs-") as tmp:
+            pack = Path(tmp) / "inputs.tar"
+            with tarfile.open(pack, "w") as tar:
+                tar.add(str(INPUTS_FILE), arcname="os/inputs.json")
+                tar.add(str(REPO_ROOT / "os" / "builder" / "inputs.py"), arcname="os/builder/inputs.py")
+            with pack.open("rb") as stream:
+                self.run("sudo rm -rf /srv/shell/inputs && sudo mkdir -p /srv/shell/inputs "
+                         "&& sudo tar -xf - -C /srv/shell/inputs", stdin=stream)
+        packages = " ".join(shlex.quote(name) for name in build_packages())
+        self.run("set -e; sudo rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; "
+                 "python3 /srv/shell/inputs/os/builder/inputs.py sources "
+                 "| sudo tee /etc/apt/sources.list.d/mun-snapshot.sources >/dev/null; "
+                 "printf 'APT::Install-Recommends \"false\";\\nAcquire::Retries \"5\";\\n' "
+                 "| sudo tee /etc/apt/apt.conf.d/80-mun-shell >/dev/null; "
+                 f"sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q {packages}",
+                 log_file=self.dir / "provision.log")
+        self.ready.write_text(wanted)
+
+
+def shell_sources(source: Path) -> List[str]:
+    """services/mun-shell of the checkout at `source`, as its working tree has it: tracked and untracked
+    files that Git does not ignore, relative to services/mun-shell."""
+    listed = subprocess.run(["git", "-C", str(source), "ls-files", "-z", "-co", "--exclude-standard",
+                             "--", "services/mun-shell"], capture_output=True, check=True, env=git_env()).stdout
+    prefix = "services/mun-shell/"
+    return [name[len(prefix):] for name in listed.decode().split("\0")
+            if name.startswith(prefix) and (source / name).is_file()]
+
+
+def shell_build(builder: ShellBuilder, source: Path) -> Path:
+    """Compile the shell of `source` in the builder, keeping its build directory; the binary, here."""
+    files = shell_sources(source)
+    if "CMakeLists.txt" not in files:
+        raise vm.LabError(f"{source} has no services/mun-shell")
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="mun-shell-src-") as tmp:
+        pack = Path(tmp) / "shell.tar"
+        with tarfile.open(pack, "w") as tar:
+            for name in files:
+                tar.add(str(source / "services" / "mun-shell" / name), arcname=name, recursive=False)
+        with pack.open("rb") as stream:
+            # The sources are replaced whole (a deleted file goes); the build directory stays, and the
+            # files keep their times, so only what changed is compiled again.
+            builder.run("sudo rm -rf /srv/shell/src && sudo mkdir -p /srv/shell/src /srv/shell/out "
+                        "&& sudo tar -xf - -C /srv/shell/src", stdin=stream)
+    describe = git_in(source, "describe", "--always", "--dirty")
+    builder.run(f"sudo sh /srv/shell/src/deploy/build.sh /srv/shell/src /srv/shell/build "
+                f"{shlex.quote('shell-dev-' + describe)} && sudo cp /srv/shell/build/mun-shell /srv/shell/out/",
+                log_file=builder.dir / "build.log")
+    fresh = SHELL_OUT / "next"
+    shutil.rmtree(fresh, ignore_errors=True)
+    builder.fetch("/srv/shell/out", fresh)
+    binary = SHELL_OUT / "mun-shell"
+    os.replace(fresh / "mun-shell", binary)
+    shutil.rmtree(fresh, ignore_errors=True)
+    log(f"shell of {source} ({describe}) compiled in {time.monotonic() - started:.0f} s -> {binary}")
+    return binary
+
+
+def git_env() -> Dict[str, str]:
+    """This environment without Git's own variables: a hook's GIT_DIR or GIT_INDEX_FILE would point a
+    `git -C SOURCE` at the repository being committed instead of SOURCE."""
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
+def git_in(source: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(source), *args], capture_output=True, text=True,
+                          check=True, env=git_env()).stdout.strip()
+
+
+def shell_push(guest: str, binary: Path) -> None:
+    """Put `binary` in place of the guest's shell and restart it; the image's own is kept beside it."""
+    vm.select_instance(guest)
+    if vm.read_pid() is None:
+        raise vm.LabError(f"guest {guest} is not running (./mun dev run --guest {guest})")
+    started = time.monotonic()
+    vm.qga_put(binary, SHELL_TARGET + ".next")
+    result = vm.guest_command(
+        f"set -e; t={SHELL_TARGET}; [ -e $t.image ] || cp -p $t $t.image; chmod 0755 $t.next; "
+        "mv -f $t.next $t; systemctl restart mun-shell; sleep 2; systemctl is-active mun-shell", timeout=60)
+    if result.returncode != 0:
+        raise vm.LabError(f"the shell did not come back in {guest}: {(result.stdout + result.stderr).strip()[-300:]}")
+    log(f"shell replaced in {guest} and restarted in {time.monotonic() - started:.0f} s")
+
+
+def cmd_shell(args: argparse.Namespace) -> int:
+    if not vm.HOST.daemonizes:
+        raise vm.LabError(f"the shell's builder is not supported on {vm.HOST.label}")
+    builder = ShellBuilder()
+    if args.action == "stop":
+        if builder.attach():
+            builder.stop()
+        log("the shell's builder is stopped; its disk is kept for the next run")
+        return 0
+    if args.action == "restore":
+        vm.select_instance(args.guest)
+        result = vm.guest_command(f"set -e; t={SHELL_TARGET}; [ -e $t.image ]; mv -f $t.image $t; "
+                                  "systemctl restart mun-shell; systemctl is-active mun-shell", timeout=60)
+        if result.returncode != 0:
+            raise vm.LabError(f"nothing to restore in {args.guest}, or the shell did not come back")
+        log(f"{args.guest} runs its image's own shell again")
+        return 0
+    source = Path(args.source).resolve()
+    binary = SHELL_OUT / "mun-shell"
+    if args.action in ("build", "push"):
+        builder.up()
+        binary = shell_build(builder, source)
+    if args.action == "push":
+        shell_push(args.guest, binary)
+    return 0
+
+
 # ------------------------------------------------------------------- build
+
+# The start-up's sound is not part of this repository (NAME-AND-LOGO.txt):
+# a build takes it from a file of its own and the image carries it, as the
+# shell plays it (services/mun-shell/src/systemsounds.cpp).
+STARTUP_SOUND_MAX = 4 * 1024 * 1024
+
+
+def check_startup_sound(path: Path) -> bytes:
+    """The start-up's sound at `path`, read whole, or LabError: a RIFF WAVE
+    file of PCM, 16-bit, 48 kHz, stereo, with whole samples, at most
+    STARTUP_SOUND_MAX bytes. Checked before a builder starts."""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise vm.LabError(f"the start-up's sound {path}: {exc.strerror or exc}") from exc
+    if size > STARTUP_SOUND_MAX:
+        raise vm.LabError(f"the start-up's sound {path} holds {size} bytes; at most {STARTUP_SOUND_MAX}")
+    data = path.read_bytes()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise vm.LabError(f"the start-up's sound {path} is not a WAVE file")
+    fmt, samples, at = None, b"", 12
+    while at + 8 <= len(data):
+        kind, length = data[at:at + 4], int.from_bytes(data[at + 4:at + 8], "little")
+        body = data[at + 8:at + 8 + length]
+        if kind == b"fmt " and len(body) >= 16:
+            fmt = body
+        elif kind == b"data":
+            samples = body
+        at += 8 + length + (length & 1)
+    shape = None if fmt is None else tuple(int.from_bytes(fmt[a:b], "little") for a, b in ((0, 2), (2, 4), (4, 8), (14, 16)))
+    if shape != (1, 2, 48000, 16):
+        raise vm.LabError(f"the start-up's sound {path} is not PCM, 16-bit, 48 kHz, stereo")
+    if not samples or len(samples) % 4:
+        raise vm.LabError(f"the start-up's sound {path} holds no whole samples")
+    return data
+
 
 def cmd_build(args: argparse.Namespace) -> None:
     if not vm.HOST.daemonizes:
@@ -379,6 +591,8 @@ def cmd_build(args: argparse.Namespace) -> None:
                               "not game data (that goes on the card)")
     if len({data["name"] for _path, data in recipes}) != len(recipes):
         raise vm.LabError("two recipes with the same name")
+    startup = getattr(args, "startup_sound", None)
+    sound = check_startup_sound(Path(startup).expanduser()) if startup else None
     source = source_state()
     if not source["clean"] and not args.allow_dirty:
         raise vm.LabError("the checkout has uncommitted changes; commit them, or pass --allow-dirty to "
@@ -416,11 +630,18 @@ def cmd_build(args: argparse.Namespace) -> None:
                     tar.add(str(path), arcname=data["name"])
                 with packed.open("rb") as recipe_tar:
                     builder.run("sudo mkdir -p /srv/mun/recipes && sudo tar -xf - -C /srv/mun/recipes", stdin=recipe_tar)
+            if sound is not None:
+                log("copying the start-up's sound into the builder ...")
+                held = Path(tmp) / "startup.wav"
+                held.write_bytes(sound)
+                with held.open("rb") as wav:
+                    builder.run("sudo mkdir -p /srv/mun/assets && sudo tee /srv/mun/assets/startup.wav >/dev/null", stdin=wav)
             log("provisioning the builder from the pinned Debian snapshot ...")
             builder.run("sudo /srv/mun/src/os/builder/provision.sh /srv/mun/out", log_file=partial / "logs" / "provision.log")
             log("building the image ...")
             builder.run(f"sudo /srv/mun/src/os/builder/build.sh --profile {args.profile} --out /srv/mun/out "
-                        f"--source-info /srv/mun/source.json" + (" --recipes /srv/mun/recipes" if recipes else ""),
+                        f"--source-info /srv/mun/source.json" + (" --recipes /srv/mun/recipes" if recipes else "")
+                        + (" --assets /srv/mun/assets" if sound is not None else ""),
                         log_file=partial / "logs" / "build.log")
             log("copying the results back ...")
             results = partial / "results"
@@ -1080,6 +1301,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--recipe", action="append", metavar="DIR",
                    help="also compile a game from a recipe kept outside this repository (os/builder/recipes.py); "
                         "repeatable")
+    p.add_argument("--startup-sound", metavar="FILE",
+                   help="the start-up's sound for the image, from a file kept outside this repository (PCM, 16-bit, "
+                        "48 kHz, stereo, at most 4 MiB); without it the image starts with no intro")
     p.add_argument("--allow-dirty", action="store_true", help="build uncommitted changes (recorded in BUILD-INFO)")
     p.add_argument("--keep-builder", action="store_true", help="leave the builder VM's disk for inspection")
     p.set_defaults(func=cmd_build)
@@ -1104,6 +1328,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--window", action="store_true", help="start the console with a window (foreground, sound on)")
     p.add_argument("--audio", choices=vm.AUDIO_BACKENDS, help="sound backend")
     p.set_defaults(func=cmd_shape)
+    p = sub.add_parser("shell", help="the shell's fast loop for its look: compile services/mun-shell of a "
+                       "working tree in a builder kept between runs, and put it in a running guest (never a "
+                       "build, never for a board)")
+    p.add_argument("action", choices=["build", "push", "restore", "stop"],
+                   help="build: compile; push: compile and put it in --guest, restarting the shell; restore: give "
+                        "--guest its image's own shell back; stop: stop the builder (its disk is kept)")
+    p.add_argument("--source", default=str(REPO_ROOT), help="the checkout whose working tree is compiled "
+                   "(default this one)")
+    p.add_argument("--guest", default="dev", help="guest for push and restore (default dev)")
+    p.set_defaults(func=cmd_shell)
     p = sub.add_parser("vm", help="any ./mun vm command for a guest: ./mun dev vm GUEST COMMAND ...")
     p.add_argument("guest")
     p.add_argument("rest", nargs=argparse.REMAINDER)

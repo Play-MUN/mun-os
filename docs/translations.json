@@ -6,92 +6,92 @@
       "translation": "CONTRIBUTING.es.md",
       "source": "CONTRIBUTING.md",
       "language": "es",
-      "reviewed": "2026-11-18",
-      "source_sha256": "c55b1b043a5fbe29c3f957bbaf699dcd4f898193c9a06ae09925ae7af67e6b3f"
+      "reviewed": "2026-12-16",
+      "source_sha256": "212c068c6096284db9e8acac24a18ae4c634b9aba853bd349bae0f7d0f7ebffd"
     },
     {
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-11-18",
-      "source_sha256": "50597772dc1e790435fd3b106d93c3bc645b1687ea49e7359923cbff68302161"
+      "reviewed": "2026-12-15",
+      "source_sha256": "089d12577cf4eafeb41f3033fd87bfd1b91a61e1853e54ab4be45c258e7ad2aa"
     },
     {
       "translation": "SECURITY.es.md",
       "source": "SECURITY.md",
       "language": "es",
-      "reviewed": "2026-10-05",
-      "source_sha256": "c33513851dfba9c666b47f26f895d7cffc41885b76db463291ed169a92ac9358"
+      "reviewed": "2026-12-16",
+      "source_sha256": "1adfb2f59f6c75a864a6cb58ab901955e935799f3da2accb77737bea9226df11"
     },
     {
       "translation": "docs/es/README.md",
       "source": "docs/README.md",
       "language": "es",
-      "reviewed": "2026-11-14",
-      "source_sha256": "4928302e95f98e9a0d22597c60bce6187373f6aa92d7fbb33a99ab24818f68f1"
+      "reviewed": "2026-12-16",
+      "source_sha256": "b3ed58df3ccec52a400d8b88a14fc615720873ebffb2cf234f1e95ff06f531ae"
     },
     {
       "translation": "docs/es/compatibility.md",
       "source": "docs/compatibility.md",
       "language": "es",
-      "reviewed": "2026-11-16",
-      "source_sha256": "f84a37cd954622762f66b8f22bf051d326e718cb88813ef2009ffe76acab0b2a"
+      "reviewed": "2026-12-16",
+      "source_sha256": "127992ca22d81e06e1a8a106a3f669b35b0870d342085d33e8bfa99196803d98"
     },
     {
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-11-15",
-      "source_sha256": "ec3062f53c112cb76a80524bcad63eda0a43f29bdeec333116173d1c29227d7d"
+      "reviewed": "2026-12-16",
+      "source_sha256": "e266194a04ffc1deda1d7bf7cc5f2b54ea2168d5835f574c4f2417da939bb2d7"
     },
     {
       "translation": "docs/es/glossary.md",
       "source": "docs/glossary.md",
       "language": "es",
-      "reviewed": "2026-11-14",
-      "source_sha256": "4e7c8db563fa7ca808744feba77490096728f9a5a385d51c138d5b16d449b175"
+      "reviewed": "2026-12-16",
+      "source_sha256": "add895ef6926e3995a24431b873eca09a3855b416cb48966be1d8ca1c5fe8ae1"
     },
     {
       "translation": "docs/es/guides/create-game-card.md",
       "source": "docs/guides/create-game-card.md",
       "language": "es",
-      "reviewed": "2026-11-14",
-      "source_sha256": "dc40d76c790f0601932d666589fe04380ebeffbcd32418212cffa057c5d96723"
+      "reviewed": "2026-12-16",
+      "source_sha256": "aae9b535453f8b5b53bdf20fcc89ed8040ba0e384c1208b7c6b493a6d2238db1"
     },
     {
       "translation": "docs/es/guides/port-a-game.md",
       "source": "docs/guides/port-a-game.md",
       "language": "es",
-      "reviewed": "2026-11-14",
-      "source_sha256": "8391c07d3a1ac7a2fbb1103c336db8e8da9860a53975e8e006838d1127aa051b"
+      "reviewed": "2026-12-16",
+      "source_sha256": "5195510657669dba4ea7d47b3870b92fc8a16ece2bab2ef118c51374f917fe0a"
     },
     {
       "translation": "docs/es/guides/see-shape-in-action.md",
       "source": "docs/guides/see-shape-in-action.md",
       "language": "es",
-      "reviewed": "2026-11-18",
-      "source_sha256": "87b73e4ffb33fe718616bc4fa85fd812dbffeb8829af9280b6a1b60ce489bf01"
+      "reviewed": "2026-12-16",
+      "source_sha256": "4baa00288b140fd57778fe8593c7eebb2816c32a3a83bc5e0dedcc4368edfdc7"
     },
     {
       "translation": "docs/es/guides/shape-your-game.md",
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
-      "reviewed": "2026-11-18",
-      "source_sha256": "0be1df1132bdbfe08260a9b4fb23ed595feb1964ea88ec3c5e2a0c84365b62eb"
+      "reviewed": "2026-12-16",
+      "source_sha256": "c51374cf9a7562d86ac0d4c1bb38297cf83117ead77b40f897dd3920cbfdb7c2"
     },
     {
       "translation": "examples/README.es.md",
       "source": "examples/README.md",
       "language": "es",
-      "reviewed": "2026-11-09",
-      "source_sha256": "1ee18901cfb526c341d41b3750ace827f842798ae32ce6d921265d6610190a3e"
+      "reviewed": "2026-12-16",
+      "source_sha256": "eb7e4e95f86afd2d3ce024c2e862027a28b7a5b64435e6ff2541880cc8128d6c"
     },
     {
       "translation": "examples/mun-collect/README.es.md",
       "source": "examples/mun-collect/README.md",
       "language": "es",
-      "reviewed": "2026-10-05",
-      "source_sha256": "136e76a3389dffae9f5fa2c377a15151697063adc505cec48ec99033d41892ea"
+      "reviewed": "2026-12-16",
+      "source_sha256": "d3da0490c11db4dc43618f57873dd65de4f632a956a3bce31c3cb0500e6b1f0f"
     },
     {
       "translation": "examples/shape/README.es.md",
@@ -104,22 +104,22 @@
       "translation": "docs/es/contributor-map.md",
       "source": "docs/contributor-map.md",
       "language": "es",
-      "reviewed": "2026-10-15",
-      "source_sha256": "ff1c3d4c1296a18fe8da00162b154f6467428d78321629cb644d9d8df56b9692"
+      "reviewed": "2026-12-16",
+      "source_sha256": "765e13bf94464ef51c9b22e5b3c9bff80f45f2798eb543099be42603f0f3bc95"
     },
     {
       "translation": "examples/shape/reef-studio/README.es.md",
       "source": "examples/shape/reef-studio/README.md",
       "language": "es",
-      "reviewed": "2026-11-14",
-      "source_sha256": "43d4905133054bf5def96e6396e329204e74062020041ec480e691f3c9993d1c"
+      "reviewed": "2026-12-16",
+      "source_sha256": "3c768b24d175dde6cf446fc585e47ca03b1f3953780c2a823b00f0c7914f3a4c"
     },
     {
       "translation": "docs/es/mun-dev.md",
       "source": "docs/mun-dev.md",
       "language": "es",
-      "reviewed": "2026-11-14",
-      "source_sha256": "749bffd6e4c94f84e8ceca488f5ef0224449d0fadb760ee4a8e24f9c7506e57f"
+      "reviewed": "2026-12-16",
+      "source_sha256": "d6bd0c94d2be45f54dd6bdf777ddd400d97338bdcbc46bb3f4950cb2c4f9a095"
     }
   ]
 }

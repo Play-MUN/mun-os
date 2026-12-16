@@ -1,0 +1,3 @@
+# Debian packages mun-displayd needs at run time, mirrored in
+# os/mkosi/mkosi.conf (image); tests/test_os.py checks that the two agree.
+python3

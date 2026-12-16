@@ -54,24 +54,135 @@ Window {
 
     readonly property string cardDetail: {
         switch (cardMode) {
-        case "valid": return CardClient.info.title || "Game Card"
+        case "valid": return CardClient.info.title || I18n.t("Game", "Juego")
         case "invalid": return I18n.t("Not valid", "No válida")
         case "reading": return I18n.t("Reading…", "Leyendo…")
         case "released": return I18n.t("Remove it", "Retírala")
         case "offline": return I18n.t("No reader", "Sin lector")
         }
-        return orbital ? I18n.t("Insert a disk", "Inserta un disco") : I18n.t("Empty", "Vacía")
+        return orbital ? I18n.t("Insert a card", "Inserta una tarjeta") : I18n.t("Empty", "Vacía")
     }
     readonly property string slotText: {
         switch (cardMode) {
-        case "valid": return CardClient.info.title || "Game Card"
+        case "valid": return CardClient.info.title || I18n.t("Game", "Juego")
         case "invalid": return I18n.t("Card not valid", "Tarjeta no válida")
         case "reading": return I18n.t("Reading the card…", "Leyendo la tarjeta…")
         case "released": return I18n.t("Remove the card", "Retira la tarjeta")
         case "offline": return I18n.t("Reader unavailable", "Lector no disponible")
         }
+        // A console with a library has no slot to speak of when nothing is
+        // in the reader: it says what it has to play.
+        if (hasLibrary) {
+            const count = libraryGames
+            return count === 0 ? I18n.t("No games", "Sin juegos")
+                 : count === 1 ? I18n.t("1 game", "1 juego") : I18n.t(count + " games", count + " juegos")
+        }
         return I18n.t("Slot empty", "Ranura vacía")
     }
+    // The games of the library, one for each edition, as its list shows them.
+    readonly property int libraryGames: {
+        const seen = {}
+        const packages = CardClient.library
+        for (let i = 0; i < packages.length; ++i)
+            if (packages[i].state === "valid" && packages[i].kind === "game")
+                seen[packages[i].edition] = true
+        return Object.keys(seen).length
+    }
+    // ------------------------------------------------------------ the library
+
+    // A console with a library (docs/library.md) has Games first on Home:
+    // its packages, and, once one is chosen, that game as the active card.
+    readonly property bool hasLibrary: CardClient.libraryAvailable
+    // The active card is a game chosen from the library, not a medium.
+    readonly property bool fromLibrary: cardMode !== "absent" && cardMode !== "offline" && !!CardClient.card.library
+    // The entry whose panel is the active card's: Games on a console with a
+    // library, where it takes MUN Disk's place on Home and a medium in the
+    // reader is one more game of it; the card's own entry otherwise.
+    readonly property string gameEntry: hasLibrary ? "library" : "card"
+    // The package last chosen, so coming back to the list finds it in focus.
+    property string libraryKey: ""
+    // A game was just chosen: when its options come they take the focus on
+    // the first, Play, wherever the focus stood in the list.
+    property bool landOnPlay: false
+    // Back from a game to the list: the focus returns to that game's row,
+    // once. The list is built again at every move (its cover follows the
+    // focus), and a row restored at each of those held the focus on the
+    // last game chosen: no other game could be reached.
+    property bool returnToRow: false
+    // The list's cover: that of the row in focus. Apart from the panel,
+    // which is what the rows come from.
+    readonly property string listCover: level === 2 && focusedEntry.key === "library" && !fromLibrary
+                                        && selectedOption && selectedOption.cover ? selectedOption.cover : ""
+    // A game left for the list is not a medium taken out: no eject sound.
+    property bool leavingGame: false
+    function libraryCover(key) {
+        const packages = CardClient.library
+        for (let i = 0; i < packages.length; ++i)
+            if (packages[i].key === key)
+                return packages[i].cover || ""
+        return ""
+    }
+    // `edition`: the edition the row showed. It goes with the choice, so
+    // that a file the library re-read between the row being drawn and the
+    // press is not opened as something the player did not see.
+    function selectGame(key, edition) {
+        if (LaunchClient.selectPending || !LaunchClient.available)
+            return
+        feedback = ""
+        libraryKey = key
+        landOnPlay = true
+        LaunchClient.select(key, edition || "")
+    }
+    // The file chosen is no longer the game that was listed (the card
+    // service found another edition as it opened it, and opened nothing):
+    // the player is told what it is now and asked before it is opened.
+    readonly property bool editionChanged: fromLibrary && cardMode === "invalid" && CardClient.error.code === "edition_changed"
+    onEditionChangedChanged: {
+        if (editionChanged && !modal)
+            openModal(panels.editionChanged())
+    }
+    function openChangedGame() {
+        const key = CardClient.card.library.key, edition = CardClient.error.detail
+        modal = null
+        libraryKey = key
+        landOnPlay = true
+        LaunchClient.select(key, edition)
+    }
+    function declineChangedGame() {
+        modal = null
+        leaveGame()
+    }
+    // Back from a chosen game to the list: the game stops being the card.
+    function leaveGame() {
+        if (!fromLibrary || LaunchClient.state !== "idle" || LaunchClient.releasePending)
+            return
+        libraryKey = CardClient.card.library.key
+        returnToRow = true
+        leavingGame = true
+        LaunchClient.release(CardClient.card.serial, CardClient.card.insertion)
+    }
+    // A start with a chosen game already there (back from playing it) is in
+    // its world, where the player left; the first press of Back returns to
+    // the list.
+    onFromLibraryChanged: {
+        const index = mainEntries.findIndex(e => e.key === "library")
+        if (fromLibrary && index >= 0 && level === 0 && !inSettings) {
+            mainIndex = index
+            previousLevel = 0
+            level = 2
+            optionIndex = firstSelectable(0, 1)
+        }
+    }
+    Connections {
+        target: LaunchClient
+        function onSelectFinished(ok, code, message) {
+            if (!ok) {
+                window.feedback = I18n.launchError({ code: code }, true)
+                window.sound("error")
+            }
+        }
+    }
+
     readonly property bool online: SystemInfo.wiredConnected || SystemInfo.wifiConnected
     readonly property string networkText: SystemInfo.wiredConnected ? I18n.t("Ethernet", "Cable")
         : SystemInfo.wifiConnected ? "Wi-Fi" : I18n.t("Offline", "Sin conexión")
@@ -179,7 +290,7 @@ Window {
     // Play in focus (MUN Disk's options, on Play), and leaving it, for the
     // motion's reactions; Play pressed is its launch.
     readonly property bool playFocused: Shape.phase === "present" && level === 2 && previousLevel === 0
-                                        && focusedEntry.key === "card" && !!selectedOption && selectedOption.sound === "launch"
+                                        && focusedEntry.key === gameEntry && !!selectedOption && selectedOption.sound === "launch"
     onPlayFocusedChanged: motionScene.event(playFocused ? "focus.play" : "focus.away")
     // A refused launch (onLaunchRejected, below) gives back what it changed.
     // Starting may drop for a moment as the launcher accepts (its answer
@@ -254,6 +365,9 @@ Window {
     property int settingsIndex: 0
     property int optionIndex: 0
     property var modal: null
+    // The keyboard on screen (KeyboardLayer), for the behaviour harness's
+    // probe: whether it is shown, its title and how much was typed.
+    readonly property alias keyboardLayer: keyboard
     property int modalIndex: 0
     // A line of feedback under the options (a refused launch, a failed save);
     // cleared when the focus moves.
@@ -262,10 +376,18 @@ Window {
     // four dots, at each move on the menus.
     property real dial: 0
 
-    readonly property var mainEntries: [
-        // The orbital design calls the first two entries MUN Disk and
-        // Universe; the previous design keeps Game Card and My games.
-        { key: "card", label: orbital ? "MUN Disk" : "Game Card", detail: cardDetail, icon: "disk" },
+    readonly property var mainEntries: (hasLibrary
+        ? [{ key: "library", label: I18n.t("Games", "Juegos"), detail: libraryDetail, icon: "disk" }]
+          .concat(homeEntries.filter(e => e.key !== "card"))
+        : homeEntries)
+    // The game in hand, or what a medium in the reader is doing.
+    readonly property string libraryDetail: fromLibrary ? (CardClient.info.title || "")
+        : cardMode !== "absent" && cardMode !== "offline" ? cardDetail : ""
+    readonly property int settingsEntryIndex: mainEntries.findIndex(e => e.key === "settings")
+    readonly property var homeEntries: [
+        // The card in the reader, then what is at hand: Universe in the
+        // orbital design, My games in the previous one.
+        { key: "card", label: I18n.t("Card", "Tarjeta"), detail: cardDetail, icon: "disk" },
         { key: "games", label: orbital ? I18n.t("Universe", "Universo") : I18n.t("My games", "Mis juegos"), icon: "universe" },
         { key: "settings", label: I18n.t("Settings", "Configuración"), icon: "settings" },
         { key: "power", label: I18n.t("Turn off", "Apagar"), icon: "power" }
@@ -276,6 +398,7 @@ Window {
         { key: "appearance", label: I18n.t("Appearance and accessibility", "Apariencia y accesibilidad"), icon: "appearance" },
         { key: "language", label: I18n.t("Language and time", "Idioma y hora"), icon: "language" },
         { key: "network", label: I18n.t("Network", "Red"), icon: "network" },
+        { key: "controllers", label: I18n.t("Controllers", "Mandos"), icon: "controllers" },
         { key: "system", label: I18n.t("System", "Sistema"), icon: "system" }
     ]
     readonly property bool inSettings: level === 1 || (level === 2 && previousLevel === 1)
@@ -313,6 +436,10 @@ Window {
     }
 
     function move(step) {
+        if (keyboard.shown) {
+            keyboard.moveRow(step)
+            return
+        }
         if (modal) {
             const count = modal.actions.length
             modalIndex = (modalIndex + step + count) % count
@@ -338,6 +465,10 @@ Window {
     // Left and Right choose: a dialog's answer, or a choice's value. Going in
     // and back out are Accept and Back alone (A and B on a controller).
     function side(step) {
+        if (keyboard.shown) {
+            keyboard.moveUnit(step)
+            return
+        }
         if (modal) {
             move(step)
             return
@@ -362,6 +493,10 @@ Window {
     }
 
     function enter() {
+        if (keyboard.shown) {
+            keyboard.press()
+            return
+        }
         if (modal) {
             enterSound(modal.actions[modalIndex])
             modal.actions[modalIndex].run()
@@ -382,7 +517,11 @@ Window {
             optionIndex = firstSelectable(0, 1)
         } else if (level === 2) {
             const option = options[optionIndex]
-            if (option && option.kind === "choice") {
+            if (option && option.kind === "choice" && option.accept) {
+                // A choice that is part of a draft: A sets the draft.
+                if (option.accept())
+                    sound(option.acceptSound || "enter")
+            } else if (option && option.kind === "choice") {
                 change(option, 1)
             } else if (option && option.run) {
                 enterSound(option)
@@ -418,6 +557,10 @@ Window {
     }
 
     function back() {
+        if (keyboard.shown) {
+            keyboard.back()
+            return
+        }
         if (modal) {
             sound("back")
             const dismiss = modal.dismiss || closeModal
@@ -425,30 +568,80 @@ Window {
             return
         }
         feedback = ""
-        if (level === 2) {
+        if (level === 2 && inSettings && zonePicker !== "") {
+            // Out of a region to the regions, out of the regions to the section.
+            sound("back")
+            focusKeyOnce = zonePicker === "regions" ? "zone" : zonePicker
+            zonePicker = zonePicker === "regions" ? "" : "regions"
+        } else if (level === 2 && inSettings && controllerPicker !== "") {
+            // Out of the controllers found, to the section, on Find controllers.
+            sound("back")
+            focusKeyOnce = "find"
+            controllerPicker = ""
+        } else if (level === 2 && inSettings && networkPicker !== "") {
+            // Out of a list of networks, to the section, on what opened it.
+            sound("back")
+            focusKeyOnce = networkPicker
+            networkPicker = ""
+        } else if (level === 2 && watchingTime && timeDraftEdited && !TimeControl.automatic) {
+            // A time changed and not set: set it, or leave it.
+            sound("back")
+            askUnsavedTime()
+        } else if (level === 2 && focusedEntry.key === "library" && fromLibrary) {
+            // Out of the game's world, back to the list of games.
+            sound("back")
+            leaveGame()
+        } else if (level === 2) {
             sound("back")
             level = previousLevel
         } else if (level === 1) {
             sound("back")
             level = 0
-            mainIndex = 2
+            mainIndex = settingsEntryIndex
         }
     }
 
     // A panel that loses its options (the card left) takes the focus back
     // to its arc; one whose options changed keeps it on an option.
-    onPanelChanged: {
+    // Placed once the panel has settled, not in its own change: a card that
+    // leaves or a game chosen rebuilds the panel several times in a row as
+    // the properties it reads follow one another, and in the change handler
+    // `options` and `fromLibrary` can still be the previous panel's. Read
+    // there, a list of two games could look empty for an instant and send
+    // the focus back to Home. Qt.callLater runs it once, after them.
+    onPanelChanged: Qt.callLater(settleFocus)
+    function settleFocus() {
         if (level !== 2)
             return
-        if (options.length === 0)
-            level = previousLevel
-        else if (optionIndex >= options.length || options[optionIndex].kind === "head")
+        if (focusKeyOnce !== "") {
+            const keyed = options.findIndex(o => o.key === focusKeyOnce)
+            focusKeyOnce = ""
+            if (keyed >= 0) {
+                optionIndex = keyed
+                return
+            }
+        }
+        if (options.length === 0) {
+            // Games keeps the focus while the game chosen is being opened
+            // (a moment with nothing to choose): it lands on Play.
+            if (!(focusedEntry.key === "library" && (fromLibrary || LaunchClient.selectPending)))
+                level = previousLevel
+        } else if (focusedEntry.key === "library" && fromLibrary && (landOnPlay || !options[optionIndex])) {
+            landOnPlay = false
+            optionIndex = firstSelectable(0, 1)
+        } else if (focusedEntry.key === "library" && !fromLibrary && returnToRow) {
+            returnToRow = false
+            const row = options.findIndex(o => o.key === libraryKey)
+            optionIndex = row >= 0 ? row : firstSelectable(Math.min(optionIndex, options.length - 1), 1)
+        } else if (optionIndex >= options.length || options[optionIndex].kind === "head")
             optionIndex = firstSelectable(Math.min(optionIndex, options.length - 1), 1)
     }
     // The card's options are for the card that was there.
     onCardModeChanged: {
         wake()
-        if (level === 2 && previousLevel === 0)
+        // Games keeps the focus through a choice: its list becomes the game
+        // chosen, and that game the list again.
+        if (level === 2 && previousLevel === 0 && focusedEntry.key !== "library")
             level = 0
     }
 
@@ -503,7 +696,7 @@ Window {
         if (!cardReady || !LaunchClient.available || LaunchClient.state !== "idle" || LaunchClient.releasePending)
             return
         feedback = ""
-        LaunchClient.release(CardClient.card.serial)
+        LaunchClient.release(CardClient.card.serial, CardClient.card.insertion)
     }
     // A resolution is chosen in a dialog; the shell restarts in it and asks,
     // for trialLength seconds, whether to keep it (ShellSettings).
@@ -515,6 +708,278 @@ Window {
         if (mode === ShellSettings.activeResolution && !ShellSettings.resolutionOnTrial)
             return
         ShellSettings.changeResolution(mode)
+    }
+    // ------------------------------------------------------------ the clock
+
+    // Language and time's zone list: "" (the section), "regions", or a region.
+    property string zonePicker: ""
+    // An option to put the focus on once, by its key, when the list it is in
+    // comes (a zone list opened, or the section back from one).
+    property string focusKeyOnce: ""
+    // The time being set by hand: a draft, applied as one. Left and Right
+    // change its fields on screen at once; A sets it; Back with a change not
+    // set asks whether to set it. Until a field is changed the draft follows
+    // the clock, so A never sets back a time read minutes ago.
+    property var timeDraft: draftFromNow()
+    property bool timeDraftEdited: false
+    function draftFromNow() {
+        const now = new Date()
+        return { year: Math.max(2025, Math.min(2040, now.getFullYear())), month: now.getMonth() + 1, day: now.getDate(),
+                 hour: now.getHours(), minute: now.getMinutes() }
+    }
+    function resetTimeDraft() {
+        timeDraft = draftFromNow()
+        timeDraftEdited = false
+    }
+    // The status line's clock ticked: an untouched draft shows the time.
+    function followClock() {
+        if (!watchingTime || TimeControl.automatic || timeDraftEdited)
+            return
+        const now = draftFromNow()
+        if (["year", "month", "day", "hour", "minute"].some(f => now[f] !== timeDraft[f]))
+            timeDraft = now
+    }
+    function draftTime(field, value) {
+        const draft = Object.assign({}, timeDraft)
+        draft[field] = value
+        timeDraft = draft
+        timeDraftEdited = true
+    }
+    function applyTime() {
+        const d = timeDraft
+        const inMonth = new Date(d.year, d.month, 0).getDate()
+        const pad = n => (n < 10 ? "0" : "") + n
+        TimeControl.setTime(d.year + "-" + pad(d.month) + "-" + pad(Math.min(d.day, inMonth)) + "T" + pad(d.hour) + ":" + pad(d.minute))
+    }
+    // A on a field of the time: sets the draft, when a field was changed.
+    // Returns whether it did (its sound plays only then).
+    function saveTime() {
+        if (!timeDraftEdited || TimeControl.busy)
+            return false
+        applyTime()
+        return true
+    }
+    // Back from Language and time with a change not set.
+    function askUnsavedTime() { openModal(panels.unsavedTime()) }
+    function leaveTime(save) {
+        if (save)
+            applyTime()
+        else
+            resetTimeDraft()
+        closeModal()
+        level = previousLevel
+    }
+    function setAutomaticTime(on) {
+        resetTimeDraft()
+        TimeControl.setAutomatic(on)
+    }
+    function openZones() {
+        focusKeyOnce = TimeControl.zone === "UTC" ? "UTC" : TimeControl.zone.split("/")[0]
+        zonePicker = "regions"
+    }
+    function openZoneRegion(region) {
+        focusKeyOnce = TimeControl.zone
+        zonePicker = region
+    }
+    function chooseZone(zone) {
+        if (zone === TimeControl.zone) {
+            focusKeyOnce = "zone"
+            zonePicker = ""
+            return
+        }
+        TimeControl.setZone(zone)
+    }
+    // ------------------------------------------------------------ the network
+
+    // Network's lists: "" (the section), "networks" (what a scan found) or
+    // "saved" (the networks chosen). Their keys are the options that open
+    // them, so Back lands there.
+    property string networkPicker: ""
+    // The network being joined, while it is: {ssid, name, security}.
+    property var joining: null
+    // Network is shown: the Wi-Fi's state is read as it opens and as a link
+    // comes or goes.
+    readonly property bool watchingNetwork: inSettings && level >= 1 && settingsEntries[settingsIndex].key === "network"
+    onWatchingNetworkChanged: {
+        if (watchingNetwork)
+            NetworkControl.refresh()
+        else
+            networkPicker = ""
+    }
+    Connections {
+        target: SystemInfo
+        function onNetworkChanged() {
+            if (window.watchingNetwork)
+                NetworkControl.refresh()
+        }
+    }
+    function openNetworks() {
+        focusKeyOnce = NetworkControl.ssid
+        networkPicker = "networks"
+        NetworkControl.scan()
+    }
+    function openSaved() { networkPicker = "saved" }
+    // A network the scan found, chosen: joined at once when it needs no
+    // passphrase (open, or chosen before), else its passphrase is asked.
+    function chooseNetwork(network) {
+        if (network.security === "enterprise" || network.security === "wep") {
+            openModal(panels.networkUnsupported())
+            return
+        }
+        if (network.saved || network.security === "open" || network.security === "owe")
+            joinNetwork(network, "")
+        else
+            askPassphrase(network)
+    }
+    function askPassphrase(network) {
+        closeModal()
+        keyboard.open(panels.passphrase(network))
+    }
+    function joinNetwork(network, passphrase) {
+        joining = { ssid: network.ssid, name: network.name, security: network.security, saved: network.saved }
+        NetworkControl.join(network.ssid, passphrase)
+    }
+    function askForget(network) { openModal(panels.forgetNetwork(network)) }
+    function setInternet(on) { NetworkControl.setInternet(on) }
+    Connections {
+        target: NetworkControl
+        function onFinished(ok, what, code) {
+            if (what === "join") {
+                const network = window.joining
+                window.joining = null
+                window.sound(ok ? "success" : "error")
+                window.openModal(ok ? panels.joined(network) : panels.notJoined(network, code))
+                if (window.networkPicker === "networks")
+                    NetworkControl.scan()
+            } else if (what === "forget") {
+                window.closeModal()
+                if (!ok) {
+                    window.feedback = I18n.t("The console could not forget the network.", "La consola no pudo olvidar la red.")
+                    window.sound("error")
+                } else if (NetworkControl.saved.length <= 1 && window.networkPicker === "saved") {
+                    window.focusKeyOnce = "networks"
+                    window.networkPicker = ""
+                }
+            } else if (what === "wifi" && !ok) {
+                window.feedback = I18n.t("The console could not change its Wi-Fi.", "La consola no pudo cambiar su Wi-Fi.")
+                window.sound("error")
+            } else if (what === "internet" && !ok) {
+                window.feedback = I18n.t("The console could not change its internet connection.",
+                                         "La consola no pudo cambiar su conexión a internet.")
+                window.sound("error")
+            }
+        }
+    }
+
+    // ------------------------------------------------------- the controllers
+
+    // Controllers' list: "" (the section) or "found" (what a scan found).
+    property string controllerPicker: ""
+    // The controller being paired, while it is: {address, name}.
+    property var pairing: null
+    // Controllers is shown: the controllers paired are read as it opens and
+    // every few seconds, since a paired controller connects as it wakes.
+    readonly property bool watchingControllers: inSettings && level >= 1 && settingsEntries[settingsIndex].key === "controllers"
+    onWatchingControllersChanged: {
+        if (watchingControllers)
+            BluetoothControl.refresh()
+        else
+            controllerPicker = ""
+    }
+    Timer {
+        interval: 5000
+        repeat: true
+        running: window.watchingControllers && !BluetoothControl.scanning
+        onTriggered: BluetoothControl.refresh()
+    }
+    function openControllers() {
+        controllerPicker = "found"
+        BluetoothControl.scan()
+    }
+    function pairController(device) {
+        pairing = { address: device.address, name: device.name }
+        BluetoothControl.pair(device.address)
+    }
+    function askForgetController(device) { openModal(panels.forgetController(device)) }
+    Connections {
+        target: BluetoothControl
+        function onFinished(ok, what, code, name) {
+            if (what === "pair") {
+                const device = window.pairing || { address: "", name: name }
+                window.pairing = null
+                window.sound(ok ? "success" : "error")
+                window.openModal(ok ? panels.paired(name || device.name) : panels.notPaired(device.name, code))
+                if (ok) {
+                    window.focusKeyOnce = "find"
+                    window.controllerPicker = ""
+                }
+            } else if (what === "forget") {
+                window.closeModal()
+                if (!ok) {
+                    window.feedback = I18n.t("The console could not forget the controller.", "La consola no pudo olvidar el mando.")
+                    window.sound("error")
+                }
+            } else if ((what === "disconnect" || what === "connect") && !ok) {
+                window.feedback = what === "disconnect"
+                    ? I18n.t("The console could not disconnect the controller.", "La consola no pudo desconectar el mando.")
+                    : I18n.t("The console could not connect the controller.", "La consola no pudo conectar el mando.")
+                window.sound("error")
+            }
+        }
+    }
+
+    // Language and time is shown: its clock is read every few seconds.
+    readonly property bool watchingTime: inSettings && level >= 1 && settingsEntries[settingsIndex].key === "language"
+    // Into the section's options (from the sections' list), the time by hand
+    // starts from now: the clock went on while the player was elsewhere.
+    onLevelChanged: {
+        if (level === 2 && watchingTime && zonePicker === "" && !TimeControl.automatic)
+            resetTimeDraft()
+    }
+    onWatchingTimeChanged: {
+        TimeControl.setWatching(watchingTime)
+        if (!watchingTime)
+            zonePicker = ""
+        else if (!TimeControl.automatic)
+            resetTimeDraft()
+    }
+    Connections {
+        target: status
+        function onNowChanged() { window.followClock() }
+    }
+    Connections {
+        target: TimeControl
+        function onZoneApplied() {
+            // The engine's idea of local time, and the status line's clock;
+            // the time by hand starts again from now, in the new zone.
+            Date.timeZoneUpdated()
+            status.now = new Date()
+            if (!TimeControl.automatic)
+                window.resetTimeDraft()
+        }
+        function onFinished(ok, what) {
+            if (!ok) {
+                window.feedback = I18n.t("The console could not change its clock.", "La consola no pudo cambiar su reloj.")
+                window.sound("error")
+                return
+            }
+            if (what === "zone") {
+                window.focusKeyOnce = "zone"
+                window.zonePicker = ""
+            } else if (what === "time") {
+                status.now = new Date()
+                window.resetTimeDraft()
+            }
+        }
+    }
+
+    // A refresh rate at the size in use, likewise in a dialog and on trial.
+    function askRate() { openModal(panels.refreshRate()) }
+    function changeRate(rate) {
+        modal = null
+        if (rate === ShellSettings.activeRate && !ShellSettings.resolutionOnTrial)
+            return
+        ShellSettings.changeRate(rate)
     }
     // The colour range, likewise in a dialog; no trial, since every range
     // shows a picture.
@@ -551,7 +1016,7 @@ Window {
     // built for its entry before its options take the focus.
     function resumeSettings(where) {
         const key = where === "reset" ? "system" : "display"
-        mainIndex = 2
+        mainIndex = settingsEntryIndex
         settingsIndex = Math.max(0, settingsEntries.findIndex(e => e.key === key))
         level = 1
         previousLevel = 1
@@ -622,7 +1087,7 @@ Window {
         function onLaunchRejected(code, message) {
             motionScene.event("launch.refused")
             window.sound("error")
-            window.feedback = I18n.launchError({ code: code, message: message })
+            window.feedback = I18n.launchError({ code: code }, window.fromLibrary)
         }
         // Accepted, then it ended before the game started (the result says
         // why): what the launch changed in the motion goes back as well, and
@@ -631,11 +1096,14 @@ Window {
             motionScene.event("launch.refused")
         }
         function onReleaseFinished(ok, code, message) {
+            const left = window.leavingGame
+            window.leavingGame = false
             if (ok) {
-                window.sound("eject")
+                if (!left)
+                    window.sound("eject")
             } else {
                 window.sound("warning")
-                window.feedback = I18n.launchError({ code: code, message: message })
+                window.feedback = I18n.launchError({ code: code }, window.fromLibrary)
             }
         }
         function onHasUnacknowledgedResultChanged() { window.showResult() }
@@ -689,9 +1157,10 @@ Window {
         running: ShellSettings.autoPowerOffHours > 0 && window.powered && !window.starting
         onTriggered: window.powerOff()
     }
-    // A key pressed (`repeated`: held down), as the canvas receives it;
-    // false for a key the console does not use.
-    function key(code, repeated) {
+    // A key pressed (`repeated`: held down; `text`: what a keyboard typed,
+    // none from a controller), as the canvas receives it; false for a key
+    // the console does not use.
+    function key(code, repeated, text) {
         FrameWatch.keyPressed()
         if (code === wakeKey)
             return true
@@ -709,6 +1178,8 @@ Window {
         }
         if (!interactive || starting)
             return true
+        if (keyboard.shown)
+            return keyboard.handle(code, text)
         switch (code) {
         case Qt.Key_Up: move(-1); break
         case Qt.Key_Down: move(1); break
@@ -780,7 +1251,7 @@ Window {
             }
         }
 
-        Keys.onPressed: (event) => { event.accepted = window.key(event.key, event.isAutoRepeat) }
+        Keys.onPressed: (event) => { event.accepted = window.key(event.key, event.isAutoRepeat, event.text) }
         Keys.onReleased: (event) => {
             if (!event.isAutoRepeat)
                 window.keyReleased(event.key)
@@ -1001,7 +1472,8 @@ Window {
                 orbitalFocus: window.sectionLight
                 content: window.panel
                 // The game's panel: the Game Card entry's, on the main arc.
-                dressed: window.focusedEntry.key === "card" && !window.inSettings
+                dressed: window.focusedEntry.key === window.gameEntry && !window.inSettings
+                cover: window.listCover
                 // Over a game's world or its motion, on a plate.
                 overWorld: (world.drawn || motionScene.visible) && !window.inSettings
                 selected: window.level === 2 ? window.optionIndex : -1
@@ -1099,7 +1571,7 @@ Window {
                 cssLineHeight: 1.5
                 color: Theme.dim
                 text: I18n.t("Starting ", "Iniciando ") + (CardClient.info.title || I18n.t("the game", "el juego")) + "…\n"
-                      + (LaunchClient.state === "preparing" ? I18n.t("Preparing the game from the Game Card.", "Preparando el juego desde la Game Card.")
+                      + (LaunchClient.state === "preparing" ? I18n.t("Preparing the game.", "Preparando el juego.")
                                                             : I18n.t("The game takes over the screen.", "El juego toma la pantalla."))
             }
         }
@@ -1116,6 +1588,12 @@ Window {
                     window.modal.actions[index].run()
                 }
             }
+        }
+
+        // Text the console asks for (a Wi-Fi passphrase), over a dialog.
+        KeyboardLayer {
+            id: keyboard
+            onSound: (name) => window.sound(name)
         }
 
         BootLayer {

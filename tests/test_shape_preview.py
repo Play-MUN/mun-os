@@ -482,7 +482,7 @@ class PreviewTests(unittest.TestCase):
                 before = fingerprint(path)
                 console = Console()
                 preview = self.preview()
-                self.run_with(console, lambda: preview.run(threading.Event(), watch=False, follow=False))
+                self.run_with(console, lambda p=preview: p.run(threading.Event(), watch=False, follow=False))
                 self.run_with(console, preview.finish)
                 self.assertEqual(console.visible(), [], "nothing inserted, nothing taken out")
                 self.assertEqual(fingerprint(path), before, "same bytes, same file")

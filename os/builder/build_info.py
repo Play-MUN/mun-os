@@ -144,6 +144,11 @@ def main(argv: list) -> int:
     for recipe in recipes:
         if recipe["name"] in games:
             games[recipe["name"]]["recipe"] = recipe
+    # The start-up's sound, when the build was given one: not part of the
+    # source, so its digest says which one the image carries.
+    startup_file = out / "startup-sound.json"
+    startup_sound = json.loads(startup_file.read_text()) if startup_file.is_file() \
+        else "not in this image: built without one, the console starts with no intro"
 
     # A release is one commit: a tree with uncommitted changes can be built
     # for development, never recorded as a release.
@@ -194,6 +199,7 @@ def main(argv: list) -> int:
             "packages": initrd_packages,
         },
         "games": games,
+        "startup_sound": startup_sound,
         "shape": shape_record(),
         "artifacts": {
             Path(args.image).name: {"sha256": sha256(Path(args.image)), "size": Path(args.image).stat().st_size},

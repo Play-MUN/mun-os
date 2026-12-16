@@ -46,7 +46,7 @@
       },
       {
         "sprite": "world/bubble.png",
-        "count": 40,
+        "count": 28,
         "path": "rise",
         "speed": 36,
         "band": [
@@ -61,7 +61,7 @@
         "texture": "world/rays.png",
         "blend": "screen",
         "motion": "sway",
-        "opacity": 0.55
+        "opacity": 0.4
       },
       {
         "texture": "world/caustics.png",

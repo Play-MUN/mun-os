@@ -30,6 +30,9 @@ if [ "$SID" != "--restore-only" ]; then
 fi
 
 if ! systemctl list-units --plain --no-legend --state=active 'mun-game-*' | grep -q mun-game-; then
+    # No launcher is left to release the game clocks. A failed stop must
+    # still give Home a chance to return before the cleanup unit times out.
+    timeout 5 systemctl stop mun-performance.service || status=1
     systemctl start --no-block mun-shell.service || status=1
 fi
 exit "$status"

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,63 @@ class StagingTests(unittest.TestCase):
             for group in ("video", "input", "render", "audio"):
                 self.assertIn(f"g {group} -", users)
             self.assertNotIn("m mun-game", users)
+
+    def test_installed_services_load_their_private_modules_without_a_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            for name in ("cardd", "launchd"):
+                src = ROOT / "services" / ("mun-" + name)
+                package = [ROOT / "tools/mun-card/mun_card"] if name == "cardd" else []
+                self.stage(src / "deploy/stage.sh", src, *package, dest)
+                script = dest / "opt/mun" / name / (name + ".py")
+                result = subprocess.run([sys.executable, "-E", "-s", "-B", str(script), "--help"],
+                                        cwd=tmp, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("usage:", result.stdout)
+
+    def test_every_module_of_a_service_is_installed_and_in_its_record(self):
+        # A module beside the service that the staging script does not name
+        # would be missing from the console, or changed without its record
+        # saying so. Asked of the script by running it, not by reading it.
+        for name in ("cardd", "launchd"):
+            src = ROOT / "services" / ("mun-" + name)
+            package = [ROOT / "tools/mun-card/mun_card"] if name == "cardd" else []
+            modules = sorted(path.name for path in src.glob("*.py"))
+            self.assertIn(name + ".py", modules)
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                copy = tmp / src.name
+                shutil.copytree(src, copy, ignore=shutil.ignore_patterns("__pycache__"))
+
+                def record(dest, copy=copy, package=package, name=name):
+                    self.stage(copy / "deploy/stage.sh", copy, *package, dest)
+                    return (dest / "opt/mun" / name / "BUILD-INFO").read_text()
+                unchanged = record(tmp / "first")
+                for module in modules:
+                    with self.subTest(service=name, module=module):
+                        installed = tmp / "first/opt/mun" / name / module
+                        self.assertTrue(installed.is_file(), "not installed")
+                        self.assertEqual(installed.read_bytes(), (src / module).read_bytes())
+                        original = (copy / module).read_bytes()
+                        (copy / module).write_bytes(original + b"# changed\n")
+                        self.assertNotEqual(record(tmp / ("after-" + module)), unchanged, "a change of it leaves the record as it was")
+                        (copy / module).write_bytes(original)
+
+    def test_a_service_module_never_imports_its_service(self):
+        # The service imports its modules, not the other way round: a module
+        # that reached back would bring the whole service with it.
+        import ast
+        for name in ("cardd", "launchd"):
+            for path in sorted((ROOT / "services" / ("mun-" + name)).glob("*.py")):
+                if path.stem == name:
+                    continue
+                imported = set()
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                    if isinstance(node, ast.Import):
+                        imported.update(alias.name.split(".")[0] for alias in node.names)
+                    elif isinstance(node, ast.ImportFrom) and node.module:
+                        imported.add(node.module.split(".")[0])
+                self.assertNotIn(name, imported, path.name)
 
     def test_the_same_sources_give_the_same_staged_record(self):
         records = []

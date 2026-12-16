@@ -2,15 +2,14 @@
 
 **English** · [Español](../es/guides/see-shape-in-action.md)
 
-How a Game Card that carries MUN Shape is laid out, whatever the game, and
+How a card that carries MUN Shape is laid out, whatever the game, and
 how to watch a console take that game's identity: start a console with no
-card, put the card in, play, come back, eject, turn off. To make a package
+card, put the card in, open its pre-screen, play, come back, eject, power
+off. To make a package
 of your own, follow [dress the console in your game](shape-your-game.md);
 the rules are in [MUN Shape](../shape.md).
 
-| MUN Collect, without a package | The same card with the `sea` sample |
-| --- | --- |
-| ![Home with the MUN Collect Game Card, in MUN's own look](../images/home-collect.en.jpg) | ![The same Home with MUN Collect carrying the sea sample: a world under water, the menus in its colours and the card object showing the sea](../images/home-sea.en.jpg) |
+![MUN Collect's pre-screen dressed in the sea sample: a world under water behind the time, the game's title and its row](../images/opening.en.jpg)
 
 ## What a dressed card holds
 
@@ -29,8 +28,8 @@ content/
   README.txt, assets/ …   the game's own files
   mun-shape/              MUN Shape: what the console reads to dress itself
     shape.json            format "mun-shape/1": palette, card, world, surfaces, transition, sounds
-    card/window.png       the card object's screen
-    world/backdrop.png    the world behind Home …
+    card/window.png       the card's window
+    world/backdrop.png    the world behind the pre-screen …
     world/…               … its layers, sprites and light textures
     sfx/move.wav          the menus' sounds …
     sfx/enter.wav
@@ -71,13 +70,13 @@ do not show MUN Shape. List what you have:
 ./mun dev list        # each build and guest: "shape mun-shape/1" or "shape not recorded"
 ```
 
-v0.1.0-dev.5, and a build from this source, also say that their shell
+v0.1.0-dev.5 and later, and a build from this source, also say that their shell
 plays the draft of Shape motion (`shape mun-shape/1 with motion (draft
 1)`); the previews up to v0.1.0-dev.4 play none and show a package with
 motion in its v1 look
 ([MUN Shape motion](../shape-motion.md#trying-it)).
 
-If none records it, get v0.1.0-dev.5
+If none records it, get v0.1.0-dev.6
 ([getting started](../getting-started.md#3-the-image)) or build one with
 `./mun dev build`
 ([build the image yourself](../getting-started.md#build-the-image-yourself)).
@@ -100,30 +99,31 @@ If none records it, get v0.1.0-dev.5
    ./mun dev vm play card-attach mygame       # .local/gamecards/mygame.img
    ```
 
-   The card is read, the card object takes the package's window, the
-   transition brings the identity in from the object outwards, and the cue
-   plays once. `./mun play --card mygame` instead puts the card in as the
-   console starts: the console finds it there and is dressed at once, with
-   no arrival and no cue, as a console switched on with its card in.
+   The card is read and **Games** lists it. A card in the slot does not
+   dress the console by itself: its identity comes in when its game is
+   entered. `./mun play --card mygame` instead puts the card in as the
+   console starts.
 
-3. **Play** (*MUN Disk* › *Play*; MUN Disk is Home's entry for the card).
-   The game starts at once; nothing waits
-   for an animation.
+3. **Open its pre-screen** (choose it in *Games*). The game has the screen:
+   its world comes in with the package's transition, and its row stands at
+   the foot (*Play*, the options the game declares, *Eject safely*).
 
-4. **Come back.** When the game ends, the identity is already in place: a
-   short fade, no arrival and no cue, even under the *Session ended* dialog.
+4. **Play** (*Play* on its row). The game starts at once; nothing waits for
+   an animation.
 
-5. **Eject safely** (*MUN Disk* › *Eject safely*). The identity stays until
-   the console has released the card, then leaves with its out transition,
-   and "You can remove the Game Card" appears; the window then takes the
-   card out, as a hand would, and the slot is empty. To pull the card out
-   without ejecting instead: `./mun dev vm play card-detach mygame --abrupt`
-   (the virtual slot reports it a few seconds later).
+5. **Come back.** When the game ends, the world is already in place: a short
+   fade, no arrival, even under the *Session ended* dialog.
 
-6. **Turn off** (*Turn off* › *Turn off*).
+6. **Eject safely** (*Eject safely* on its row). The world leaves with its
+   out transition once the console has released the card; the window then
+   takes the card out, as a hand would, and the slot is empty. To pull the
+   card out without ejecting instead: `./mun dev vm play card-detach mygame
+   --abrupt` (the virtual slot reports it a few seconds later).
 
-On the way, try *Settings › Appearance and accessibility*: *MUN Shape*
-(Full, Colours only, Off) and *Reduce motion* (every transition a fade, the
+7. **Power off** (*Power off* on the arc).
+
+On the way, try *Settings › Appearance*: *MUN Shape*
+(Full, Colors only, Off) and *Reduce motion* (every transition a fade, the
 world still); and *Settings › Sound*: *System sounds*, *Game sounds on the
 menus*. Settings and
 dialogs stay MUN's over any world.

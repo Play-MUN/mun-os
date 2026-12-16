@@ -588,20 +588,20 @@ class CommandTests(Fixture):
         builds = self.root / "installed"
         with patch.object(mundev, "BUILDS_ROOT", builds), patch.object(mundev.vm, "CARD_ROOT", self.root / "cards"), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            holder = subprocess.Popen([sys.executable, "-c", (
+            with subprocess.Popen([sys.executable, "-c", (
                 "import fcntl, os, sys, time\n"
                 f"os.makedirs({str(builds)!r}, exist_ok=True)\n"
                 f"fd = os.open({str(builds / '.downloads.lock')!r}, os.O_RDWR | os.O_CREAT)\n"
                 "fcntl.flock(fd, fcntl.LOCK_EX)\n"
                 "print('held', flush=True)\n"
-                "time.sleep(30)\n")], stdout=subprocess.PIPE, text=True)
-            self.addCleanup(holder.kill)
-            self.assertEqual(holder.stdout.readline().strip(), "held")
-            with self.assertRaises(mundev.vm.LabError) as busy:
-                mundev.install(str(source))
-            self.assertIn("busy", str(busy.exception))
-            holder.kill()
-            holder.wait()
+                "time.sleep(30)\n")], stdout=subprocess.PIPE, text=True) as holder:
+                try:
+                    self.assertEqual(holder.stdout.readline().strip(), "held")
+                    with self.assertRaises(mundev.vm.LabError) as busy:
+                        mundev.install(str(source))
+                    self.assertIn("busy", str(busy.exception))
+                finally:
+                    holder.kill()
             self.assertTrue(mundev.install(str(source)).is_dir(), "once the first has finished, the second proceeds")
 
     def card_tool(self, made):

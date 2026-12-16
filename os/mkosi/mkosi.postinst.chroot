@@ -19,9 +19,20 @@ debian_snapshot = "$MUN_SNAPSHOT"
 RELEASE
 
 visudo -cf /etc/sudoers.d/mun-shell
+# Names: programs read /etc/resolv.conf, which points at the resolver's local
+# stub (systemd-resolved, 10-mun.preset). Without it the file is empty and no
+# name resolves: the clock's time client never reached its server (Q6A,
+# 2026-11-29).
+ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+for helper in /usr/local/libexec/mun-network /usr/local/libexec/mun-bluetooth; do
+    python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$helper"
+done
 missing="$(ldd /opt/mun/shell/bin/mun-shell | grep 'not found' || true)"
 [ -z "$missing" ] || { echo "the shell needs libraries the image lacks:" >&2; echo "$missing" >&2; exit 1; }
 python3 -c 'import pyudev' || { echo "the card service cannot import pyudev" >&2; exit 1; }
+# Each service is loaded as its unit loads it, from where it was staged and
+# with the image's Python: a module the staging left out, or one the image
+# cannot import, stops the build here and not the console at its first boot.
 for script in /opt/mun/cardd/cardd.py /opt/mun/launchd/launchd.py; do
-    python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$script"
+    python3 -E -s -B "$script" --help > /dev/null
 done

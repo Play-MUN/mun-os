@@ -67,6 +67,30 @@ class ValidatorTests(unittest.TestCase):
         image.populate(staging, variant)
         return staging
 
+    def test_structured_and_positional_inputs_stage_the_same_card(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            old, new, data = root / "old", root / "new", root / "files"
+            for directory in (old, new, data):
+                directory.mkdir()
+            (data / "scene").write_bytes(b"data")
+            entry = root / "probe"
+            entry.write_bytes(b"\x7fELF sample")
+            cover = root / "picture.png"
+            image.write_cover(cover, 32, 32)
+            image.populate(old, "game-gl", "Probe", entry, data, None, cover, "#112233", "#445566",
+                           None, "earlier", "org.example.probe", "2.0.1")
+            spec = image.CardSpec("game-gl", "Probe", "earlier", "org.example.probe", "2.0.1")
+            image.stage_card(new, spec, image.GameFiles(entry, data),
+                             image.Presentation(cover, "#112233", "#445566"))
+            def files(folder):
+                return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            self.assertEqual(files(new), files(old))
+            manifest = minitoml.loads((new / "neptune.toml").read_text())
+            self.assertEqual(manifest["card"]["id"], "org.example.probe")
+            self.assertEqual(manifest["content"]["access"], "mount")
+            self.assertEqual(manifest["presentation"], {"accent": "#112233", "background": "#445566"})
+
     def test_valid_card(self):
         info = validate_card(DirectorySource(self.staged("valid")))
         self.assertEqual((info.id, info.title, info.version, info.kind), ("mun.testcard", "MUN Test Card", "0.1.0", "test"))
@@ -259,11 +283,17 @@ class ValidatorTests(unittest.TestCase):
         image.populate(staging, "game", "My Collect", game_binary=fake, card_id="org.example.mycollect", version="1.2.0")
         info = validate_card(DirectorySource(staging))
         self.assertEqual((info.id, info.version, info.title), ("org.example.mycollect", "1.2.0", "My Collect"))
-        for field, value, code in (("card_id", "Bad ID", "id_invalid"), ("version", "one", "version_invalid")):
-            (tmp / field).mkdir()
+        for name, field, value, code in (("id", "card_id", "Bad ID", "id_invalid"), ("word", "version", "one", "version_invalid"),
+                                         ("long", "version", "1." + "9" * 63, "version_too_long")):
+            (tmp / name).mkdir()
             with self.assertRaises(CardError) as refused:
-                image.populate(tmp / field, "game", game_binary=fake, **{field: value})
+                image.populate(tmp / name, "game", game_binary=fake, **{field: value})
             self.assertEqual(refused.exception.code, code)
+        # The longest version allowed is written whole, never shortened.
+        longest = "1." + "9" * 62
+        (tmp / "longest").mkdir()
+        image.populate(tmp / "longest", "game", game_binary=fake, version=longest)
+        self.assertEqual(validate_card(DirectorySource(tmp / "longest")).version, longest)
 
     def test_game_gl_content_directory_is_copied_and_declares_mount_access(self):
         tmp = Path(tempfile.mkdtemp(prefix="mun-glc-")); self.addCleanup(shutil.rmtree, tmp, True)
@@ -287,6 +317,84 @@ class ValidatorTests(unittest.TestCase):
         with self.assertRaises(CardError) as ctx:
             validate_card(DirectorySource(bad))
         self.assertEqual(ctx.exception.code, "manifest_field")
+
+    def test_the_games_menu_travels_in_the_manifest_in_its_order(self):
+        # docs/game-cards.md, The game's menu: [menu.ID] tables, at most 4, in the file's order.
+        tmp = Path(tempfile.mkdtemp(prefix="mun-menu-")); self.addCleanup(shutil.rmtree, tmp, True)
+        fake = tmp / "game"; fake.write_bytes(b"\x7fELF fake"); fake.chmod(0o755)
+        plain = tmp / "plain"; plain.mkdir()
+        image.populate(plain, "game-gl", game_binary=fake)
+        self.assertEqual(validate_card(DirectorySource(plain)).menu, [], "no menu: Play alone")
+        staging = tmp / "menu"; staging.mkdir()
+        image.populate(staging, "game-gl", game_binary=fake,
+                       menu=(("gallery", 'Gal "lery"', "gallery"), ("extras", "Extras", None)))
+        info = validate_card(DirectorySource(staging))
+        self.assertEqual(info.menu, [{"id": "gallery", "label": 'Gal "lery"', "icon": "gallery"},
+                                     {"id": "extras", "label": "Extras", "icon": None}])
+        self.assertEqual(info.to_dict()["menu"], info.menu)
+        defects = {
+            "an id of the console's": '[menu.play]\nlabel = "Play"\n',
+            "an id with a capital": '[menu.Gallery]\nlabel = "Gallery"\n',
+            "no label": '[menu.gallery]\nicon = "gallery"\n',
+            "an empty label": '[menu.gallery]\nlabel = " "\n',
+            "a label too long": '[menu.gallery]\nlabel = "' + "g" * 25 + '"\n',
+            "an icon the console lacks": '[menu.gallery]\nlabel = "Gallery"\nicon = "heart"\n',
+            "five options": "".join(f'[menu.o{i}]\nlabel = "O{i}"\n' for i in range(5)),
+            # A key before every table is the manifest's own, not a table's.
+            "a menu key that is not a table": ('menu = "gallery"\n', "first"),
+        }
+        for why, extra in defects.items():
+            broken = tmp / ("bad" + str(abs(hash(why)))); broken.mkdir()
+            image.populate(broken, "game-gl", game_binary=fake)
+            text = (broken / MANIFEST).read_text()
+            (broken / MANIFEST).write_text(extra[0] + text if isinstance(extra, tuple) else text + "\n" + extra)
+            with self.assertRaises(CardError, msg=why) as ctx:
+                validate_card(DirectorySource(broken))
+            self.assertEqual(ctx.exception.code, "manifest_field", why)
+        described = tmp / "test-kind"; described.mkdir()
+        image.populate(described, "valid")
+        (described / MANIFEST).write_text((described / MANIFEST).read_text() + '\n[menu.gallery]\nlabel = "Gallery"\n')
+        with self.assertRaises(CardError) as ctx:
+            validate_card(DirectorySource(described))
+        self.assertEqual(ctx.exception.code, "manifest_field", "only a game offers a menu")
+
+    def test_a_game_declares_the_front_displays_api_and_an_unknown_version_is_not_granted(self):
+        # docs/front-display.md: [front_display] api; only mun-display/1 is known; an unknown version plays as
+        # without the panel, a malformed table or a non-game card is refused.
+        tmp = Path(tempfile.mkdtemp(prefix="mun-front-")); self.addCleanup(shutil.rmtree, tmp, True)
+        fake = tmp / "game"; fake.write_bytes(b"\x7fELF fake"); fake.chmod(0o755)
+        plain = tmp / "plain"; plain.mkdir()
+        image.populate(plain, "game-gl", game_binary=fake)
+        self.assertIsNone(validate_card(DirectorySource(plain)).front_display, "no table: nothing granted")
+        declared = tmp / "declared"; declared.mkdir()
+        image.stage_card(declared, image.CardSpec("game-gl"), image.GameFiles(binary=fake),
+                         image.Presentation(front_display="mun-display/1"))
+        self.assertIn('[front_display]\napi = "mun-display/1"\n', (declared / MANIFEST).read_text())
+        info = validate_card(DirectorySource(declared))
+        self.assertEqual((info.front_display, info.to_dict()["front_display"]), ("mun-display/1", "mun-display/1"))
+        cases = {
+            "a later version": ('[front_display]\napi = "mun-display/2"\n', None),
+            "not a table": (('front_display = "mun-display/1"\n', "first"), "manifest_field"),
+            "no api": ('[front_display]\nversion = 1\n', "manifest_field"),
+            "an api that is not text": ('[front_display]\napi = 1\n', "manifest_field"),
+        }
+        for why, (extra, refused) in cases.items():
+            card = tmp / ("c" + str(abs(hash(why)))); card.mkdir()
+            image.populate(card, "game-gl", game_binary=fake)
+            text = (card / MANIFEST).read_text()
+            (card / MANIFEST).write_text(extra[0] + text if isinstance(extra, tuple) else text + "\n" + extra)
+            if refused is None:
+                self.assertIsNone(validate_card(DirectorySource(card)).front_display, why)
+                continue
+            with self.assertRaises(CardError, msg=why) as ctx:
+                validate_card(DirectorySource(card))
+            self.assertEqual(ctx.exception.code, refused, why)
+        described = tmp / "test-kind"; described.mkdir()
+        image.populate(described, "valid")
+        (described / MANIFEST).write_text((described / MANIFEST).read_text() + '\n[front_display]\napi = "mun-display/1"\n')
+        with self.assertRaises(CardError) as ctx:
+            validate_card(DirectorySource(described))
+        self.assertEqual(ctx.exception.code, "manifest_field", "only a game uses the front display")
 
     def test_presentation_colours_and_a_supplied_cover_travel_in_the_manifest(self):
         tmp = Path(tempfile.mkdtemp(prefix="mun-pres-")); self.addCleanup(shutil.rmtree, tmp, True)
@@ -428,6 +536,40 @@ class DirectorySavesManifestTests(unittest.TestCase):
                              "--saves-directory", ".Sample/save", "--saves-unit", "*.sav", "--saves-max-bytes", "4096"])
         self.assertNotEqual(code, 0)
         self.assertFalse((tmp / "x.img").exists())
+
+
+class MenuOptionTests(unittest.TestCase):
+    """`mun-card create --menu ID:LABEL[:ICON]` (docs/game-cards.md, The game's menu)."""
+
+    def setUp(self):
+        from mun_card import cli
+        self.cli = cli
+        self.tmp = Path(tempfile.mkdtemp(prefix="cardmenu-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.game = self.tmp / "sample"
+        self.game.write_bytes(b"\x7fELF sample")
+
+    def create(self, *menu):
+        args = ["create", str(self.tmp / "m.img"), "--variant", "game-gl", "--game", str(self.game), "--size", "8"]
+        for value in menu:
+            args += ["--menu", value]
+        with contextlib_quiet():
+            return self.cli.main(args)
+
+    def test_a_label_may_hold_a_colon_and_a_last_known_icon_is_the_icon(self):
+        self.assertEqual(self.create("hard:Modo: difícil", "gallery:Galería:gallery", "notes:Notas:"), 0)
+        from mun_card.source import DebugfsSource
+        from mun_card import image
+        menu = validate_card(DebugfsSource(self.tmp / "m.img", image.find_tool("debugfs"))).menu
+        self.assertEqual(menu, [{"id": "hard", "label": "Modo: difícil", "icon": None},
+                                {"id": "gallery", "label": "Galería", "icon": "gallery"},
+                                {"id": "notes", "label": "Notas", "icon": None}])
+
+    def test_a_menu_the_console_would_refuse_writes_no_image(self):
+        # An id with a blank, and one the console keeps for Play (validate.py): refused before writing.
+        for value in ("Hard Mode:Difícil", "play:Ir"):
+            self.assertNotEqual(self.create(value), 0, value)
+            self.assertFalse((self.tmp / "m.img").exists(), value)
 
 
 def contextlib_quiet():
@@ -1021,6 +1163,130 @@ class ConvertTests(unittest.TestCase):
         self.assertEqual((self.root / "new.img").read_bytes(), b"appeared")
         self.assertEqual(image.sha256_file(source), before)
         self.assertFalse([p for p in self.root.iterdir() if ".converting-" in p.name])
+
+
+@unittest.skipUnless(have_e2fsprogs(), "e2fsprogs (mke2fs, debugfs) not installed")
+class GamePackageWriterTests(unittest.TestCase):
+    """`mun-card create` writes a game package, NAME.mun, as the file it names (mun_card.package); a bare name
+    and an explicit `.img` keep the laboratory's paths; a package that is not there never stands for a lab
+    image. Expected values: the package rule, and the edition of the same inputs written as an `.img`."""
+
+    def setUp(self):
+        from mun_card import cli
+        self.cli = cli
+        self.tmp = Path(tempfile.mkdtemp(prefix="card pkg "))   # spaces around the name: only the base name is checked
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.lab = self.tmp / "lab"
+        self.lab.mkdir()
+        patcher = unittest.mock.patch.object(cli, "CARD_ROOT", self.lab)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.game = self.tmp / "sample"
+        self.game.write_bytes(b"\x7fELF sample")
+        here = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, here)
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def create(self, target, *extra):
+        return self.run_cli("create", target, "--variant", "game-gl", "--game", str(self.game), *extra)[0]
+
+    def inspected(self, target):
+        code, out, _ = self.run_cli("inspect", target, "--json")
+        self.assertEqual(code, 0, target)
+        return json.loads(out)
+
+    def test_every_spelling_of_a_package_target_is_the_file_it_names_and_the_same_game(self):
+        (self.tmp / "deep dir").mkdir()
+        targets = {"bare.mun": self.tmp / "bare.mun", "./dot.mun": self.tmp / "dot.mun",
+                   str(self.tmp / "deep dir" / "abs.mun"): self.tmp / "deep dir" / "abs.mun"}
+        self.assertEqual(self.create("./control.img"), 0)
+        control = self.inspected("./control.img")
+        for target, path in targets.items():
+            self.assertEqual(self.create(target), 0, target)
+            self.assertTrue(path.is_file(), target)
+            report = self.inspected(str(path))
+            self.assertTrue(report["valid"], target)
+            self.assertEqual((report["card"]["kind"], report["card"]["runnable"], report["card"]["entry"]),
+                             (control["card"]["kind"], control["card"]["runnable"], control["card"]["entry"]))
+            self.assertEqual(report["card"]["kind"], "game")
+            self.assertTrue(report["card"]["runnable"])
+            self.assertEqual(report["edition"], control["edition"], "the same inputs give the same edition under any name")
+        self.assertEqual(sorted(p.name for p in self.lab.iterdir()), [], "no laboratory image was made for a package")
+        self.assertEqual(sorted(p.name for p in self.tmp.glob("*.part")), [], "no partial file is left")
+
+    def test_a_bare_name_and_an_explicit_img_keep_the_laboratory_paths(self):
+        self.assertEqual(self.create("labcard"), 0)
+        self.assertTrue((self.lab / "labcard.img").is_file())
+        self.assertEqual(self.create("./here.img"), 0)
+        self.assertTrue((self.tmp / "here.img").is_file())
+
+    def test_a_package_that_is_not_there_never_stands_for_a_laboratory_image(self):
+        self.assertEqual(self.create(str(self.lab / "missing.mun.img")), 0)    # what a bare "missing.mun" made before
+        code, _, err = self.run_cli("inspect", "missing.mun", "--json")
+        self.assertNotEqual(code, 0)
+        self.assertIn("image_missing", err)
+        self.assertTrue(self.inspected(str(self.lab / "missing.mun.img"))["valid"], "the old lab image stays addressable")
+
+    def test_a_package_name_the_rule_refuses_is_refused_before_anything_is_written(self):
+        for name in ("_demo.mun", "niño.mun", "a" * 121 + ".mun"):
+            code, _, err = self.run_cli("create", name, "--variant", "game-gl", "--game", str(self.game))
+            self.assertNotEqual(code, 0, name)
+            self.assertIn("name_invalid", err, name)
+            self.assertFalse((self.tmp / name).exists(), name)
+        self.assertIn("demo.mun", self.run_cli("create", "_demo.mun", "--variant", "game-gl", "--game", str(self.game))[2])
+
+    def test_a_package_ending_in_capitals_is_refused_and_never_a_laboratory_image(self):
+        code, _, err = self.run_cli("create", "tower.MUN", "--variant", "game-gl", "--game", str(self.game))
+        self.assertNotEqual(code, 0)
+        self.assertIn("name_invalid", err)
+        self.assertIn("tower.mun", err)
+        self.assertFalse((self.lab / "tower.MUN.img").exists())
+        self.assertFalse((self.tmp / "tower.MUN").exists())
+
+    def test_a_file_already_there_under_such_a_name_is_not_written_over_either(self):
+        for name in ("_demo.mun", "niño.mundisk"):
+            (self.tmp / name).write_bytes(b"left as it was")
+            code, _, err = self.run_cli("create", name, "--variant", "game-gl", "--game", str(self.game), "--force")
+            self.assertNotEqual(code, 0, name)
+            self.assertIn("name_invalid", err, name)
+            self.assertEqual((self.tmp / name).read_bytes(), b"left as it was", name)
+        # Read, any file is what it is: a package's name is the rule for what is written.
+        self.assertNotIn("name_invalid", self.run_cli("inspect", "_demo.mun", "--json")[2])
+
+    def test_an_existing_package_is_replaced_only_with_force(self):
+        self.assertEqual(self.create("keep.mun"), 0)
+        self.assertNotEqual(self.create("keep.mun"), 0)
+        self.assertEqual(self.create("keep.mun", "--force"), 0)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.name.startswith("keep")), ["keep.mun"])
+
+    def test_the_writer_keeps_every_byte_that_makes_an_edition(self):
+        # Expected editions: the writer before `.mun` (MUN OS f9fffdb, `./mun card create X.img` and the same with
+        # `--variant game-gl --game sample`, `sample` holding b"\x7fELF sample"), read back with `inspect --json`.
+        # The template's comments and the files it embeds are part of an edition: changing them gives every game
+        # made from the same inputs a new edition; and the template's literals are the writer's substitution keys.
+        self.assertEqual(self.run_cli("create", "test.mun")[0], 0)
+        self.assertEqual(self.create("game.mun"), 0)
+        self.assertEqual(self.inspected("test.mun")["edition"],
+                         "6122be75388d0c16c27995153588fc4313b87e49519bf5cf16bba1245f67b3dd")
+        game = self.inspected("game.mun")
+        self.assertEqual(game["edition"], "bc645c05720e74cd5ff859716cf7b89ea370c3c7290c2696dac8e502dd95603f")
+        self.assertEqual((game["card"]["kind"], game["card"]["runnable"], game["card"]["entry"]),
+                         ("game", True, "content/sample"))
+
+    def test_package_name_says_the_rule_the_console_reads(self):
+        self.assertEqual(self.run_cli("package-name", "build/My Game 2.mun")[0], 0)
+        code, out, _ = self.run_cli("package-name", "_demo.mun", "--json")
+        self.assertEqual(code, 1)
+        facts = json.loads(out)
+        self.assertEqual((facts["name"], facts["valid"], facts["suggested"]), ("_demo.mun", False, "demo.mun"))
+        self.assertEqual((facts["suffixes"], facts["written"], facts["stem_max"]), ([".mun", ".mundisk"], ".mun", 120))
+        self.assertEqual(json.loads(self.run_cli("package-name", "old.mundisk", "--json")[1])["valid"], True)
 
 
 if __name__ == "__main__":

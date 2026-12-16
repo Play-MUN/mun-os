@@ -2,7 +2,7 @@
 
 How a preview release of MUN™ OS is made. Every release ties together one
 commit of `main`, the tools of that commit, one image built from it, its
-Game Cards, its licences and the source of everything in the image. A
+cards, its licences and the source of everything in the image. A
 release is never changed after it is published: a mistake is fixed in the
 next one.
 
@@ -26,7 +26,13 @@ release, its Linux and Windows checks are pending, in the pages and in its
 notes.
 
 Then `dev` merged into `main` through a pull request (a merge commit), with
-its checks green and `make check` passing locally. Note the full hash of the
+its checks green and `make check-complete` passing locally (`make check`
+with no test skipped for a tool that is not installed). On a pull request
+the checks named `make check (ubuntu-24.04)` and `make check (macos-15)`,
+which the branch rules require, run that same recipe. It covers the host
+tools only (Git, e2fsprogs, a C compiler): the shell built with Qt, its
+sound test and its behaviour harness are the separate `shell` check, which
+fails without its packages instead of skipping. Note the full hash of the
 resulting commit on `main`; the tag goes on it at the end.
 
 ## 2. The image, from that commit
@@ -72,7 +78,7 @@ measurement, and the run is repeated on a quiet one.
 ```
 
 `.local/mun/bundles/dev2/` then holds the files a release carries: the
-image, `BUILD-INFO.json`, the Game Cards (`card-collect.img.xz`,
+image, `BUILD-INFO.json`, the cards (`card-collect.img.xz`,
 `card-collect-sea.img.xz`, MUN Collect dressed in the `sea` MUN Shape
 sample, `card-collect-reef.img.xz`, dressed in Reef, the example of MUN
 Shape's motion, and `card-demo.img.xz`), `LICENSE`, `NOTICE`, `NAME-AND-LOGO.txt`,

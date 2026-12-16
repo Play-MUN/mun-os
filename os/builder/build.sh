@@ -22,16 +22,18 @@ PROFILE=qemu-dev
 OUT=
 SOURCE_INFO=
 RECIPES=
+ASSETS=
 while [ $# -gt 0 ]; do
     case "$1" in
         --profile) PROFILE="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --source-info) SOURCE_INFO="$2"; shift 2 ;;
         --recipes) RECIPES="$2"; shift 2 ;;
+        --assets) ASSETS="$2"; shift 2 ;;
         *) echo "build.sh: unknown argument $1" >&2; exit 64 ;;
     esac
 done
-[ -n "$OUT" ] && [ -f "$SOURCE_INFO" ] || { echo "usage: build.sh --profile P --out DIR --source-info FILE [--recipes DIR]" >&2; exit 64; }
+[ -n "$OUT" ] && [ -f "$SOURCE_INFO" ] || { echo "usage: build.sh --profile P --out DIR --source-info FILE [--recipes DIR] [--assets DIR]" >&2; exit 64; }
 PROFILE_DIR="$SRC/os/mkosi/mkosi.profiles/$PROFILE"
 [ -d "$PROFILE_DIR" ] || { echo "build.sh: no profile $PROFILE" >&2; exit 64; }
 [ "$(id -u)" -eq 0 ] || { echo "build.sh must run as root" >&2; exit 1; }
@@ -61,6 +63,10 @@ PINNED_DIR=
 [ ! -f "$PROFILE_DIR/pinned-packages.json" ] || PINNED_DIR="$WORK/packages"
 
 SOURCES="$SRC:mun"
+# The same packages, read-only, for the build step: a pinned package that is
+# a source to compile, never installed (mkosi.build.chroot, the board's
+# radio), is taken from there.
+[ -z "$PINNED_DIR" ] || SOURCES="$SOURCES,$PINNED_DIR:pinned"
 WITH_RECIPES=0
 if [ -n "$RECIPES" ]; then
     # Each recipe's sources at their pinned commits, its patches checked and
@@ -69,6 +75,9 @@ if [ -n "$RECIPES" ]; then
     SOURCES="$SOURCES,$WORK/recipes:recipes"
     WITH_RECIPES=1
 fi
+# Files the image carries that are not part of this repository, which the
+# host copied in: the start-up's sound (mkosi.build.chroot installs it).
+[ -z "$ASSETS" ] || SOURCES="$SOURCES,$ASSETS:assets"
 
 echo "== mkosi $(mkosi --version 2>/dev/null | awk '{print $2}') profile $PROFILE ($IMAGE_FORMAT), build $BUILD_ID"
 cd "$WORK/mkosi"
@@ -118,6 +127,7 @@ cp -a "$ARTIFACTS/games/." "$OUT/games/"
 # The shell's behaviour measurements (mkosi.build.chroot), with the logs.
 [ ! -f "$ARTIFACTS/shell-behaviour.json" ] || cp "$ARTIFACTS/shell-behaviour.json" "$OUT/logs/shell-behaviour.json"
 [ ! -f "$ARTIFACTS/recipes.json" ] || cp "$ARTIFACTS/recipes.json" "$OUT/recipes.json"
+[ ! -f "$ARTIFACTS/startup-sound.json" ] || cp "$ARTIFACTS/startup-sound.json" "$OUT/startup-sound.json"
 python3 "$HERE/build_info.py" \
     --inputs "$SRC/os/inputs.json" --source-info "$SOURCE_INFO" --profile "$PROFILE" \
     --build-id "$BUILD_ID" --started "$STARTED" --image "$OUT/$IMAGE" --raw "$WORK/image/mun-os.raw" \

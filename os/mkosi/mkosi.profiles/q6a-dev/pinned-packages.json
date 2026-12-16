@@ -1,11 +1,11 @@
 {
   "format": "mun-pinned-packages/1",
-  "_comment": "Radxa's kernel for the Dragon Q6A, from its qcs6490-trixie apt suite (Release 2026-09-24). Its packaging repository at tag 7.0.11-7 pins the kernel tree radxa/kernel at a50eb5b71984bd82b49cd5d31b1e2eb5505c6512 (submodule src), built with defconfig + radxa.config and bindeb-pkg. The board's firmware for its GPU and audio: Radxa's radxa-firmware-qcs6490 (the GPU's zap shader, the audio DSP's image), the AudioReach topology and the ALSA use-case profiles of Radxa's suite, and Debian's firmware-qcom-soc (the Adreno 660 family's sqe and gmu files), which is in non-free-firmware, a component the image's snapshot does not enable. Laboratory image only: the Qualcomm binaries are not redistributed with MUN OS.",
+  "_comment": "Radxa's kernel for the Dragon Q6A, from its qcs6490-trixie apt suite (Release 2026-09-24). Its packaging repository at tag 7.0.11-7 pins the kernel tree radxa/kernel at a50eb5b71984bd82b49cd5d31b1e2eb5505c6512 (submodule src), built with defconfig + radxa.config and bindeb-pkg. The board's firmware for its GPU and audio: Radxa's radxa-firmware-qcs6490 (the GPU's zap shader, the audio DSP's image), the AudioReach topology and the ALSA use-case profiles of Radxa's suite, and Debian's firmware-qcom-soc (the Adreno 660 family's sqe and gmu files), which is in non-free-firmware, a component the image's snapshot does not enable. Laboratory image only: the Qualcomm binaries are not redistributed with MUN OS. Radxa's apt suite later replaced the kernel, the audio topology and the use-case profiles with newer versions and dropped these from its pool (found 2026-11-27): their URLs here are the same files, by SHA-256, in each packaging repository's own release. The board's radio (a Quectel FCU760K, AIC8800D80 over USB): Radxa's aic8800 release 5.0+git20260123.5f7be68d-8, its firmware installed and its driver source (the DKMS package, never installed) built in the image's build step against this kernel's headers (linux-headers, never installed) into /usr/lib/modules/7.0.11-7-qcom/updates/aic8800/.",
   "packages": [
     {
       "name": "linux-image-7.0.11-7-qcom",
       "version": "7.0.11-7",
-      "url": "https://radxa-repo.github.io/qcs6490-trixie/pool/main/l/linux-upstream/linux-image-7.0.11-7-qcom_7.0.11-7_arm64.deb",
+      "url": "https://github.com/radxa-pkg/linux-qcom/releases/download/7.0.11-7/linux-image-7.0.11-7-qcom_7.0.11-7_arm64.deb",
       "sha256": "4a0fb9319d8147da1c1400b2717bca593bcd4b27453e5cded5aff37870b34e6f",
       "license": "GPL-2.0-only (Linux kernel)",
       "source": {
@@ -27,7 +27,7 @@
     {
       "name": "firmware-qcom-audioreach",
       "version": "1.0.4-3",
-      "url": "https://radxa-repo.github.io/qcs6490-trixie/pool/main/a/audioreach-topology/firmware-qcom-audioreach_1.0.4-3_all.deb",
+      "url": "https://github.com/radxa-pkg/audioreach-topology/releases/download/1.0.4-3/firmware-qcom-audioreach_1.0.4-3_all.deb",
       "sha256": "f803b8c273e5c539153881684cdfee71433ce3b48daecfdac7aeb1994a2e7f8f",
       "license": "Packaging GPL-3+ (Radxa); the topologies come from Linaro's audioreach-topology under its own licence",
       "source": {
@@ -38,7 +38,7 @@
     {
       "name": "alsa-ucm-conf",
       "version": "1.2.16.1-radxa-2",
-      "url": "https://radxa-repo.github.io/qcs6490-trixie/pool/main/a/alsa-ucm-conf/alsa-ucm-conf_1.2.16.1-radxa-2_all.deb",
+      "url": "https://github.com/radxa-pkg/alsa-ucm-conf/releases/download/1.2.16.1-radxa-2/alsa-ucm-conf_1.2.16.1-radxa-2_all.deb",
       "sha256": "a3c495587673523b79f2014f83e1fc9934a7f93e5f64cd318426046207fb8751",
       "license": "BSD-3-Clause",
       "source": {
@@ -55,6 +55,39 @@
       "source": {
         "repository": "https://salsa.debian.org/kernel-team/firmware-nonfree",
         "tag": "debian/20250410-2"
+      }
+    },
+    {
+      "name": "aic8800-firmware",
+      "version": "5.0+git20260123.5f7be68d-8",
+      "url": "https://github.com/radxa-pkg/aic8800/releases/download/5.0%2Bgit20260123.5f7be68d-8/aic8800-firmware_5.0%2Bgit20260123.5f7be68d-8_all.deb",
+      "sha256": "5f58bc002f4e43c683e36a40cbd1fb9fb26633bfe998ffee5b1fbd42a0400eb7",
+      "license": "GPL-2 as its package states (debian/copyright: src/*), packaging GPL-3+",
+      "source": {
+        "repository": "https://github.com/radxa-pkg/aic8800",
+        "commit": "df4c783b663eba1956579c681acd5e45f25c671d"
+      }
+    },
+    {
+      "name": "aic8800-usb-dkms",
+      "version": "5.0+git20260123.5f7be68d-8",
+      "url": "https://github.com/radxa-pkg/aic8800/releases/download/5.0%2Bgit20260123.5f7be68d-8/aic8800-usb-dkms_5.0%2Bgit20260123.5f7be68d-8_all.deb",
+      "sha256": "c344650979a3a6d2578e620eb52f766c4719a0577ac4e2959380e7f5ebfd964d",
+      "license": "GPL-2 (the driver's source), packaging GPL-3+",
+      "source": {
+        "repository": "https://github.com/radxa-pkg/aic8800",
+        "commit": "df4c783b663eba1956579c681acd5e45f25c671d"
+      }
+    },
+    {
+      "name": "linux-headers-7.0.11-7-qcom",
+      "version": "7.0.11-7",
+      "url": "https://github.com/radxa-pkg/linux-qcom/releases/download/7.0.11-7/linux-headers-7.0.11-7-qcom_7.0.11-7_arm64.deb",
+      "sha256": "0a12d573852857adcf26782fbc7bdadc19becdd19fc2339fa20bd7794eb89772",
+      "license": "GPL-2.0-only (Linux kernel)",
+      "source": {
+        "repository": "https://github.com/radxa-pkg/linux-qcom",
+        "commit": "f848b5ff352aaae7dcf27fd1ac978219fb428e4d"
       }
     }
   ]

@@ -1,0 +1,6 @@
+# Host utilities still run on Python 3.9. Formatting is checked incrementally.
+target-version = "py39"
+line-length = 110
+
+[lint]
+select = ["E9", "F", "B006", "B023", "S102", "S307", "S602"]

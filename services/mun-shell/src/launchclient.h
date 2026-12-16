@@ -4,6 +4,8 @@
 // happened while the shell was stopped. The shell never starts processes.
 #pragma once
 
+#include "lineframes.h"
+
 #include <QLocalSocket>
 #include <QObject>
 #include <QTimer>
@@ -23,17 +25,28 @@ class LaunchClient : public QObject {
     Q_PROPERTY(bool hasUnacknowledgedResult READ hasUnacknowledgedResult NOTIFY changed)
     Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
     Q_PROPERTY(bool releasePending READ releasePending NOTIFY changed)   // safe removal asked, no answer yet
+    Q_PROPERTY(bool selectPending READ selectPending NOTIFY changed)     // a game of the library asked for, no answer yet
 
 public:
     explicit LaunchClient(QObject *parent = nullptr);
     ~LaunchClient() override;
 
-    Q_INVOKABLE void launch(const QString &slot, const QString &serial, const QString &version);
+    // `entry`: an option of the game's menu (docs/game-cards.md), empty for Play.
+    Q_INVOKABLE void launch(const QString &slot, const QString &serial, const QString &version,
+                            const QString &entry = QString());
     Q_INVOKABLE void acknowledge();
     // Safe removal (docs/saves.md): the launcher refuses while a session uses the
     // card, otherwise the card service flushes and unmounts; the card then
-    // shows as released and may be pulled.
-    Q_INVOKABLE void release(const QString &serial);
+    // shows as released and may be pulled. `insertion` is the insertion on
+    // screen when the player asked: the request is for that one, and a card
+    // of the same serial put in before it is handled is left alone.
+    Q_INVOKABLE void release(const QString &serial, const QString &insertion);
+    // Ask for a game of the library to become the active card
+    // (docs/library.md). The card then arrives through CardClient;
+    // selectFinished says whether the request was taken.
+    // `edition`: the edition the player confirmed after being told the file
+    // had changed; empty for the edition listed.
+    Q_INVOKABLE void select(const QString &key, const QString &edition = QString());
     // Read the persisted result synchronously (startup decision: splash or not).
     static QVariantMap readPersistedResult();
 
@@ -45,6 +58,7 @@ public:
     bool hasUnacknowledgedResult() const { return !m_lastResult.isEmpty() && !m_lastResult.value("acknowledged").toBool(); }
     QString lastError() const { return m_lastError; }
     bool releasePending() const { return m_releasePending; }
+    bool selectPending() const { return m_selectPending; }
 
 signals:
     void changed();
@@ -57,6 +71,7 @@ signals:
     // was started again after) is not this.
     void launchFailed(const QString &reason);
     void releaseFinished(bool ok, const QString &code, const QString &message);
+    void selectFinished(bool ok, const QString &code, const QString &message);
 
 private:
     void connectToService();
@@ -67,10 +82,11 @@ private:
     QString m_path;
     QLocalSocket m_socket;
     QTimer m_reconnect;
-    QByteArray m_buffer;
+    LineFrames m_frames;
     bool m_snapshotSeen = false;
     bool m_requestPending = false;
     bool m_releasePending = false;
+    bool m_selectPending = false;
     QString m_launchSession;   // the session this shell's accepted launch got, until it ends
     QString m_state = QStringLiteral("idle");
     QVariantMap m_session;

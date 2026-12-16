@@ -1,6 +1,16 @@
-# MUN Shell may request exactly these power actions and a console reset
+# MUN Shell may request exactly these power actions, a console reset
 # (services/mun-reset: the request, which refuses with a card in the slot or a
-# game running; never the reset itself), and nothing else.
+# game running; never the reset itself) and these clock settings (deploy/
+# mun-time, which checks each value before timedatectl sees it; sudo's
+# env_reset keeps the shell's environment from reaching it), the Wi-Fi and
+# internet requests of the welcome and Settings › Network
+# (services/mun-network: a network and its passphrase come on standard
+# input, checked there, never as arguments), the
+# Bluetooth requests of Settings › Controllers (services/mun-bluetooth: an
+# address on standard input), and nothing else.
 # Installed as /etc/sudoers.d/mun-shell (mode 0440) by deploy/stage.sh.
 Defaults:mun-shell !requiretty
 mun-shell ALL=(root) NOPASSWD: /usr/local/libexec/mun-power poweroff, /usr/local/libexec/mun-power reboot, /usr/local/libexec/mun-reset request
+mun-shell ALL=(root) NOPASSWD: /usr/local/libexec/mun-time zone *, /usr/local/libexec/mun-time automatic on, /usr/local/libexec/mun-time automatic off, /usr/local/libexec/mun-time set *
+mun-shell ALL=(root) NOPASSWD: /usr/local/libexec/mun-network state, /usr/local/libexec/mun-network scan, /usr/local/libexec/mun-network connect, /usr/local/libexec/mun-network forget, /usr/local/libexec/mun-network wifi on, /usr/local/libexec/mun-network wifi off, /usr/local/libexec/mun-network internet on, /usr/local/libexec/mun-network internet off
+mun-shell ALL=(root) NOPASSWD: /usr/local/libexec/mun-bluetooth state, /usr/local/libexec/mun-bluetooth scan, /usr/local/libexec/mun-bluetooth pair, /usr/local/libexec/mun-bluetooth forget, /usr/local/libexec/mun-bluetooth disconnect, /usr/local/libexec/mun-bluetooth connect, /usr/local/libexec/mun-bluetooth release

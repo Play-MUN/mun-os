@@ -1,6 +1,6 @@
 # MUN Shape
 
-MUN Shape (Shape for short) lets a Game Card dress the console in its game's
+MUN Shape (Shape for short) lets a game dress the console in its own
 identity while the card is in: a palette, the card object, a world behind the
 menus, the materials of the menu entries and the game's panel, a transition
 and the menu sounds. The card describes it with data; MUN™ draws every
@@ -334,7 +334,7 @@ layers, then still, then colours only), never at the expense of navigation.
 In a virtual machine, not on a console's hardware: MUN OS's development
 image under QEMU with HVF on an ARM64 Mac, 4 vCPUs, 8 GiB, the software
 renderer. Each value covers one shell and the same sample world (the `sea`
-package; a second, private package with a world of the same size gave
+package of v0.1.0-dev.5; a second, private package with a world of the same size gave
 figures within 8 points), navigated with one key every 300 ms for 30 s; at
 1440p, two runs.
 
@@ -539,7 +539,7 @@ The algorithm, exact so that the console and the checker agree:
   files. A physical removal does not necessarily end a blocked read at once.
 
 **The shell** (implemented; details in its
-[README](../services/mun-shell/README.md#a-game-cards-identity-mun-shape)):
+[README](../services/mun-shell/README.md#a-games-identity-mun-shape)):
 
 - It reads only the service's copy for the insertion in the card's record,
   decodes the window image, the cover and the world's images off the
@@ -586,7 +586,7 @@ The algorithm, exact so that the console and the checker agree:
   once *Eject safely* is confirmed, quickly on removal or replacement.
 - *Play* never waits: the game's deep colour grows from the card object
   while the launcher takes the screen.
-- Settings: *MUN Shape* Full, Colours only or Off; *Game sounds on the
+- Settings: *MUN Shape* Full, Colors only or Off; *Game sounds on the
   menus*; *Reduce motion* (fades, and a still world and objects).
 - Outside MUN Shape v1: preloading a game's files, a gallery, a game's
   typefaces, a continuous ambient sound, video and advanced graphics effects.

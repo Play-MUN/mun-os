@@ -1,12 +1,18 @@
 # MUN Shell
 
-The console's interface: the start-up, Home with its menu arcs and the
-panel of the entry in focus, the Game Card states, playing and the session
-result, safe eject, settings (language, clock, resolution, colour range, safe area,
+The console's interface: the start-up, the stage (Home, and an arc at the
+foot with Games, Universe, Home, Settings and Power off), a game's
+pre-screen with its own row of options, playing and the session result,
+safe eject, settings (language, clock, resolution, colour range, safe area,
 interface sounds, automatic power off), the menus' sounds, information about the console and a confirmed clean power-off, in
 English or Spanish. What the console cannot do yet is shown in its place as
 "Not available yet", never imitated. Launch contract:
 [docs/runtime.md](../../docs/runtime.md).
+
+The shell starts the stage (*The stage*), the interface that replaces Home
+and its menu arcs; `MUN_SHELL_DESIGN=orbital` brings that interface back,
+and most of what follows describes it, as the stage reuses its settings,
+sounds, states and contracts.
 
 Qt 6 Quick renders with the software scene graph through Qt's `linuxfb`
 plugin, drawing into DRM dumb buffers with page flips: no display server
@@ -28,16 +34,21 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `src/systemsounds.*` | The menus' sounds (move, enter, back), mixed on a worker thread and played through ALSA |
 | `src/playbackhealth.h` | Whether the sound device plays what it is given at its rate (not just open), in standard C++, checked on the host |
 | `src/startupclock.h`, `src/bootclock.*` | The start-up's clock: following its sound while it can be trusted, alone at real speed once not; in standard C++, checked on the host, and given to QML on the monotonic clock |
-| `src/powercontrol.*` | The only privileged requests: runs `mun-power` and, for Reset console, `mun-reset request` through `sudo -n`; reports failure to the UI |
+| `src/powercontrol.*` | Power and reset requests: runs `mun-power` and, for Reset console, `mun-reset request` through `sudo -n`; reports failure to the UI |
+| `src/networkcontrol.*` | Settings › Network: the internet allowed or not (also the welcome's answer), the radio's state, a scan, joining and forgetting a network, Wi-Fi on or off, through `mun-network` ([services/mun-network](../mun-network/README.md)) run with `sudo -n`; a passphrase goes on its standard input, never on its command line |
+| `src/bluetoothcontrol.*` | Settings › Controllers: the Bluetooth adapter, the controllers paired, a scan, pairing and forgetting one, through `mun-bluetooth` ([services/mun-bluetooth](../mun-bluetooth/README.md)) run with `sudo -n`; an address goes on its standard input |
+| `src/controllers.h`, `qml/stage/Pairing.qml`, `qml/stage/Welcome.qml` | What can drive the console (the pads and keyboards `src/gamepads.*` counts, and each pad's battery: the power supply of scope Device on the pad's own HID device, read again every minute); a controller paired without menus while there is none; the welcome at a first start |
 | `src/cardclient.*` | Mirror of the card service over its UNIX socket: snapshot, events, reconnection; exposes state, manifest, error, cover (data URL) and whether the active card arrived while the shell was watching to QML |
-| `src/shape.*`, `src/contrast.h`, `src/readpalette.*` | A Game Card's MUN Shape on the eligible surfaces: the export read and decoded off the GUI thread, its colours verified again with the contrast rule, the palette read from a cover, the phases of its coming in and leaving (*A Game Card's identity*) |
+| `src/shape.*`, `src/contrast.h`, `src/readpalette.*` | A card's MUN Shape on the eligible surfaces: the export read and decoded off the GUI thread, its colours verified again with the contrast rule, the palette read from a cover, the phases of its coming in and leaving (*A game's identity*) |
 | `src/pngchunks.h`, `src/decodingmarker.h` | What guards the reading of a card's images, in standard C++, checked on the host: the scan of a PNG's chunk headers before any image reader opens the file, and the marker that names the insertion being decoded, with the insertion a start skips for it |
+| `src/soundcards.h` | The name of the system's first sound card, read from `/proc/asound/cards` for Settings › Sound › Output; in standard C++, checked on the host |
 | `src/shapeworld.*`, `src/shapefront.h` | The package's world, prepared and painted on its own thread, and the fronts of its transitions |
 | `src/motionscene.*`, `shaders/sprite.*` | The motion of a `mun-shape/1.1` package (draft, [docs/shape-motion.md](../../docs/shape-motion.md)): its images decoded off the GUI thread, one simulation drawn as one composed image or as scene graph nodes (on a graphics API, every run of things from one image as one node of quads), its reactions to the console's events |
 | `src/framewatch.*` | The interface's frame and key timings while a world is drawn; the step down when navigation suffers |
 | `src/renderinfo.*` | How the window is drawn: the software renderer or a graphics API, whether that API is accelerated, the renderer and render loop, in the journal |
 | `src/memory.*` | Once the start-up is over, most of the memory the shell frees goes back to the system (glibc's thresholds fixed, then a trim) |
 | `src/launchclient.*` | Client of `mun-launchd`: `launch(slot, serial, version)`, `release(serial)`, `acknowledge()`, launcher state and the last session result (read from `/run/mun/launch/last-result.json` at start, then over the socket) |
+| `src/frontdisplay.*` | Client of `mun-displayd` ([services/mun-displayd](../mun-displayd/README.md)): Settings › Display › Front display (Off, Night, Normal, High) as the service holds it, whether a change was kept, and the player's activity: an application-wide filter sends `activity` at most once a second on any key press, the controllers' included, never which key. With no service, the row says the display is not found |
 | `src/backdrop.*`, `src/heroicon.*` | Home's painted layers: the network of light behind everything, and the large object of the entry in focus |
 | `src/networknode.*`, `shaders/network.*` | The network on a graphics API: one geometry, built once, that the GPU places on every frame |
 | `src/orbitalbackdrop.*`, `shaders/eclipse.*`, `shaders/wave.*` | Home's background in the orbital design: the night and its haze, the eclipse, the orbit and its dots, the waves; on a graphics API meshes and shaders moving at 10 frames a second, on the software renderer one still picture |
@@ -45,19 +56,21 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `src/surfacenode.*`, `shaders/box.*`, `shaders/shadow.*` | The same surfaces on a graphics API, drawn by the GPU from their parameters |
 | `src/projectedview.*`, `qml/ProjectedLayer.qml` | Shows an item through a perspective transform: projected once per change into a copy (software renderer), or rendered into a layer that the GPU projects (graphics API) |
 | `src/sceneclock.*` | One clock for the painted layers: a timer, or the frames the window renders |
-| `src/bootintro.*`, `src/bootintroshapes.h`, `images/boot-*.png` | The start-up's picture, part by part, as a function of the sound's time; its shapes (the MUN letters, the moon's arc, the LED) and its two images of the console's lid |
+| `src/shortintro.*`, `src/shortintromark.h`, `src/shortintroitem.*` | The start-up's picture, MUN's short intro, as a function of the sound's time, drawn on the CPU at the screen's size; the MUN mark it makes; the item that shows it. Not covered by the Apache License (`NAME-AND-LOGO.txt`) |
 | `qml/Main.qml` | The scene, the navigation, the actions and the key handling |
 | `qml/Panels.qml` | What each entry's panel and each dialog says, from the real state |
 | `qml/Theme.qml`, `qml/I18n.qml` | Design tokens and motion; the two languages |
+| `qml/KeyboardLayer.qml` | Text the console asks for (a Wi-Fi passphrase): a field and a keyboard on screen over everything; a controller moves over the keys, a keyboard types straight in (*The network*) |
 | `qml/OrbitalMenu.qml`, `OrbitalNode`, `OrbitalIcon`, `OrbitalFocus`, `src/orbitalcard.*` | The orbital design's menus: the entries as nodes on the orbit's ring with their pills, their icons (each part painted once and moved by a transform), and the entry in focus large at the orbit's centre, the card object among them |
 | `qml/ArcMenu.qml`, `ArcNode`, `DetailPanel`, `OptionRow`, `StatusBar`, `MoonPhase`, `ModalLayer`, `BootLayer`, `UiText`, `MarkText`, `Shadow`, `Material`, `Logo.js` | Components: the arcs and their entries, the panel and its options, the status line, dialogs, the start-up and power-off screen, text and shadows; the MUN logo |
-| `tests/behaviour.py`, `tests/scenes/` | Behaviour regressions run on the compiled binary: offscreen with the software renderer, Home also through OpenGL on Xvfb (*A Game Card's identity*), and the two drawing paths side by side (*On a graphics API*) |
+| `tests/behaviour.py`, `tests/scenes/` | Behaviour regressions run on the compiled binary: offscreen with the software renderer, Home also through OpenGL on Xvfb (*A game's identity*), and the two drawing paths side by side (*On a graphics API*) |
 | `tests/displaydevice_test.cpp`, `tests/startupclock_test.cpp`, `tests/playbackhealth_test.cpp`, `tests/pngchunks_test.cpp`, `tests/decodingmarker_test.cpp`, `tests/Makefile` | The display rules on fake sysfs trees and mode lists, the start-up's clock against sounds that stall, crawl, race, go back or recover, the device's health against devices that do, the chunk scan against PNGs that carry too much besides their pixels, and the decoding marker across starts; compiled and run on the host by `make check` |
 | `tests/qml_test.js`, `tests/sources_test.py` | The logic the interface keeps in its QML files (the start-up's wait for the sound, the hand-overs of the screen, turning off, the options that need the launcher, the session's result in English), its own functions run under node against stand-ins, where node is installed; and what the sources and the units promise each other (the unit's memory ceiling, the board's sound file, the quiet retries of the sound device); both run by `make check` |
-| `fonts/` | Archivo and Michroma, compiled in, with their licences |
-| `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`launch.wav`, `game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`) and the start-up's `startup.wav` |
+| `qml/stage/`, `src/stageimages.*`, `src/arcline.*`, `icons/`, `images/stage/`, `tools/icon_atlas.py` | The stage, the interface the shell starts (*The stage*): its design values, text, icons, top bar, navigation arc and hints, Home, Games, Universe, Settings and the dialogs; the pictures it is given; the icons' SVG sources, the atlas made from them and the tool that makes it |
+| `fonts/` | Archivo, Michroma and Outfit, compiled in, with their licences |
+| `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`launch.wav`, `game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`); the start-up's sound is not among them: the image carries it (`/usr/share/mun-shell/startup.wav`, `MUN_SHELL_STARTUP_SOUND`) |
 | `deploy/mun-shell.service` | systemd unit on tty1 as user `mun-shell` with the display (DRM) and evdev environment and the state directory |
-| `deploy/mun-shell.sudoers` | Allows exactly `mun-power poweroff`, `mun-power reboot` and `mun-reset request` for that user |
+| `deploy/mun-shell.sudoers` | Allows that user exactly the words of five root helpers: `mun-power`, `mun-reset`, `mun-time`, `mun-network` and `mun-bluetooth` |
 | `deploy/mun-power` | Root-side helper with a fixed vocabulary in front of `systemctl` |
 | `deploy/packages`, `deploy/build-packages` | Debian packages at run time and for compiling; the image build mirrors them in `os/mkosi/mkosi.conf` |
 | `deploy/build.sh` | Compiles out of tree with a given build id; run by the image build |
@@ -66,14 +79,14 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `deploy/mun-standby`, `deploy/mun-standby.service` | Show the standby picture on the kernel's framebuffer as soon as the image's root is mounted |
 
 Separation: the UI (QML) never touches the system; `SystemInfo` reads it;
-`PowerControl` asks a root helper through a sudoers rule that names three
+`PowerControl` asks a root helper through a sudoers rule that names its
 exact commands: `mun-power` with `poweroff` or `reboot`, and `mun-reset
 request`, which only asks for a reset and refuses with a card in the slot or
 a game running ([mun-reset](../mun-reset/README.md)); the reset itself is
 never the shell's to run. The service runs unprivileged with
 `ProtectSystem=strict`, and its unit bounds its memory (`MemoryMax=2G`,
-`OOMPolicy=stop`): by itself the shell holds 150 to 250 MiB and what a Game
-Card may add is bounded, so only a fault reaches the ceiling, and it then
+`OOMPolicy=stop`): by itself the shell holds 150 to 250 MiB and what a
+card may add is bounded, so only a fault reaches the ceiling, and it then
 ends the shell alone, which starts again (*Recovery*), instead of the
 kernel choosing a process among all of the console's.
 
@@ -96,32 +109,32 @@ face, for short upper-case labels, the path at the bottom and the clock.
 
 Home, in the previous design (kept, behind `MUN_SHELL_DESIGN=previous`, as
 the reference the checks compare with): on the left a large object for the
-entry in focus (the Game Card, a
+entry in focus (the card, a
 fan of cards, a gear, the power sign; in Settings a person with a globe, a
 screen with sound, the network's arcs, a chip) floats at the centre of a
 network of light: rings drifting out of it, slowly turning spokes, two
 dashed orbits and a floor of lines sliding towards the viewer. Around it an
-arc of entries (Game Card, My games,
+arc of entries (Card, My games,
 Settings, Turn off), each a knob, a wire and a bar, leans back into the
 scene; the chosen one turns moon-white with a copper edge. A on Turn off
 asks to confirm and turns the console off. On the right a panel leans
 back from its right edge: what the entry is, and its options. At the top
 right, the slot, the network, tonight's moon and the time; at the bottom,
 the path, starting at the console's mark (MUN™ › SETTINGS › SYSTEM), and
-the keys (A Select, B Back). The card's crescent on the Game Card object
+the keys (A Select, B Back). The card's crescent on the card object
 (the logo's moon) fills while a card is in the slot. The ambient light at the orb follows the local hour:
 cold at night, pale at dawn, grey-white by day, copper at dusk.
 
-Home's design is the orbital one, on a graphics API and on the software
-renderer alike (`OrbitalBackdrop`, `OrbitalMenu`): a warm night, darker
+In the interface before the stage, Home's design is the orbital one, on a
+graphics API and on the software renderer alike (`OrbitalBackdrop`, `OrbitalMenu`): a warm night, darker
 downwards, with an eclipse's warm
 haze, lit edge and halo at the top left; an orbit of rings whose gaps widen
 outwards, its centre clear, a faint polar grid and a ring of dots; two
-waves along the bottom. The entries (MUN Disk, Universe, Settings, Turn off)
+waves along the bottom. The entries (Card, Universe, Settings, Turn off)
 are nodes on the orbit's node ring, each joined by a line to a pill of glass
 with its icon and label. Each section has its own light, from MUN OS's
 palette (`Theme.palette`: night, moon grey, moonlight, cyan and rose):
-MUN Disk and Universe moonlight, Settings (and its sections) moon grey,
+Card and Universe moonlight, Settings (and its sections) moon grey,
 Turn off rose; cyan is kept, for now, for the network's light while
 Ethernet or Wi-Fi is connected. The
 chosen pill fills with its light, grows to the right and shows its detail
@@ -133,7 +146,7 @@ its own, then rests (the disk turns a quarter, the satellite goes once
 round the planet and settles, the gear turns a quarter, the power sign is
 pressed; each of Settings' sections its own), drawn on every frame while
 it runs, and hidden while a game's world covers the background. With a
-card's MUN Shape, MUN Disk's large icon gives way to the card object
+card's MUN Shape, the card entry's large icon gives way to the card object
 (`OrbitalCard`): the card's window on the disc, in its outline and light,
 as below, over MUN's night or the game's world. The small icons rest. At each move the ring of dots
 turns a step, as a dial. On a graphics API the waves and the eclipse move
@@ -145,33 +158,42 @@ Only the shown design's pieces are made, so neither costs the other memory
 or time; the navigation, the card's states, the sounds and MUN Shape are
 the same in both.
 
-Motion: the start-up plays once per boot, over the start-up sound (13.05
-s): the console waking in the dark, under the vignette of a tube, still
-from start to end: the console, its LED and the U of MUN on
-the screen's centre line, the moon reaching out to the right, the finished
-logo with the LED under it centred. At 0.3 s a pim lights the amber LED, a point that breathes once and
-grows into the console's long oval, two sweeps of light running along it;
-at 3.45 s a hit shakes the screen and flashes, a faint light behind the
-console shows only the top of its lid, and a gleam runs along the MUN
-engraved on its dome; at 6.65 s MUN arrives higher up with a ding and a
-discharge from the LED that makes its strokes tremble, a warm glow rising;
-from 7.85 s the moon comes out of an eclipse, copper, then silver as the
-shadow withdraws; from 10.05 s the LED melts away in silence and the logo
-fades while the sound rings on. The system loads meanwhile: once the card
+Motion: the start-up plays once per boot, MUN's short intro over its sound
+(5 s): out of black, the pieces of a broken display, straight-edged
+slivers of square dots, turn about the middle on a flattened ring, the
+nearer the faster, each turning over on its own axis (edge-on, it dims);
+from 0.6 s they are drawn in, the near ones first, and their dots leave
+them for their places in the MUN mark on the display's 256 x 64 lattice;
+from 2.15 to 2.75 s the dots become the drawn mark (the letters in a white
+to warm grey gradient, the crescent yellow, the trademark sign), which
+holds to the end; a glow, the picture blurred at a quarter of its size,
+lies over it all. It is drawn on the CPU (`src/shortintro.cpp`), a frame
+a function of the sound's time, so that it plays the same on a board's GPU
+and on a virtual console's software renderer, at 60 frames a second (the
+design's 30, in twice the steps). A frame takes up to about 14 ms on the
+Q6A's fast cores, longer beside the copy to the screen, so two threads of
+the intro's own draw the frames in turn, up to two ahead of the one shown,
+from the moment it is shown; from 2.75 s nothing changes and nothing is
+drawn again. Its last line in the journal says how many frames it drew,
+how long the slowest took and how many the screen came to before they were
+drawn. The system loads meanwhile: once the card
 service and the launcher have answered, "A Skip" shows at the bottom right
 and A (or Enter, or Space) ends the start-up; until then no key does
-anything. When the picture has faded (11.75 s), Home comes in if they have
-answered, while the sound rings on; if not, the LED waits, breathing, until
-they do, or 20 s after the start whatever they do. Before the start-up
-begins the console is in standby: the dark screen with its LED lit, from
-the shell's first frame, held 0.4 s, then breathing, fading as the
-start-up begins. The system shows the same picture earlier: the image
-build makes it from the shell just built, its own first frame grabbed
-offscreen (`deploy/standby-frame.py`), and `mun-standby.service` writes it
-to the kernel's framebuffer as soon as the image's root is mounted, when
-that framebuffer is 1920x1080 at 32 bits; so from there the console shows
-MUN instead of black, and nothing changes on screen when the shell takes
-the display over. Where the unit's environment caps the display link's
+anything. When the intro is over (5 s), Home comes in if they have
+answered; if not, the mark stays, still, until they do, or 20 s after the
+start whatever they do. The start-up's sound is not part of this source:
+an image carries it (`/usr/share/mun-shell/startup.wav`, or the file
+`MUN_SHELL_STARTUP_SOUND` names; 16-bit 48 kHz stereo PCM, at most
+4 MiB). Without it there is no intro: the screen stays black until the
+system is ready (or 20 s), and Home comes in; the intro never holds the
+console back beyond its own 5 s. Before the start-up begins the console is
+in standby: black, as the intro begins. The system shows the same picture
+earlier: the image build makes it from the shell just built, its own first
+frame grabbed offscreen (`deploy/standby-frame.py`), and
+`mun-standby.service` writes it to the kernel's framebuffer as soon as the
+image's root is mounted, when that framebuffer is 1920x1080 at 32 bits;
+so from there whatever the firmware left on screen is cleared, and nothing
+changes on screen when the shell takes the display over. Where the unit's environment caps the display link's
 bits per channel (`MUN_DISPLAY_MAX_BPC`, a board's), the service sets the
 cap first (`mun-shell --cap-display`): setting it reconfigures the link and
 a display goes dark for a moment, which left to the shell's start came
@@ -184,7 +206,7 @@ seconds), so the shell opens the sound device as it starts, before the
 interface loads, feeding it silence, and the start-up begins only once the
 device has played well for 2 s: not open, but playing at its rate, as what
 it says it has played shows after every write (`src/playbackhealth.h`);
-meanwhile the LED breathes in the dark. That is usually over before the
+meanwhile the screen stays black. That is usually over before the
 interface has loaded. Where the sound card comes up after the shell starts
 (a board's audio DSP), the unit sets `MUN_SHELL_SOUND_WAIT` (seconds): the
 shell looks for the device every 0.25 s until then, and the start-up waits
@@ -194,6 +216,10 @@ is not opened within that wait; after it the device is opened whatever the
 file, so a route that is never set costs no more than a card that never
 comes. The `q6a-dev` profile sets both: 30 s, and
 `/run/mun-board-audio/route-set`, which the board's route script writes.
+`MUN_SHELL_SOUND_OUTPUT` declares where the sound goes, for Settings ›
+Sound › Output: `hdmi` in the `q6a-dev` profile, `virtual` in the
+`qemu-dev` profile's guests (QEMU's virtio-sound, heard on the computer
+that runs them).
 Once the device has come, the start-up waits for it to play
 well up to 5 s from its first opening, then goes on without it; after the
 wait, without a device it does not wait, and for a device that is open but
@@ -384,6 +410,183 @@ both under the SIL Open Font License 1.1, whose texts are
 `ofl/archivo/Archivo[wdth,wght].ttf` (renamed `Archivo-Variable.ttf`) and
 `ofl/michroma/Michroma-Regular.ttf` of the Google Fonts repository.
 Characters they lack fall back to the image's fonts (`fonts-inter`).
+Outfit, the stage's typeface, is Copyright 2021 The Outfit Project Authors
+(<https://github.com/Outfitio/Outfit-Fonts>), under the same licence
+(`fonts/Outfit-OFL.txt`); the file is `ofl/outfit/Outfit[wght].ttf` of the
+Google Fonts repository, renamed `Outfit-Variable.ttf`.
+
+### The stage
+
+The shell starts the stage, the interface that replaces both of Home's
+designs: the night sky and the horizon, the top bar
+(the console's name; each pad connected, numbered, with its battery when
+the system knows it; the network's state, tonight's moon, the time), the
+navigation arc with its five destinations (Games, Universe, Home, Settings,
+Power off) and the buttons' hints. Of its screens it has Home, Games,
+Universe, Settings and the question before turning off. The start-up plays
+over it at the first start of a boot, as over Home.
+`MUN_SHELL_DESIGN=orbital` starts the interface before it, and
+`MUN_SHELL_DESIGN=previous` that interface's previous design.
+
+**The welcome** (`qml/stage/Welcome.qml`) comes after the start-up at the
+console's first start and after a console reset, which removes the
+settings file it is noted in (`interface/welcomed`; Settings' own reset
+keeps it): with nothing to drive the console a controller is paired first,
+in both languages, then the language is chosen (left and right, A), then
+whether the console may go online, Yes or No, No in focus first since MUN
+needs no connection to play (B goes back to the language). Nothing
+connects, cable or Wi-Fi, until the answer is Yes (*The network*).
+
+The controller is in one of two places: on the arc, or in the screen above
+it. On the arc, left and right move the controller's place only: the screen
+shown stays, a short beam of the accent under the line follows the place,
+and every icon is ivory. A, or up, opens the destination the controller is
+on and goes into its screen, whose icon and name turn to the accent while
+the beam goes. Power off opens no screen: A on it asks the question, as a
+moment of its own rather than a box (the power icon large in a ring of the
+accent, «Turn off MUN?», and Turn off and Cancel side by side as pills). Home
+holds no controller: the A that opens it shows it, the next one is its
+action. B from the screen's first level, or down past its last row, comes
+back to the arc, on the destination open. In Settings the option in focus
+is marked by the accent's pill at its left, as the section in focus is.
+
+Settings (`SettingsScreen`) lists its sections on the left and the chosen
+section's options on the right; the options show as soon as a section is
+under the focus. What each section says and offers is the same as in Home's
+Settings (`Panels`): the stage draws it and runs it, with
+its own dialogs (`StageDialog`). Storage and Privacy are listed and say
+"Not available yet". The on-screen keyboard is still Home's.
+
+Home (`HomeScreen`) shows the last game that got to start, and one thing
+to do: A on the arc, with Home chosen. With that game at hand it is Play,
+which starts it again, through its world. With the card it was played from
+out, Home names the game, asks for that card and offers Games; any other
+game not at hand (a game of the library, or one whose edition or place is
+not known) it names, says is not available and offers Games. With no game
+played yet it offers Games, and with no game on the console at all,
+Discover games, which opens Universe. It says Play and not Continue, since starting the game again
+is all it does. Play is for that game alone: if the way to it ends (it has
+changed and the player cancels, it cannot be opened), nothing is played
+when another game is entered next.
+
+The game is kept once a session ended by the game itself (exited, crashed,
+failed): one that ended for another reason may never have started, and a
+launch over while the shell was still running did not. What is kept is its
+title, its version, and where its saves are kept and its edition as the
+launcher's result says them of the session (`where`, `console` for a game
+of the library and `card` for a whole card, and `edition`), never as the
+medium found when the result is read, which may by then be another copy;
+a result that does not say where keeps no edition. They are under `[home]`
+in the player's settings file (`last-where`; a file written before it says
+a game of the library by its `last-key`), so that a console reset takes
+them too. Home takes a game at hand for the one remembered only by its
+edition, and only where it saves: a game of the library on the console,
+from whichever place its file is in and under whichever name; a whole card
+on itself. The same edition the other way is another save, chosen in
+Games. A game of the same title is another game, and one remembered
+without an edition or a place is asked for, never guessed. Back from a
+session of a whole card, the stage opens that card's world only when the
+result names the card it holds, by its edition. What is read back from the
+file is one line of bounded length or nothing.
+
+The landscape and the arc are the stage and never move. What is read and
+used (the title, the screens, the top bar and the hints) is drawn within
+the safe area: at 97 % it draws in towards the centre by that much. Ten
+minutes without input dim the stage; the next input only brings it back,
+and the key that did it does nothing more until it is let go (at once
+with Reduce motion, otherwise the veil comes slowly and leaves quickly).
+The automatic power off counts time without input on the stage, never
+while a game starts or runs, and turns off as Power off does: the screen
+dark and the shutdown sound played out before the system goes down.
+
+Games (`GamesScreen`) shows every game at hand as a grid of covers, three to
+a row and two rows at a time: the library's valid packages, one for each
+edition with the console's copy first, and before them the medium in the
+reader when it is itself a game. Above the grid are a search by title and a
+filter by place (All, Console, Removable: the library names a medium by
+its slot, which does not say whether it is a microSD or a USB one, so the
+two are not told apart). A on a cover enters that game's world: its title, where it is kept, and
+Play. A game of the library is selected at the launcher for it, which makes
+it the card the console holds; the medium in the reader, when it is itself
+a game, is held already, and its world also offers Eject safely. Play
+starts the game. When its session is over the player is back in its world
+(the game is still held, and how the session ended is said in a dialog, as
+on Home), and B returns to the grid, on the same cover, the game given
+back to the library. After the last game the grid always has one more
+tile, More games, where the next game would be: A on it opens Universe.
+With no game at all it is the grid's only tile, and nothing says the
+console is empty; a filter or a search that leaves no game says so beside
+it.
+
+Universe (`UniverseScreen`) says what the section is and what its four
+parts will be: Store, Games, Create and Community, each a card marked
+Coming soon. None exists yet: left and right go over the cards, A opens
+nothing (its hint is not shown), and down or B return to the arc.
+
+In a game's world its MUN Shape identity comes in, with the package's
+transition, and leaves as the world is left (`GameWorld`): a medium in the
+reader does not dress the stage by itself. The game's world is drawn over
+the sky; the stage's horizon, its ground and the arc stay where they are,
+over it (`image://stage/ground/...`), and the words stand on a plate of
+the night's colour. A game without an identity shows its cover on the
+landscape instead. The game's motion is told what happens there, as on
+Home: its coming in after an insertion or after a game, Play in focus and
+out of it, a launch, a launch refused or over before the game started, and
+its leaving. Its menu sounds play there too, MUN's under a dialog.
+
+A launch the launcher refuses, and an ejection or a giving back it
+refuses, are said in a dialog with the reason; the world stays as it was,
+so that either can be tried again, and a medium not ejected is said to be
+still in use.
+
+A whole card the console refuses (a manifest it cannot read, a version
+longer than it accepts, a file system with errors) has no cover and no
+world. The stage says so in the same dialog, with the reason worded from
+its code and the code itself, once for an insertion: the card service
+repeating it says nothing more, and the same card put in again is said
+again. A card already in when the console starts is said then. The dialog
+leaves the screen, the focus and the place on the arc as they were; it
+waits for another dialog, the keyboard or a starting game to be done, and
+goes with the card if the card is taken out. A game of the library that is
+refused keeps its own explanation in Games.
+
+Under a place's filter a game kept in several places is that place's copy,
+the one shown and the one played. When the games themselves change under
+the player (a medium comes in or goes), the focus stays on the game it was
+on, not on its position. How a session ended is said in a dialog, as on
+Home. Only the tiles on screen exist; each cover is decoded off the
+interface's thread at the size of its tile, with its corners rounded
+(`image://stage/cover/...`). A cover is examined as every image of a
+package is before a decoder sees it, read as PNG and nothing else, and not
+decoded at all when it is larger than a cover may be (1024 pixels a side).
+
+It is built to cost nothing while nothing changes:
+
+- **One picture behind everything.** The sky, the horizon's light and the
+  two grounds are composed once, at the screen's size, into one opaque
+  image (`image://stage/backdrop/<colour>`); the light's colour is a
+  parameter, so that a game's look can give its own later. The moon is the
+  same picture at every phase, its dark side shaded from the date.
+- **Icons from one atlas.** The icons are SVG files in `icons/`, each one
+  colour. `tools/icon_atlas.py` renders them into an 8-bit atlas
+  (`images/stage/icons.png`, coverage only) with an index; the shell tints
+  an icon as it is asked for (`image://stage/icon/<name>/<colour>`).
+  The atlas is committed, so building needs no SVG renderer; the index
+  keeps each source's hash, and `tests/sources_test.py` fails when an icon
+  changed without the atlas being made again (`python3 tools/icon_atlas.py`,
+  with `rsvg-convert` installed).
+- **No frame at rest.** Nothing animates by itself. The clock wakes once a
+  minute; the arc's line (`ArcLine`) is painted again only when the chosen
+  destination changes. `tests/behaviour.py --only stage` requires that two
+  seconds without input draw no frame, at 1080p and at 720p.
+
+Sizes are written in the pixels of a 1920x1080 screen and multiplied by the
+screen's own scale (`Tokens.unit`), as whole pixels. A background picture
+is drawn as wide as that screen whatever width it was made at, its height
+scaled with it (the sky, the far ground and the horizon's light come at
+2560 pixels wide). The sky, the far ground, the horizon's light, the icons
+and the MUN wordmark use the final art. The near ground and the moon are
+still placeholders. The atlas includes only the icons used by the shell.
 
 ### Display path
 
@@ -398,8 +601,9 @@ display through `/dev/fb0` and about 44 through DRM. Games keep drawing on
 first, and the shell takes the display again when it restarts.
 
 The device is `/dev/dri/card0`: Qt 6.8's linuxfb plugin opens that one
-whatever its KMS configuration names. Before Qt starts, the shell waits for
-card0 to be a usable display (`src/displaydevice.*`): driven by the real
+whatever its KMS configuration names. Before Qt starts, on linuxfb and on a
+board's GPU (eglfs, which cannot start without an output connected), the
+shell waits for card0 to be a usable display (`src/displaydevice.*`): driven by the real
 display driver, not a framebuffer the firmware left (simpledrm and the
 like), with a connector `connected`. It looks every 250 ms, and has the
 kernel read the connectors again every 2 s while none is, for
@@ -416,13 +620,14 @@ another card is named, since only the image (its kernel and command line)
 can make it card0. The shell then exits with 69, and the unit, which has no
 condition on the display, starts it again 5 seconds later, with no limit.
 So a display driver that comes up late, or a display plugged in later,
-still gets the interface. An interface that does not load exits with 70;
+still gets the interface, and with it the start-up: the first start of a
+boot is counted only once a display is there. An interface that does not load exits with 70;
 both are failures, never the clean stop (1) or the restart for a new mode
 (75).
 
-### A Game Card's identity (MUN Shape)
+### A game's identity (MUN Shape)
 
-A valid Game Card dresses Home while it is the active card
+A valid card dresses Home while it is the active card
 ([docs/shape.md](../../docs/shape.md)), from what the card service exported
 for this insertion and nothing else, and every package is drawn by the same
 code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
@@ -478,7 +683,7 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
     dressed one never eases out of that fade), only the knobs and wires
     fade, and the chosen bar turns back into a plate, so the panel's option
     is the only focus.
-  - The game's panel (the Game Card entry's): plate, text, focus on its
+  - The game's panel (the card entry's): plate, text, focus on its
     options.
   - Bands of MUN's glass in the plate's colour under the status line, the
     path and the hints, whose words take the text colour. The status
@@ -490,8 +695,8 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
     package asks (reached during the transition, then still) and its light
     in the game's colour. It is all of that or none: without that image
     (missing, or not decoded) the object is MUN's crescent, with neither the
-    game's outline nor its light. In the orbital design the object is MUN
-    Disk's disc at the orbit's centre while MUN Disk is in focus: the image
+    game's outline nor its light. In the orbital design the object is the
+    disc at the orbit's centre while the card entry is in focus: the image
     covers the disc around its hole, the organic outline swells and
     recedes its edge, the light is a halo; without the image, MUN's disk
     icon stays whole. The transitions grow from the object where it
@@ -608,7 +813,7 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
   ends for another reason while it reads leaves the same marker.
   Sounds are read in the mixer's format and within the contract's
   durations, the set whole or not at all.
-- **Settings** (Appearance and accessibility; Sound): *MUN Shape* Full (default), Colours only
+- **Settings** (Appearance and accessibility; Sound): *MUN Shape* Full (default), Colors only
   (colours and plates; no world, images or sounds, MUN's object, the
   palette's light as the ambient) or Off (MUN alone); *Game sounds on the
   menus*; *Reduce motion*, which makes every transition a fade and holds the
@@ -624,7 +829,17 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
   times to the journal. A key's judged time ends at the next frame on
   screen, which may have been on its way before the key; the file also
   gives the time to the frame that shows it (`shown`: the first one whose
-  scene was taken after the key).
+  scene was taken after the key). On the stage the same file gets the same
+  lines. The stage's window and keys are
+  always timed and nothing is asked of the scene clock for it, so the
+  stage draws what it draws, with a log or without one. Navigation comes
+  first there too: while a game's world of layers is drawn, a median time
+  from a key to the frame that shows it over 50 ms, in two 2 s windows in
+  a row, steps the world down one level of detail (and not again for 6 s).
+  Frame intervals are logged and not judged on the stage: after a key they
+  hold the world's own frames, at 10 or 20 a second, which are not late
+  frames of the interface. The stage itself never changes for it. A world
+  that is a motion scene has no levels to give up, on either interface.
 - **Behaviour regressions**: `tests/behaviour.py BUILD_DIR/mun-shell` runs
   the compiled binary offscreen with a scene of `tests/scenes/` in place of
   `Main.qml` (`MUN_SHELL_QML_DIR`), against exports made with the card
@@ -669,12 +884,12 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
     object found, and one that cannot run fails. The cases: an arrival's
     tide, a dialog that makes it wait, a return under a dialog, a removal
     mid-tide, *Eject safely* confirmed and refused, another card, Reduce
-    motion, Colours only, Off, a defective world, Settings over the world,
+    motion, Colors only, Off, a defective world, Settings over the world,
     the card object (a card block alone, with a world, a window that does
     not decode), the idle dimming and the key that wakes it;
   - with the options focused, frame by frame: a package ready after the
     options took the focus (a fade and a tide), *Eject safely*, a changed
-    choice (Colours only, Off, Full), another card; the dressed entries are
+    choice (Colors only, Off, Full), another card; the dressed entries are
     whole on every frame and MUN's ease; an arrival waits for Home's arc to
     be whole after Settings, and for a dialog's layer to fade;
   - the dressed arc's and panel's contrast measured on grabbed frames: the
@@ -723,7 +938,19 @@ display once, so the mode is chosen before `QGuiApplication` exists
 restarts the shell: it exits with status 75, which the unit restarts at once
 (`RestartForceExitStatus=75`), and returns to Display.
 
-A new mode is on trial. It is stored under a one-shot key that the next
+Settings › Display › Refresh rate offers the rates the display lists at
+the size in use (the player's, or Automatic's), progressive modes only,
+each once (60 Hz and 59.94 Hz are two), highest first, none above a board's
+cap; it shows the rate in use as its value, and only that where there is
+nothing to choose. A rate belongs to a size: it is stored with it
+(`1920x1080@50000`, in millihertz), so under Automatic choosing one fixes
+the size in use, and choosing a resolution again leaves the rate to the
+board (its cap's rate, 60 Hz before 59.94) or to Qt (the first mode of that
+size the display lists). The chosen mode is asked for as its own modeline,
+not by size. A stored rate the display no longer lists falls back to the
+board's, and the journal says so.
+
+A new mode, of resolution or rate, is on trial. It is stored under a one-shot key that the next
 start removes before opening the display, and the shell asks whether to
 keep it: without an answer it goes back to the previous one after 15
 seconds. A start that fails, shows nothing or loses power therefore leaves
@@ -742,10 +969,21 @@ environment (`QT_QPA_KMS_CONFIG`, `QT_QPA_EGLFS_KMS_CONFIG`) over the choice,
 which is then not offered. *Safe area* scales the interface to 97, 94 or 91 % for
 displays that crop their edges.
 
-A board's image may cap Automatic: `MUN_DISPLAY_MAX=1920x1080@60` in the
+A board's image may cap the display: `MUN_DISPLAY_MAX=1920x1080@60` in the
 unit's environment (a drop-in of the board's profile; the QEMU image sets
-none, and Automatic is then the display's own mode). The shell then starts
-in, from the modes the display lists:
+none, and Automatic is then the display's own mode). The cap bounds what
+the player is offered as well: no resolution wider or taller than it is in
+Settings, whatever the display lists, and a choice above it saved earlier
+falls back to Automatic.
+
+A board may offer more than it starts in: `MUN_DISPLAY_OFFER=2560x1440@60`
+names the largest size to offer and the rate each size is offered at. A
+size is then in Settings only where the display lists it at that rate (60,
+or 60/1.001 Hz), and the player's choice is asked for as that mode, not as
+the first of its size. No image sets it today: MUN Dev's profile keeps to
+its cap, so it offers 720p and 1080p and no 1440p.
+
+Under Automatic the shell starts in, from the modes the display lists:
 
 1. the cap's size at its rate, 60.000 Hz before 59.940 Hz (the television
    rate, 60/1.001), then the preferred mode, then the list's order;
@@ -768,9 +1006,9 @@ mun-shell: display: requested 1920x1080@60.000 (the cap 1920x1080@60), applied 1
 A difference is logged as an error. The player's own choice in Settings is
 not capped.
 
-### Colour range and bits per channel
+### Color range and bits per channel
 
-Settings › Display › Colour range sets how the console sends its colours:
+Settings › Display › Color range sets how the console sends its colours:
 *Automatic* (the default), *Full* or *Limited*. A TV that expects one and
 gets the other shows grey blacks, or merges its darkest shades into black.
 The shell sets it before Qt opens the display (`src/displaymode.cpp`, the
@@ -799,7 +1037,11 @@ mun-shell: display: signal: at most 8 bits per channel (the board's cap); range 
 
 ## Settings
 
-Six sections, none of which needs an account. An option either works (it
+Seven sections in the interface before the stage, the ones the table
+below describes; the stage lists nine (Display, Sound, Controllers,
+Storage, Network, Appearance, Privacy, Language and time, System), with the
+same options, and Storage and Privacy saying *Not available yet*. None
+needs an account. An option either works (it
 changes the console at once and is kept), informs (it shows the value as the
 system has it), or says *Not available yet*: the console never offers what
 it cannot do.
@@ -808,24 +1050,30 @@ it cannot do.
 | --- | --- | --- |
 | Display | Resolution | Works: Automatic (default), or 720p, 1080p or 1440p where the display takes them; kept once confirmed, back to the previous one on its own otherwise (*Resolution*) |
 | | Safe area | Works: 100 (default), 97, 94 or 91 %; kept |
-| | Colour range | Works: Automatic (default), Full or Limited; kept; a change restarts the shell (*Colour range and bits per channel*) |
-| | HDR, refresh rate | Not available yet |
+| | Color range | Works: Automatic (default), Full or Limited; kept; a change restarts the shell (*Color range and bits per channel*) |
+| | Refresh rate | Works: the rates the display lists at the size in use, under a board's cap; kept once confirmed, back to the previous one on its own otherwise (*Resolution*) |
+| | HDR | Not available yet |
 | Sound | System sounds | Works: On (default) or Off, the menus' sounds and the start-up's (*Sounds*); kept |
-| | Game sounds on the menus | Works: On (default) or Off, a Game Card's own menu sounds and cue (*A Game Card's identity*); kept |
-| | Output, format | Not available yet |
-| Appearance and accessibility | MUN Shape | Works: Full (default), Colours only or Off (*A Game Card's identity*); kept |
+| | Game sounds on the menus | Works: On (default) or Off, a game's own menu sounds and cue (*A game's identity*); kept |
+| | Output | Informs: where the sound goes, as the image declares it (`MUN_SHELL_SOUND_OUTPUT`: HDMI · TV on a board, Virtual machine in the laboratory's guests) while a sound card is there; the card's own name when the image declares nothing; None without a card |
+| | Format | Informs: the format of the console's own sounds, Stereo · 48 kHz; a game plays in its own; nothing without a card |
+| Appearance and accessibility | MUN Shape | Works: Full (default), Colors only or Off (*A game's identity*); kept |
 | | Reduce motion | Works: Off (default) or On; Home's world and objects hold still, every transition is a fade, the start-up loses its shake, tremor and flicker; kept |
 | Language and time | Language | Works: English (default) or Español; kept |
 | | Time format | Works: 24-hour (default) or 12-hour; kept |
-| | Time zone | Informs: the system's zone, set by the image |
-| | Set time | Not available yet |
-| Network | Ethernet, Wi-Fi | Inform: as the kernel sees them (not detected, not connected, connected; no adapter); joining networks is not available yet |
+| | Time set by | Works: The internet (default: a time client asks a time server while a network is up) or You; the row says whether the time has been synchronized (*The clock*) |
+| | Time zone | Works: chosen among tzdata's zones, by region and then city; the instant does not move (*The clock*) |
+| | Day, Month, Year, Hour, Minute | Shown while the time is set by You: Left and Right change a field, A sets the time they show, in the current zone (*The clock*) |
+| Network | Internet connection | Works: On or Off, the welcome's answer (*The network*); kept by `mun-network` |
+| | Ethernet | Informs: not detected, off (the internet off), not connected or connected, and its address; a cable connects by itself |
+| | Wi-Fi | Works, with the internet on: On (default) or Off; Network, the one joined and its address; Find networks, what a scan found, A joins one (its password asked on the keyboard on screen); Saved networks, A forgets one after asking (*The network*); kept by wpa_supplicant |
+| Controllers | Bluetooth | Works: Find controllers scans for 10 s, A pairs one (Just Works) and the console says whether it did; Paired lists them, connected or not, and A disconnects one, connects it again or forgets it (*Controllers*); kept by BlueZ. No adapter: says so |
 | System | Auto power off | Works: Never, or after 1 (default), 3 or 6 hours without input on the menus; kept. A game in progress does not count: the shell is stopped while it runs |
 | | Turn off console, About | Work |
 | | Updates | Not available yet |
 | | Developer mode | Informs: set by the image (on for a development build) |
 | | Reset settings | Works: every setting back to its default but the language; a resolution other than Automatic restarts the shell |
-| | Reset console | Works: after two confirmations, the console restarts and starts as on its first day, in English: the settings, the system's history and the shell's caches go, nothing of a Game Card ([mun-reset](../mun-reset/README.md)). Refused while a card is in the slot or a game runs |
+| | Reset console | Works: after two confirmations, the console restarts and starts as on its first day, in English: the settings, the system's history and the shell's caches go, nothing of a card ([mun-reset](../mun-reset/README.md)). Refused while a card is in the slot or a game runs |
 
 The settings live in `/var/lib/mun-shell/settings.ini`
 (`StateDirectory=mun-shell`). The file is read as untrusted input: a value
@@ -834,8 +1082,127 @@ the defaults until the next choice writes a valid one. Every change replaces
 the file whole (QSettings writes a new file and renames it over the old
 one), so a write cut short leaves the previous file as it was. The
 directory is not synced after the rename: power lost within seconds of a
-change may lose that change, never the file. Nothing else is stored in the
-console: games and saves live on their Game Cards.
+change may lose that change, never the file. The shell stores nothing else
+in the console. Games and saves live on their cards, except where the
+library is enabled ([library](../../docs/library.md)): the card service
+then keeps its packages and their saves on the console.
+
+## The clock
+
+Settings › Language and time says who sets the time and lets the player
+change it (`src/timecontrol.*`). The state is the system's, read from
+`timedatectl` (systemd-timedated) every few seconds while the section is
+shown: the time zone, whether the time is set from the internet, whether
+the system has a time client to do so (`systemd-timesyncd`, in the image),
+and whether it has synchronized. Changes go through one root helper,
+`deploy/mun-time`, run with sudo under the rule that names its words
+(`deploy/mun-shell.sudoers`); it checks each value before `timedatectl`
+sees it:
+
+- `zone AREA/CITY`: a name of letters, digits and `_+-/`, no `..`, that is
+  a zone file under `/usr/share/zoneinfo` (its `TZif` magic). Only how the
+  time is shown changes; the shell's own local time follows at once (`TZ`,
+  `tzset`, and QML's `Date.timeZoneUpdated()`). The laboratory's host
+  zone (`qemu-dev`, `lab-timezone`) does not replace a zone the player
+  chose: it applies the host's only while the zone is still the one it set.
+- `automatic on|off`: the time client on or off.
+- `set YYYY-MM-DDTHH:MM`: the wall-clock time in the current zone, by hand
+  only; `timedatectl` checks the calendar and refuses while the time is set
+  from the internet. Years 2025 to 2099.
+
+The time by hand is a draft shown in the fields Day, Month, Year, Hour
+and Minute. Until one is changed they follow the clock. Left and Right
+change a field on screen at once; A on any of them sets the time they
+show (with nothing changed, A sets nothing, so a time read minutes ago is
+never set back). Back with a change not set asks whether to set it
+(*Set it* / *Leave it*); Back in that dialog stays, the change kept.
+
+Run by the shell, the helper is inside the shell's sandbox (a read-only
+system but `/run/mun-shell`), so it writes nothing itself: the zone, the
+time and the client go through systemd-timedated, and the floor below is
+kept by starting `mun-time-save.service`; both run outside the sandbox.
+
+A board without a clock battery starts from an old time after a power cut.
+The system starts from the modification time of the time client's clock
+file (`/var/lib/systemd/timesync/clock`) when it is later than the image's
+own; `mun-time save` keeps that file current every quarter of an hour
+(`mun-time-save.timer`), as the system stops (`mun-time-stop.service`), and
+after a time set by hand. So after a power cut without a network the clock
+resumes from about when the console was last on, behind by the time it was
+off, until it is synchronized or set again. Zones listed: `zone1970.tab`,
+else `zone.tab`, by region then city; UTC on its own.
+
+## The network
+
+Nothing connects until the player allows it: the welcome asks, and
+Network's Internet connection changes the answer. Off, Ethernet and Wi-Fi
+only say so. On, a cable connects by itself (DHCP), and Network says
+whether one is connected and its address; Wi-Fi joins only the networks
+the player chose. The answer, its state, a scan, joining, forgetting and
+Wi-Fi on or off all come from `mun-network`
+([services/mun-network](../mun-network/README.md)), which the shell runs
+through `sudo -n` under its exact sudoers rule (`src/networkcontrol.*`);
+nothing is asked until Network is shown. Without a radio (the Q6A's needs
+drivers the image does not carry yet), Wi-Fi says there is no adapter.
+
+- **Find networks** scans and lists each network once, the one joined first,
+  then by signal (Excellent, Good, Fair, Weak), saying whether it is open or
+  saved; company (802.1X) and WEP networks are listed as not supported.
+  A on a network joins it at once when it is open or saved, and otherwise
+  asks its password. Back returns to the section, on Find networks.
+- **The password** is typed on the keyboard on screen (`qml/KeyboardLayer.qml`):
+  letters, digits and the symbols of printable ASCII, on two pages (`#+=`
+  and `abc`), Aa for capitals, Space, Delete, and Show or Hide above the
+  keys. With a controller the focus moves over the keys, A presses one, B
+  erases the last character and, with nothing typed, leaves. A keyboard
+  types straight in: Enter joins, Backspace erases, Escape leaves. Joining
+  needs 8 to 63 characters (or the key as 64 hex digits). The password goes
+  to the helper on its standard input and is cleared as the keyboard
+  closes.
+- **Joined**, the console says so and joins that network by itself from
+  then on. A refused password says so and offers to type it again; a
+  network not reached in time, or one this console cannot join, says why.
+- **Saved networks** lists the networks chosen; A asks whether to forget
+  one, and forgetting it removes its password too. A console reset forgets
+  them all.
+
+## Controllers
+
+A controller on a cable needs nothing. A Bluetooth controller is paired
+once and connects by itself whenever it is turned on: BlueZ keeps the
+pairing and trusts it. Everything comes from
+`mun-bluetooth` ([services/mun-bluetooth](../mun-bluetooth/README.md)), run
+through `sudo -n` (`src/bluetoothcontrol.*`); nothing is asked until
+Controllers is shown, or until the stage has nothing to drive it, and then
+the controllers paired are read every 5 s.
+
+**Without menus** (the stage, `qml/stage/Pairing.qml`): while neither a
+gamepad nor a keyboard is connected (`src/controllers.h`, counted by
+`src/gamepads.*`: a keyboard has letter keys and Enter), the stage covers
+everything but the start-up and looks for controllers in pairing mode, again
+and again, 10 s at a time. Only a device that says it is a controller
+(the helper's `kind`) is paired; the console then asks for A and B
+held together on it, for 0.3 s, within 30 s, and keeps it; without them it
+forgets it and looks again. A controller disconnected by hand is let back
+here, since nothing else can drive the console: when it comes back it is
+asked for A and B in the same way, and without them it is disconnected
+again, not forgotten. A controller or keyboard on a cable makes the
+layer go at once. Without Bluetooth, the layer says to plug one in. The
+interface before the stage (`MUN_SHELL_DESIGN=orbital`) has only
+Settings › Controllers.
+
+- **Find controllers** looks for 10 s and lists the controllers, keyboards
+  and mice it found that are not paired yet; a computer, a phone, a
+  television or headphones in range are never listed. A pairs one: Just Works, as controllers ask for; a device that
+  asks for a code is refused and the console says so, as it does for one
+  no longer in pairing mode.
+- **Paired** lists the controllers paired, connected or not; A opens what
+  can be done with one: Disconnect, Forget (after asking) or Cancel.
+  Disconnected by hand, a controller stays away, even switched on, until
+  Connect is chosen for it here: one that is on would otherwise be back
+  within seconds. A console reset forgets them all.
+- Without a Bluetooth adapter, Controllers says so. The Q6A's radio needs
+  the driver its profile builds into the image.
 
 ## Sounds
 
@@ -851,22 +1218,22 @@ System sounds off), `error` when launching, turning off or saving a choice
 fails, and `controller_connect` and `controller_disconnect` when a
 controller comes or goes while the shell runs. A card arriving is greeted
 by the game's own cue (*MUN Shape*), not by these. All of them follow
-Settings › Sound › System sounds. The start-up sound, `startup` (13.05 s),
+Settings › Sound › System sounds. The start-up sound, `startup` (5 s),
 plays once per boot with the start-up (*Motion*), at the level it was
 mastered at rather than the others' 3/4; skipping the start-up fades it
-out in 0.1 s. They are MUN's own, compiled in from `sounds/`, all in one
-chosen format: PCM, 16-bit, 48 kHz, stereo, only the format and the
-samples (no metadata chunks), the menus' under a second each, the
-events' under 3.5 and the start-up's under 13.1 (`tests/test_os.py`
-checks all of that, and that every one is used); the start-up's was made from
-its 96 kHz, 24-bit master, resampled with a linear-phase filter (no sample
-moves in time) and dithered to 16 bits. The shell asks ALSA for that format and lets it convert
+out in 0.1 s. It is read from the file the image carries, not compiled in,
+and is not covered by the Apache License (`NAME-AND-LOGO.txt`). The
+others are MUN's own, compiled in from `sounds/`; all are in one chosen
+format: PCM, 16-bit, 48 kHz, stereo, and the compiled-in ones hold only
+the format and the samples (no metadata chunks), the menus' under a second
+each, the events' under 3.5 (`tests/test_os.py` checks all of that, and
+that every one is used). The shell asks ALSA for that format and lets it convert
 when a device plays another; it has been heard only through the virtual
 console's sound device, and physical outputs are tested on the chosen board.
 
-While a Game Card with its own sounds is active and *Game sounds on the
+While a card with its own sounds is active and *Game sounds on the
 menus* is on, the menus play the game's `move`, `enter` and `back` instead,
-and its `insert` once when the card arrives (*A Game Card's identity*).
+and its `insert` once when the card arrives (*A game's identity*).
 
 `src/systemsounds.*` plays them through ALSA's default device, the one the
 games use: the unit adds the `audio` group. A worker thread mixes up to
@@ -880,10 +1247,20 @@ rather than exact zeros. While the menus are shown with their sounds on,
 dimmed too, the device stays open, at about one percent of a core on a
 board: an HDMI display may need a moment to hear a stream that starts
 again, and the first move after a pause would be lost in it. For the same
-reason, at the first start of a boot it is opened as the shell starts,
-before the start-up (*Motion*). Otherwise it
+reason, it is opened as the shell starts, before the interface loads:
+at the first start of a boot before the start-up (*Motion*), and at every
+start after a game before its result is shown, whose sound would otherwise
+begin a stream the display has not yet heard. Otherwise it
 is let go after three seconds of silence; the shell holds none of it while
-a game runs (the launcher stops the shell first). A device that
+a game runs (the launcher stops the shell first). After a change of the
+display's mode (a resolution, a rate, a colour range, or a reset that undid
+one), the display's link retrains and the device fails once about half a
+second after it opened: for ten seconds after such a start a device that
+fails is tried again every quarter of a second, not every five, and past
+that window it goes back to five. Asked to stop (SIGTERM,
+as a game starts), the shell fades out whatever it is playing over 0.3 s
+and then ends, so Play's sound does not click off; a second SIGTERM ends it
+at once. A device that
 fails is opened afresh at once; no device, or one that fails again, means
 silence and one line in the journal, after ALSA's own lines about that
 failure. It is tried again after five seconds, by the next sound or, while
@@ -898,31 +1275,35 @@ or records to `audio.wav` (`--audio wav`).
 
 English is the default and Spanish the other choice; every string is
 written in both where it is used (`I18n.t("…", "…")`). The console's
-services word their messages in Spanish: in English the shell says what it
-knows by each message's code (card errors, launch refusals, session
-results) and shows the service's own words only when it has nothing better.
+services say what happened with a stable code and, for the journal, a
+sentence of their own. The shell words the code in the player's language
+(`I18n.qml`: card errors and launch refusals in `errorTexts`, session
+results by their reason, the notes of a session's saves in `saveNote`) and
+never shows the service's sentence. A code it does not know reads as a
+generic line in that language ("The card could not be used.", "The console
+could not do that.", "The session ended."). `tests/test_error_codes.py`
+holds these tables against the codes the services send.
 
 ## Card states on Home
 
-| State | Status line | The Game Card entry and its panel |
+| State | Status line | The card entry and its panel |
 | --- | --- | --- |
 | Reader unavailable | "Reader unavailable" | "No reader"; the panel says the console cannot reach its card reader and reconnects on its own. Shown while the socket is down, never confused with "no card" |
-| Absent | "Slot empty" | "Empty"; "Insert a Game Card…" |
+| Absent | "Slot empty" | "Empty"; "Insert a card with a game…" |
 | Reading | "Reading the card…" | "Reading…"; the rest of the UI stays usable |
 | Valid | The title, the slot's light in the LED's white | The title; the crescent fills; options *Play* (a game with an entry and a reachable, idle launcher) and *Eject safely*. While the launcher does not answer both say "Unavailable", with a note: the console cannot do it right now and, if that does not pass by itself, to turn the console off and on again to play, or off before taking the card out |
 | Invalid | "Card not valid" | "Not valid"; the panel gives the reason; *Details* opens the code, the service's detail and what to do |
-| Released | "Remove the card" | "Remove it"; "You can remove the Game Card" |
-| Another card waiting | — | The panel adds that another Game Card is waiting: it will be read when the current one is removed |
+| Released | "Remove the card" | "Remove it"; "You can remove the card" |
+| Another card waiting | — | The panel adds that another card is waiting: it will be read when the current one is removed |
 
-The table gives the entry's words in the previous design (*Game Card*). In
-the orbital design the same entry is *MUN Disk*: with the slot empty it
-says "Insert a disk" and its panel "Insert a MUN Disk"; the other states
-keep the words above, which still say Game Card.
+The table gives the entry's words in the previous design (*Card*). In
+the orbital design the same entry, also *Card*, says "Insert a card" with
+the slot empty, and so does its panel; the other states keep the words
+above.
 
 Universe (My games in the previous design) lists the games the console has
-in front of it: today the Game Card in the slot. The console itself holds
-no games, and says so ("Nothing here yet. Your games travel on their MUN
-Disks.").
+in front of it: today the card in the slot. The console itself holds
+no games, and says so ("Nothing here yet.").
 
 ## Playing
 
@@ -932,12 +1313,12 @@ covers Home and input waits. The launcher stops the shell, runs the game as
 ends for any reason. The shell then comes back straight to Home, never
 through the start-up (it plays once per boot), with the session's result in
 a dialog (A or B acknowledges it): "Session ended", "The game closed
-unexpectedly", "The Game Card was removed", "The card reader was lost", "The
-Game Card has no valid program", "The game could not start", "The session
+unexpectedly", "The card was removed", "The card reader was lost", "The
+game has no valid program", "The game could not start", "The session
 was interrupted", with what happened to the progress ("Progress saved on the
-Game Card.", "Progress after HH:MM was not saved on the Game Card." when the
+card.", "Progress after HH:MM was not saved on the card." when the
 card left with changes it does not hold, "The latest progress was not saved
-on the Game Card."; in Spanish the launcher's own words,
+on the card."; each from a note of the result, in either language,
 [docs/saves.md](../../docs/saves.md#what-the-player-is-told)). The result may arrive
 a moment after the shell starts (the launcher records it on its next poll);
 the dialog then opens over whatever is shown. A refused launch is said
@@ -949,7 +1330,7 @@ dialogs comes from the game.
 *Eject safely* asks the launcher for a safe release (`{"type": "release"}`
 on its socket): refused with a visible reason while a session uses the card,
 otherwise the card service flushes, unmounts and publishes `released`, and
-Home says "You can remove the Game Card". The shell never touches the device.
+Home says "You can remove the card". The shell never touches the device.
 
 ## Controls
 
@@ -985,11 +1366,13 @@ nothing goes back through the kernel.
 
 Tested: GameSir Nova Lite over Bluetooth, on a laboratory board, in its
 Android mode (kernel `hid-generic`) and its Switch mode (a Pro Controller to
-the kernel, `hid-nintendo`). Planned, not tested: DualShock 4 and DualSense
-(`hid-playstation`), Xbox controllers (`xpad`, `hid-microsoft`) and
-Nintendo's own (`hid-nintendo`), which the kernel reports with the same
+the kernel, `hid-nintendo`); and a DualShock 4-type pad over Bluetooth on
+the MUN Dev board, in the menus and in a game. Planned, not tested:
+DualSense (`hid-playstation`), Xbox controllers (`xpad`, `hid-microsoft`)
+and Nintendo's own (`hid-nintendo`), which the kernel reports with the same
 codes.
-Pairing is the system's (BlueZ), not the shell's.
+Pairing is BlueZ's; the shell asks for it through
+[`mun-bluetooth`](../mun-bluetooth/README.md).
 
 ## Build and run
 
@@ -1022,7 +1405,7 @@ Under a desktop session (X11/Wayland) the same binary runs in a window: unset
 - A shell that reaches its memory ceiling (`MemoryMax=2G`) is killed alone,
   with the result `oom-kill`, and started again like any failure. The
   decoding markers stay, so if a card's image was being read, that
-  insertion is skipped from then on (*A Game Card's identity*).
+  insertion is skipped from then on (*A game's identity*).
 - A resolution that leaves the screen dark goes back by itself after 15
   seconds, and a restart or power cut before it is kept does the same. The
   choice is `display/resolution` in the settings file; removing the line

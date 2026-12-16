@@ -4,6 +4,9 @@ inotify; the Linux-only pieces run where Linux is."""
 
 import base64
 import calendar
+import contextlib
+import errno
+import functools
 import hashlib
 import json
 import os
@@ -21,7 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import card_link  # noqa: E402
+import directory_saves  # noqa: E402
 import launchd  # noqa: E402
+import save_units  # noqa: E402
 from test_launchd import FakeRunner, Harness, game_card  # noqa: E402
 
 SPEC = {"directory": ".Sample/save", "units": ["*.sav", "screen-*.zsc"], "checks": ["zlib-xml", "zlib"],
@@ -82,12 +88,17 @@ class SyncCase(unittest.TestCase):
         self.dest = Path(tempfile.mkdtemp()) / "s1"
         (self.dest / "work").mkdir(parents=True)
         self.host, self.sent = FakeHost(), []
+        self.asked = []                  # the questions about what the card holds, each its `done`
         self.watch = FakeInotify()
         self.clock = [1_790_000_000.0]
-        self.sync = launchd.DirectorySync("s1", dict(SPEC), self.dest, os.getuid(), os.getgid(), self.host,
-                                          lambda path, size, digest, done: self.sent.append((json.loads(Path(path).read_bytes()), done)),
-                                          wall=lambda: self.clock[0], inotify_factory=lambda: self.watch,
-                                          root_ids=(os.getuid(), os.getgid()), lease=self.host.lease)
+        directory = launchd.SaveDirectory("s1", self.dest, uid=os.getuid(), gid=os.getgid())
+        platform = directory_saves.CapturePlatform(wall=lambda: self.clock[0], inotify_factory=lambda: self.watch,
+                                           root_ids=(os.getuid(), os.getgid()), lease=self.host.lease)
+        self.sync = launchd.DirectorySync(
+            directory, dict(SPEC), self.host,
+            lambda path, size, digest, base, done: self.sent.append((json.loads(Path(path).read_bytes()), done)),
+            asker=self.asked.append, platform=platform, log=launchd.log,
+        )
         self.addCleanup(self.sync.close)
 
     def prepare(self, card_save=None, staged=None):
@@ -102,15 +113,23 @@ class SyncCase(unittest.TestCase):
 
     def game_writes(self, name, data, close=True):
         (self.savedir / name).write_bytes(data)
-        self.watch.events.append((launchd.IN_CREATE, name))
+        self.watch.events.append((directory_saves.IN_CREATE, name))
         if close:
-            self.watch.events.append((launchd.IN_CLOSE_WRITE, name))
+            self.watch.events.append((directory_saves.IN_CLOSE_WRITE, name))
 
     def files_sent(self, index=-1):
         return {f["path"]: base64.b64decode(f["data"]) for f in self.sent[index][0]["files"]}
 
     def answer(self, ok=True, index=-1, **error):
         self.sent[index][1]({"ok": True, "bytes": 1000} if ok else {"ok": False, "error": error})
+
+    def tell(self, files=None, **error):
+        """The card service answers the one question out about what the
+        card holds: these units, by their digests, or `error`."""
+        self.assertEqual(len(self.asked), 1, "one question out")
+        done = self.asked.pop()
+        done({"ok": True, "units": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
+             if not error else {"ok": False, "error": error})
 
 
 class CaptureRuleTests(SyncCase):
@@ -124,7 +143,8 @@ class CaptureRuleTests(SyncCase):
         self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT})
         self.answer()
         summary = self.sync.summary("exited")
-        self.assertTrue(summary["ok"]); self.assertIn("Partida guardada en la Game Card", summary["message"])
+        self.assertTrue(summary["ok"]); self.assertIn("Partida guardada en la tarjeta", summary["message"])
+        self.assertEqual(summary["notes"], [{"code": "saved", "saved_at": summary["synced_at"]}])
 
     def test_no_capture_without_a_close(self):
         self.prepare()
@@ -141,7 +161,7 @@ class CaptureRuleTests(SyncCase):
         self.sync.poll()
         self.assertEqual(self.sent, [], "no retry until the next close")
         self.host.writing = []
-        self.watch.events.append((launchd.IN_CLOSE_WRITE, "screen-0000.zsc"))
+        self.watch.events.append((directory_saves.IN_CLOSE_WRITE, "screen-0000.zsc"))
         (self.savedir / "screen-0000.zsc").write_bytes(THUMB)
         self.sync.poll()
         self.assertEqual(set(self.files_sent()), {"save-0000.sav", "screen-0000.zsc"})
@@ -165,8 +185,9 @@ class CaptureRuleTests(SyncCase):
         self.assertFalse(summary["ok"])
         self.assertEqual(summary["error"]["code"], "save_unverified")
         self.assertEqual(summary["message"].split("\n"),
-                         ["Los cambios de la partida de esta sesión no llegaron a la Game Card",
+                         ["Los cambios de la partida de esta sesión no llegaron a la tarjeta",
                           "No se pudo comprobar si el juego estaba escribiendo sus partidas, y no se copiaron mientras se jugaba"])
+        self.assertEqual(summary["notes"], [{"code": "not_delivered"}, {"code": "save_unverified"}])
 
     def test_a_writer_in_the_middle_or_a_later_capture_leaves_no_such_notice(self):
         self.prepare()
@@ -182,7 +203,7 @@ class CaptureRuleTests(SyncCase):
         self.answer()
         summary = self.sync.summary("exited")
         self.assertEqual((done, summary["ok"], summary["error"]), ([True], True, None))
-        self.assertIn("Partida guardada en la Game Card", summary["message"])
+        self.assertIn("Partida guardada en la tarjeta", summary["message"])
 
     def test_a_torn_unit_keeps_its_last_valid_version(self):
         self.prepare(envelope({"save-0000.sav": SLOT, "save-0001.sav": SLOT}))
@@ -205,16 +226,17 @@ class CaptureRuleTests(SyncCase):
         self.assertEqual(set(self.files_sent()), {"save-0000.sav"})
         self.answer()
         self.assertIn("incompleta y no se guardó", self.sync.summary("exited")["message"])
+        self.assertIn({"code": "slot_left_out"}, self.sync.summary("exited")["notes"])
 
     def test_a_deleted_unit_stays_on_the_card_and_an_identical_snapshot_is_not_rewritten(self):
         self.prepare(envelope({"save-0000.sav": SLOT}))
         (self.savedir / "save-0000.sav").unlink()
-        self.watch.events.append((launchd.IN_DELETE, "save-0000.sav"))
+        self.watch.events.append((directory_saves.IN_DELETE, "save-0000.sav"))
         self.game_writes("screen-0000.zsc", THUMB)
         self.sync.poll()
         self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT, "screen-0000.zsc": THUMB})
         self.answer()
-        self.watch.events.append((launchd.IN_CLOSE_WRITE, "screen-0000.zsc"))
+        self.watch.events.append((directory_saves.IN_CLOSE_WRITE, "screen-0000.zsc"))
         self.sync.poll()
         self.assertEqual(len(self.sent), 1, "same bytes as the card holds: not written again")
 
@@ -223,7 +245,7 @@ class CaptureRuleTests(SyncCase):
         outside = self.dest / "outside"; outside.write_bytes(SLOT2)
         (self.savedir / "save-0000.sav").unlink(); (self.savedir / "save-0000.sav").symlink_to(outside)
         (self.savedir / "save-0001.sav").unlink(); os.link(outside, self.savedir / "save-0001.sav")
-        self.watch.events += [(launchd.IN_CLOSE_WRITE, "save-0000.sav"), (launchd.IN_CLOSE_WRITE, "save-0001.sav")]
+        self.watch.events += [(directory_saves.IN_CLOSE_WRITE, "save-0000.sav"), (directory_saves.IN_CLOSE_WRITE, "save-0001.sav")]
         self.sync.poll()
         self.assertEqual(self.sent, [], "both carried from the card: the card already holds this")
         self.assertEqual(sorted(self.sync.carried), ["save-0000.sav", "save-0001.sav"])
@@ -241,9 +263,35 @@ class CaptureRuleTests(SyncCase):
     def test_a_failed_write_is_reported_and_retried_at_the_next_save_point(self):
         self.prepare()
         self.game_writes("save-0000.sav", SLOT); self.sync.poll()
-        self.answer(ok=False, code="no_space", message="La Game Card está llena")
-        self.assertIn("La última partida no se guardó: La Game Card está llena", self.sync.summary("exited")["message"])
+        self.answer(ok=False, code="no_space", message="La tarjeta está llena")
+        self.assertIn("La última partida no se guardó: La tarjeta está llena", self.sync.summary("exited")["message"])
+        self.assertEqual(self.sync.summary("exited")["notes"], [{"code": "not_saved", "error": "no_space"}])
         self.game_writes("save-0000.sav", SLOT2); self.sync.poll()
+        self.assertEqual(len(self.sent), 1, "a write that failed in the writing: the card is asked first")
+        self.tell({}); self.sync.poll()
+        self.answer()
+        self.assertTrue(self.sync.summary("exited")["ok"])
+
+    def test_a_write_that_cannot_be_sent_is_reported_and_the_next_save_point_writes(self):
+        self.prepare()
+        sender, calls = self.sync.sender, []
+
+        def no_thread(path, size, digest, base, done):
+            calls.append(path)
+            raise RuntimeError("can't start new thread")
+        self.sync.sender = no_thread
+        self.game_writes("save-0000.sav", SLOT); self.sync.poll()
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(self.sync.in_flight, "nothing is waiting for an answer that cannot come")
+        self.assertFalse(calls[0].exists(), "the payload that was not sent is not left behind")
+        self.assertIn("La última partida no se guardó", self.sync.summary("exited")["message"])
+        self.sync.sender = sender
+        self.game_writes("save-0000.sav", SLOT2); self.sync.poll()
+        self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT2})
+        self.game_writes("save-0000.sav", SLOT); self.sync.poll()
+        self.assertEqual(len(self.sent), 1, "still one write at a time")
+        self.answer(); self.sync.poll()
+        self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT}, "the waiting save goes once the first is answered")
         self.answer()
         self.assertTrue(self.sync.summary("exited")["ok"])
 
@@ -286,7 +334,7 @@ class CaptureRuleTests(SyncCase):
 
     def test_the_directory_itself_moved_is_reported(self):
         self.prepare()
-        self.watch.events.append((launchd.IN_MOVE_SELF, ""))
+        self.watch.events.append((directory_saves.IN_MOVE_SELF, ""))
         self.sync.poll()
         self.game_writes("save-0000.sav", SLOT); self.sync.poll()
         self.assertEqual(self.sent, [])
@@ -312,6 +360,7 @@ class FinalCaptureTests(SyncCase):
         self.assertEqual(self.sent, [], "carrying the card's own version changes nothing: no write")
         self.assertEqual(done, [True])
         self.assertIn("se conservó su versión anterior", self.sync.summary("crashed")["message"])
+        self.assertIn({"code": "slot_kept_previous"}, self.sync.summary("crashed")["notes"])
 
     def test_nothing_changed_nothing_written(self):
         self.prepare(envelope({"save-0000.sav": SLOT}))
@@ -319,6 +368,7 @@ class FinalCaptureTests(SyncCase):
         self.sync.final(lambda: done.append(True))
         self.assertEqual((self.sent, done), ([], [True]))
         self.assertEqual(self.sync.summary("exited")["message"], "")
+        self.assertEqual(self.sync.summary("exited")["notes"], [])
 
     def test_card_gone_reports_what_was_lost(self):
         self.prepare()
@@ -337,15 +387,217 @@ class FinalCaptureTests(SyncCase):
         self.sync.final(lambda: None, write=False)
         expected = time.strftime("%H:%M", time.localtime(calendar.timegm((2026, 9, 26, 7, 2, 0, 0, 0, 0))))
         self.assertIn(f"posteriores a las {expected}", self.sync.summary("card_removed")["message"])
+        # The same instant as a figure, for the shell to show as a clock time.
+        self.assertEqual(self.sync.summary("card_removed")["notes"],
+                         [{"code": "lost_after", "held_at": float(calendar.timegm((2026, 9, 26, 7, 2, 0, 0, 0, 0)))}])
 
-    def test_an_unanswered_write_is_reported_as_not_saved(self):
+    def codes(self, reason="exited"):
+        summary = self.sync.summary(reason)
+        return [note["code"] for note in summary["notes"]], summary["ok"]
+
+    def test_an_unanswered_write_is_unconfirmed_not_lost(self):
+        # The card service may still write it: neither saved nor not saved.
         self.prepare()
         self.game_writes("save-0000.sav", SLOT)
         self.sync.final(lambda: None)
         self.sync.abandon()
-        self.assertIn("no respondió a tiempo", self.sync.summary("exited")["message"])
+        self.assertEqual(self.codes(), (["save_unconfirmed"], False))
+        self.assertIn("No se pudo confirmar", self.sync.summary("exited")["message"])
         self.answer()                                  # a late answer changes nothing
-        self.assertFalse(self.sync.summary("exited")["ok"])
+        self.assertEqual(self.codes(), (["save_unconfirmed"], False))
+
+    def test_a_write_not_answered_in_the_session_is_tried_once_more_at_its_end(self):
+        # The one further attempt any failed write gets (final): it is the
+        # last word, confirmed or again unanswered.
+        for again, expected in ((True, (["saved"], True)), (False, (["save_unconfirmed"], False))):
+            with self.subTest(confirmed=again):
+                self.setUp()
+                self.prepare()
+                self.game_writes("save-0000.sav", SLOT)
+                self.sync.poll()
+                self.answer(False, code="save_timeout", message="El lector no respondió al guardado")
+                self.assertEqual(self.codes(), (["save_unconfirmed"], False))
+                done = []
+                self.sync.final(functools.partial(done.append, True))
+                self.tell({"save-0000.sav": SLOT})          # the unanswered write landed
+                self.assertEqual((len(self.sent), done), (2, []))
+                if again:
+                    self.answer()
+                else:
+                    self.answer(False, code="save_timeout", message="El lector no respondió al guardado")
+                self.assertEqual((len(self.sent), done, self.codes()), (2, [True], expected))
+
+    def test_an_attempt_refused_after_an_unanswered_write_leaves_it_unconfirmed(self):
+        # As a slow card does it: the card service, still writing the one
+        # it never answered, refuses the next as busy. That first write
+        # may land: nothing is known to be lost.
+        for code in ("save_busy", "no_space"):
+            with self.subTest(code=code):
+                self.setUp()
+                self.prepare()
+                self.game_writes("save-0000.sav", SLOT)
+                self.sync.poll()
+                self.answer(False, code="save_timeout", message="El lector no respondió al guardado")
+                self.sync.final(lambda: None)
+                self.tell({"save-0000.sav": SLOT})
+                self.assertEqual(len(self.sent), 2)
+                self.answer(False, code=code, message="x")
+                self.assertEqual(self.codes(), (["save_unconfirmed"], False))
+
+    def test_newer_progress_refused_after_an_unanswered_write_is_two_facts(self):
+        # The unanswered write carried A and may land; B, the game's last
+        # word, was refused and is not on the card. Neither stands for the
+        # other. The same bytes refused (the test above) are one fact.
+        for code in ("save_busy", "no_space"):
+            with self.subTest(code=code):
+                self.setUp()
+                self.prepare()
+                self.game_writes("save-0000.sav", SLOT)
+                self.sync.poll()
+                self.answer(False, code="save_timeout", message="El lector no respondió al guardado")
+                self.game_writes("save-0000.sav", SLOT2)
+                done = []
+                self.sync.final(functools.partial(done.append, True))
+                self.tell({"save-0000.sav": SLOT})
+                self.assertEqual((len(self.sent), self.files_sent()), (2, {"save-0000.sav": SLOT2}))
+                self.answer(False, code=code, message="x")
+                summary = self.sync.summary("exited")
+                self.assertEqual((done, summary["notes"], summary["ok"]),
+                                 ([True], [{"code": "not_saved", "error": code}, {"code": "earlier_unconfirmed"}], False))
+                self.assertIn("No se pudo confirmar un guardado anterior", summary["message"])
+
+    def test_what_the_card_holds_is_not_assumed_after_a_write_of_unknown_outcome(self):
+        # A is confirmed, B is sent, the game goes back to A. Skipping A as
+        # "already on the card" is right only when B is known not to be there.
+        timeout = {"code": "save_timeout", "message": "El lector no respondió al guardado"}
+        # With B's outcome unknown the card is asked first, and says what it
+        # holds: B after no answer, A after a write that failed.
+        for fate, written_again, on_card in ((timeout, True, SLOT2),                    # no answer: B may be there
+                                             ({"code": "no_space", "message": "x"}, True, SLOT),  # failed: not known
+                                             ({"code": "save_busy", "message": "x"}, False, None),   # refused before writing
+                                             ({"code": "save_failed", "message": "x"}, False, None),  # never left the console
+                                             (None, True, None)):                         # confirmed: B is there
+            with self.subTest(fate=fate and fate["code"]):
+                self.setUp()
+                self.prepare()
+                self.game_writes("save-0000.sav", SLOT)
+                self.sync.poll()
+                self.answer()
+                self.game_writes("save-0000.sav", SLOT2)
+                self.sync.poll()
+                self.assertEqual(len(self.sent), 2)
+                if fate is None:
+                    self.answer()
+                else:
+                    self.answer(False, **fate)
+                self.game_writes("save-0000.sav", SLOT)
+                done = []
+                self.sync.final(functools.partial(done.append, True))
+                if on_card is not None:
+                    self.tell({"save-0000.sav": on_card})
+                self.assertEqual((len(self.sent), self.asked), (3 if written_again else 2, []))
+                if written_again:
+                    self.assertEqual((self.files_sent(), done), ({"save-0000.sav": SLOT}, []))
+                    self.answer()
+                    self.assertEqual(self.codes(), (["saved"], True))
+                self.assertEqual(done, [True])
+
+    def test_unchanged_known_data_is_still_not_written(self):
+        # The fast path: restored or confirmed, and nothing uncertain since.
+        self.prepare(envelope({"save-0000.sav": SLOT}))
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.game_writes("save-0000.sav", SLOT2)
+        self.sync.poll()
+        self.answer()
+        self.game_writes("save-0000.sav", SLOT2)
+        done = []
+        self.sync.final(functools.partial(done.append, True))
+        self.assertEqual((len(self.sent), done, self.codes()), (1, [True], (["saved"], True)))
+
+    def test_a_write_given_up_at_the_deadline_leaves_the_card_unknown(self):
+        self.prepare(envelope({"save-0000.sav": SLOT}))
+        self.game_writes("save-0000.sav", SLOT2)
+        self.sync.poll()
+        self.sync.abandon()
+        self.assertFalse(self.sync.card_known)
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.tell({"save-0000.sav": SLOT})                # the write given up never landed
+        self.sync.poll()
+        self.assertEqual((len(self.sent), self.files_sent()), (2, {"save-0000.sav": SLOT}))
+
+    def test_a_write_confirmed_after_an_unanswered_one_and_then_one_refused_is_not_saved(self):
+        # Once a write is confirmed nothing is unknown any more: a later
+        # refusal is a plain failure, with the confirmed one as earlier.
+        self.prepare()
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.answer(False, code="save_timeout", message="El lector no respondió al guardado")
+        self.game_writes("save-0000.sav", SLOT2)
+        self.sync.poll()
+        self.tell({"save-0000.sav": SLOT})
+        self.sync.poll()
+        self.answer()
+        self.assertEqual(self.codes(), (["saved"], True))
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.final(lambda: None)
+        self.answer(False, code="no_space", message="x")
+        self.assertEqual(self.codes(), (["not_saved"], False))
+
+    def test_a_write_the_card_service_refused_is_not_saved(self):
+        for code in ("no_space", "save_failed", "write_failed"):
+            with self.subTest(code=code):
+                self.setUp()
+                self.prepare()
+                self.game_writes("save-0000.sav", SLOT)
+                self.sync.final(lambda: None)
+                self.answer(False, code=code, message="x")
+                summary = self.sync.summary("exited")
+                self.assertEqual((self.codes(), summary["notes"][0]["error"]), ((["not_saved"], False), code))
+
+    def test_an_unanswered_write_after_a_confirmed_one_names_the_earlier_one(self):
+        self.prepare()
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll(); self.answer()
+        confirmed = self.sync.last_ok_at
+        self.game_writes("save-0000.sav", SLOT2)
+        self.sync.final(lambda: None)
+        self.sync.abandon()
+        self.assertEqual(self.sync.summary("exited")["notes"],
+                         [{"code": "save_unconfirmed"}, {"code": "saved_earlier", "saved_at": confirmed}])
+
+    def test_a_card_taken_out_with_a_write_out_is_unconfirmed(self):
+        # The write may have reached the card before it left; or, its card
+        # not shown to be in the slot, it may be on the card that left.
+        for reason in ("card_removed", "reader_lost", "edition_unverified"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.prepare()
+                self.game_writes("save-0000.sav", SLOT)
+                self.sync.poll()
+                self.assertEqual(len(self.sent), 1)
+                self.sync.final(lambda: None, write=False)
+                self.assertEqual(self.codes(reason), (["save_unconfirmed"], False), "while it is out")
+                self.sync.abandon()
+                self.assertEqual(self.codes(reason), (["save_unconfirmed"], False))
+
+    def test_a_service_lost_during_a_write_is_unconfirmed(self):
+        # The connection closed without an answer: the forwarding says so.
+        self.prepare()
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.answer(False, code="save_timeout", message="El lector no respondió al guardado")
+        self.sync.final(lambda: None, write=False)
+        self.assertEqual((self.codes("reader_lost"), len(self.sent)), ((["save_unconfirmed"], False), 1))
+
+    def test_a_write_the_card_service_said_failed_as_the_card_left_is_lost(self):
+        self.prepare()
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.answer(False, code="card_removed", message="x")
+        self.sync.final(lambda: None, write=False)
+        self.assertEqual(self.codes("card_removed"), (["not_delivered"], False))
 
     # A game that saves and quits while an earlier
     # write is still in flight. Its close events are queued after the last
@@ -365,7 +617,8 @@ class FinalCaptureTests(SyncCase):
         self.answer()
         self.assertEqual(done, [True])
         summary = self.sync.summary("exited")
-        self.assertTrue(summary["ok"]); self.assertIn("Partida guardada en la Game Card", summary["message"])
+        self.assertTrue(summary["ok"]); self.assertIn("Partida guardada en la tarjeta", summary["message"])
+        self.assertEqual(summary["notes"], [{"code": "saved", "saved_at": summary["synced_at"]}])
         self.assertEqual(self.sync.last_synced["save-0000.sav"], SLOT2)
 
     def test_final_behind_an_outstanding_write_to_a_card_that_is_gone_reports_the_loss(self):
@@ -388,9 +641,10 @@ class FinalCaptureTests(SyncCase):
         self.game_writes("save-0000.sav", SLOT2)
         done = []
         self.sync.final(lambda: done.append(True))
-        self.answer(ok=False, index=0, code="no_space", message="No hay espacio en la Game Card para guardar la partida")
+        self.answer(ok=False, index=0, code="no_space", message="No hay espacio en la tarjeta para guardar la partida")
+        self.tell({})                                      # what failed in the writing did not land
         self.assertEqual(self.files_sent()["save-0000.sav"], SLOT2, "the retry carries the newest bytes")
-        self.answer(ok=False, code="no_space", message="No hay espacio en la Game Card para guardar la partida")
+        self.answer(ok=False, code="no_space", message="No hay espacio en la tarjeta para guardar la partida")
         self.assertEqual((len(self.sent), done), (2, [True]), "bounded: one final capture")
         self.assertIn("La última partida no se guardó: No hay espacio", self.sync.summary("exited")["message"])
 
@@ -462,6 +716,286 @@ class AdoptionPathTests(SyncCase):
         self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT})
 
 
+class AdoptedDoubtTests(SyncCase):
+    """What was not known of the card when a launcher stopped is not known
+    by the one that adopts the session: it reads it from the session's
+    directory, whatever step the first was stopped at."""
+
+    TIMEOUT = {"code": "save_timeout", "message": "El lector no respondió al guardado"}
+
+    def adopted(self):
+        """The session as a launcher started afterwards takes it up."""
+        self.sync.close()
+        directory = launchd.SaveDirectory("s1", self.dest, uid=os.getuid(), gid=os.getgid())
+        platform = directory_saves.CapturePlatform(wall=lambda: self.clock[0], inotify_factory=lambda: self.watch,
+                                           root_ids=(os.getuid(), os.getgid()), lease=self.host.lease)
+        self.sync = launchd.DirectorySync(
+            directory, dict(SPEC), self.host,
+            lambda path, size, digest, base, done: self.sent.append((json.loads(Path(path).read_bytes()), done)),
+            asker=self.asked.append, platform=platform, log=launchd.log)
+        self.addCleanup(self.sync.close)
+        self.sync.resume()
+        return self.sync
+
+    def confirmed_then(self, fate):
+        """A confirmed, then B sent and answered with `fate` (None: confirmed)."""
+        self.prepare()
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.answer()
+        self.game_writes("save-0000.sav", SLOT2)
+        self.sync.poll()
+        if fate is None:
+            self.answer()
+        elif fate != "in flight":
+            self.answer(False, **fate)
+
+    def files(self):
+        return sorted(path.name for path in (self.dest / "sync").iterdir())
+
+    def codes(self, reason="exited"):
+        summary = self.sync.summary(reason)
+        return [note["code"] for note in summary["notes"]], summary["ok"]
+
+    def test_an_unanswered_write_is_still_unknown_after_adoption(self):
+        self.confirmed_then(self.TIMEOUT)
+        self.assertEqual(self.files(), ["synced.json", "unanswered.json"])
+        self.game_writes("save-0000.sav", SLOT)           # back to what was last confirmed
+        sync = self.adopted()
+        self.assertFalse(sync.card_known)
+        self.assertEqual(sync.summary("exited")["notes"][0]["code"], "save_unconfirmed", "no saved from the earlier write's time")
+        done = []
+        sync.final(functools.partial(done.append, True))
+        self.assertEqual((len(self.sent), len(self.asked), done), (2, 1, []), "the card is asked first")
+        self.tell({"save-0000.sav": SLOT2})               # the unanswered write landed
+        self.assertEqual((len(self.sent), self.files_sent(), done), (3, {"save-0000.sav": SLOT}, []))
+        self.answer()
+        self.assertEqual((done, self.codes(), self.files()), ([True], (["saved"], True), ["synced.json"]))
+
+    def test_the_doubt_outlives_a_second_restart_until_a_write_is_confirmed(self):
+        self.confirmed_then(self.TIMEOUT)
+        self.adopted()
+        self.assertFalse(self.adopted().card_known)
+        self.sync.poll()                                   # adoption captures at once: asked first
+        self.tell({"save-0000.sav": SLOT})
+        self.sync.poll()                                   # B again
+        self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT2})
+        self.answer()
+        self.assertTrue(self.sync.card_known)
+        self.assertTrue(self.adopted().card_known)
+
+    def test_a_launcher_stopped_with_a_write_in_flight_leaves_it_unknown(self):
+        self.confirmed_then("in flight")
+        self.assertEqual(self.files(), ["payload-2.json", "synced.json"])
+        sync = self.adopted()
+        self.assertEqual((sync.card_known, sync.unanswered, self.files()), (False, True, ["synced.json", "unanswered.json"]))
+
+    def test_stopped_between_any_two_steps_of_an_answer_the_files_say_unknown(self):
+        # The one step of an answer that leaves doubt: the payload is
+        # renamed to its witness. Of a confirmed one after a doubt: the
+        # payload becomes the record, then the witness is removed. A
+        # launcher stopped before or after each step is stood in for by
+        # the files as that step found them.
+        steps = []
+        real_unlink, real_replace = Path.unlink, os.replace
+
+        def unlink(path, *args, **kwargs):
+            steps.append(("unlink " + path.name, self.files()))
+            return real_unlink(path, *args, **kwargs)
+
+        def replace(source, target, *args, **kwargs):
+            steps.append((f"{Path(source).name} -> {Path(target).name}", self.files()))
+            return real_replace(source, target, *args, **kwargs)
+        with unittest.mock.patch.object(Path, "unlink", unlink), unittest.mock.patch.object(launchd.os, "replace", replace):
+            self.confirmed_then(self.TIMEOUT)
+            self.sync.poll()
+            self.game_writes("save-0000.sav", SLOT)
+            self.sync.poll()
+            self.tell({"save-0000.sav": SLOT2})
+            self.sync.poll()
+            self.answer()
+        self.assertEqual([entry for entry in steps if "payload-1" not in entry[0] and "tmp" not in entry[0]], [
+            ("payload-2.json -> unanswered.json", ["payload-2.json", "synced.json"]),
+            ("payload-3.json -> synced.json", ["payload-3.json", "synced.json", "unanswered.json"]),
+            ("unlink unanswered.json", ["synced.json", "unanswered.json"])],
+            "the payload in doubt is never removed, only renamed; its witness goes last")
+        self.assertEqual(self.files(), ["synced.json"])
+        # Every set of files seen on the way, short of the end, reads as unknown.
+        record = (self.dest / "sync" / "synced.json").read_bytes()
+        for files in (["payload-2.json"], ["unanswered.json"], ["payload-3.json", "unanswered.json"]):
+            with self.subTest(files=files):
+                for name in files:
+                    (self.dest / "sync" / name).write_bytes(record)
+                self.assertFalse(self.adopted().card_known)
+                for path in (self.dest / "sync").iterdir():
+                    if path.name != "synced.json":
+                        path.unlink()
+        self.assertTrue(self.adopted().card_known, "the record alone: known")
+
+    def refusing(self, *names, calls=("replace",)):
+        """Patches under which the session's directory refuses to make or
+        remove the files named: no room, as a full tmpfs answers."""
+        real = {"replace": os.replace, "unlink": Path.unlink}
+
+        def replace(source, target, *args, **kwargs):
+            if Path(target).name in names:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real["replace"](source, target, *args, **kwargs)
+
+        def unlink(path, *args, **kwargs):
+            if path.name in names:
+                raise OSError(errno.EIO, "Input/output error")
+            return real["unlink"](path, *args, **kwargs)
+        stack = contextlib.ExitStack()
+        if "replace" in calls:
+            stack.enter_context(unittest.mock.patch.object(launchd.os, "replace", replace))
+        if "unlink" in calls:
+            stack.enter_context(unittest.mock.patch.object(Path, "unlink", unlink))
+        return stack
+
+    def test_a_witness_that_cannot_be_made_leaves_the_payload_as_one(self):
+        # The write in doubt is never the price of recording the doubt.
+        with self.refusing("unanswered.json"):
+            self.confirmed_then(self.TIMEOUT)
+        self.assertEqual((self.sync.card_known, self.files()), (False, ["payload-2.json", "synced.json"]))
+        with self.refusing("unanswered.json"):
+            sync = self.adopted()                          # and again at the first adoption
+        self.assertEqual((sync.card_known, sync.unanswered, self.files()), (False, True, ["payload-2.json", "synced.json"]))
+        sync = self.adopted()                              # a second restart, the directory working again
+        self.assertEqual((sync.card_known, sync.unanswered, self.files()), (False, True, ["synced.json", "unanswered.json"]))
+        self.assertEqual(self.codes()[0][0], "save_unconfirmed")
+
+    def test_a_payload_kept_where_it_was_is_not_written_over_by_the_next(self):
+        with self.refusing("unanswered.json"):
+            self.confirmed_then(self.TIMEOUT)
+            self.adopted()
+            self.game_writes("save-0000.sav", SLOT)
+            self.sync.poll()
+            self.tell({"save-0000.sav": SLOT2})
+            self.sync.poll()                               # the adopted session's first write: a new name
+            self.assertEqual(self.files(), ["payload-2.json", "payload-3.json", "synced.json"])
+            self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT})
+            self.answer(False, **self.TIMEOUT)             # unanswered too: the card may hold either, both stay
+        self.assertEqual(self.files(), ["payload-2.json", "payload-3.json", "synced.json"])
+        self.assertFalse(self.adopted().card_known)
+
+    def test_an_earlier_witness_that_cannot_be_removed_goes_with_the_next_confirmed_write(self):
+        self.confirmed_then({"code": "write_failed", "message": "x"})
+        self.assertEqual(self.files(), ["failed.json", "synced.json"])
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.tell({"save-0000.sav": SLOT})                # what failed in the writing did not land
+        self.sync.poll()
+        with self.refusing("failed.json", calls=("unlink",)):
+            self.answer()
+        self.assertEqual((self.sync.card_known, self.codes(), self.files()), (True, (["saved"], True), ["failed.json", "synced.json"]))
+        self.assertFalse(self.adopted().card_known, "what stayed still says unknown: a write more, never a save less")
+        self.sync.poll()
+        self.tell({"save-0000.sav": SLOT})
+        self.sync.poll()
+        self.answer()
+        self.assertEqual((self.sync.card_known, self.files()), (True, ["synced.json"]))
+
+    def test_a_confirmed_write_whose_record_cannot_be_kept_is_not_taken_for_the_one_before(self):
+        self.prepare()
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.answer()
+        self.game_writes("save-0000.sav", SLOT2)
+        self.sync.poll()
+        with self.refusing("synced.json"):
+            self.answer()
+        self.assertEqual((self.sync.card_known, self.codes(), self.files()), (True, (["saved"], True), ["payload-2.json", "synced.json"]))
+        self.game_writes("save-0000.sav", SLOT)           # back to what the record on disk still says
+        sync = self.adopted()
+        self.assertFalse(sync.card_known, "the record is of the write before: the payload beside it says so")
+        sync.poll()
+        self.tell({"save-0000.sav": SLOT2})               # the card holds the write confirmed
+        sync.poll()
+        self.assertEqual(self.files_sent(), {"save-0000.sav": SLOT}, "written, not skipped as what the card holds")
+
+    def test_a_witness_that_cannot_be_read_is_a_doubt_all_the_same(self):
+        self.confirmed_then(self.TIMEOUT)
+        (self.dest / "sync" / "unanswered.json").write_bytes(b"\x00not a payload")
+        sync = self.adopted()
+        self.assertEqual((sync.card_known, sync.unanswered), (False, True))
+        self.assertEqual(self.codes()[0][0], "save_unconfirmed")
+
+    def test_refused_before_writing_or_confirmed_leaves_no_doubt(self):
+        for fate in ({"code": "save_busy", "message": "x"}, {"code": "save_failed", "message": "x"}, None):
+            with self.subTest(fate=fate and fate["code"]):
+                self.setUp()
+                self.confirmed_then(fate)
+                self.assertEqual(self.files(), ["synced.json"])
+                self.assertTrue(self.adopted().card_known)
+
+    def test_a_write_that_failed_in_the_writing_is_unknown_after_adoption_and_not_called_unanswered(self):
+        self.confirmed_then({"code": "write_failed", "message": "x"})
+        sync = self.adopted()
+        self.assertEqual((sync.card_known, sync.unanswered), (False, False))
+
+    def test_adoption_with_nothing_in_doubt_writes_nothing_it_need_not(self):
+        # A new game that has not saved: no empty save. A confirmed save
+        # unchanged: not written again.
+        self.prepare()
+        done = []
+        self.adopted().final(functools.partial(done.append, True))
+        self.assertEqual((self.sent, done, self.codes()), ([], [True], ([], True)))
+        self.setUp()
+        self.confirmed_then(None)
+        done = []
+        self.adopted().final(functools.partial(done.append, True))
+        self.assertEqual((len(self.sent), done), (2, [True]))
+
+    def test_a_refusal_as_changed_is_asked_again_once_per_save_point(self):
+        # A card service that answers what the card holds and then refuses
+        # every save as made over other units: one more question and one
+        # more save at once, then the next save point or the last capture.
+        self.confirmed_then(self.TIMEOUT)
+        self.sync.sender = lambda path, size, digest, base, done: (self.sent.append((None, done)),
+                                                                   done({"ok": False, "error": {"code": "save_changed"}}))
+        self.sync.asker = lambda done: (self.asked.append(None), done({"ok": True, "units": {}}))
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.assertEqual((len(self.asked), len(self.sent)), (2, 4), "asked and sent twice for one save point")
+        self.sync.poll()
+        self.assertEqual((len(self.asked), len(self.sent)), (2, 4), "nothing more until the next save point")
+        done = []
+        self.sync.final(functools.partial(done.append, True))
+        self.assertEqual((len(self.asked), len(self.sent), done), (3, 5, [True]), "the last capture: once more, then ends")
+        self.assertEqual(self.codes(), (["not_saved", "earlier_unconfirmed"], False))
+
+    def test_an_answer_that_comes_after_the_session_ended_writes_nothing(self):
+        # The card is taken out while the question is out: the session ends
+        # with no last write, and an answer that comes afterwards is nobody's.
+        self.confirmed_then(self.TIMEOUT)
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.assertEqual((len(self.sent), len(self.asked)), (2, 1))
+        done = []
+        self.sync.final(functools.partial(done.append, True), write=False)
+        self.sync.close()
+        self.tell({"save-0000.sav": SLOT2})
+        self.assertEqual((done, len(self.sent), self.files()), ([True], 2, ["synced.json", "unanswered.json"]))
+
+    def test_no_empty_save_is_made_when_the_only_write_went_unanswered(self):
+        # The first save of a new game is unanswered and the game deletes
+        # the file: nothing to write, and nothing known. Not an empty save
+        # over one that may have landed, and not a saved either.
+        self.prepare()
+        self.game_writes("save-0000.sav", SLOT)
+        self.sync.poll()
+        self.answer(False, **self.TIMEOUT)
+        (self.savedir / "save-0000.sav").unlink()
+        self.watch.events.append((directory_saves.IN_DELETE, "save-0000.sav"))
+        for adopted in (False, True):
+            sync = self.adopted() if adopted else self.sync
+            done = []
+            sync.final(functools.partial(done.append, True))
+            self.tell({})                                  # it did not land
+            self.assertEqual((len(self.sent), done, self.codes()), (1, [True], (["save_unconfirmed"], False)))
+
+
 class RestoreTests(SyncCase):
     def test_restore_writes_the_units_owned_by_the_game_and_removes_the_envelope(self):
         self.prepare(envelope({"save-0000.sav": SLOT, "screen-0000.zsc": THUMB}))
@@ -521,6 +1055,7 @@ class RestoreTests(SyncCase):
     def test_recovered_copy_is_reported(self):
         self.prepare(envelope({"save-0000.sav": SLOT}, recovered=True))
         self.assertEqual(self.sync.summary("exited")["message"], "Partida recuperada de la copia anterior")
+        self.assertEqual(self.sync.summary("exited")["notes"], [{"code": "restored_previous"}])
 
     def test_any_flaw_refuses_the_whole_envelope(self):
         good = {"save-0000.sav": SLOT}
@@ -544,26 +1079,27 @@ class RestoreTests(SyncCase):
 
     def test_the_card_service_could_not_read_it(self):
         self.prepare(None, staged={"present": True, "copied": False, "error": {"code": "save_damaged", "detail": "save.json dañado"}})
-        self.assertIn("La partida de la Game Card no se pudo cargar: save.json dañado", self.sync.summary("exited")["message"])
+        self.assertIn("La partida de la tarjeta no se pudo cargar: save.json dañado", self.sync.summary("exited")["message"])
+        self.assertEqual(self.sync.summary("exited")["notes"], [{"code": "restore_damaged"}])
 
 
 class UnitCheckTests(unittest.TestCase):
     def test_checks(self):
-        self.assertIsNone(launchd.unit_check("zlib-xml", SLOT))
-        self.assertIsNone(launchd.unit_check("zlib", THUMB))
-        self.assertIn("incompleto", launchd.unit_check("zlib", THUMB[:-4]))
-        self.assertIn("después", launchd.unit_check("zlib", THUMB + b"junk"))
-        self.assertIsNotNone(launchd.unit_check("zlib", b"not zlib"))
-        self.assertIsNotNone(launchd.unit_check("zlib-xml", zlib.compress(b"<a><b></a>")))
-        self.assertIsNotNone(launchd.unit_check("xml", b"<!DOCTYPE x [<!ENTITY a 'b'>]><x>&a;</x>"))
-        self.assertIsNone(launchd.unit_check("xml", b"\xef\xbb\xbf<?xml version='1.0' encoding='UTF-8'?><a/><b/>"))
-        self.assertIsNone(launchd.unit_check("any", b""))
-        self.assertIsNotNone(launchd.unit_check("zlib-xml", zlib.compress(b"<a/>\0<b/>\0")), "a NUL inside is not a terminator")
-        self.assertIsNotNone(launchd.unit_check("zlib-xml", zlib.compress(b"<a/><b/>\0\0")), "only one terminator")
+        self.assertIsNone(save_units.unit_check("zlib-xml", SLOT))
+        self.assertIsNone(save_units.unit_check("zlib", THUMB))
+        self.assertIn("incompleto", save_units.unit_check("zlib", THUMB[:-4]))
+        self.assertIn("después", save_units.unit_check("zlib", THUMB + b"junk"))
+        self.assertIsNotNone(save_units.unit_check("zlib", b"not zlib"))
+        self.assertIsNotNone(save_units.unit_check("zlib-xml", zlib.compress(b"<a><b></a>")))
+        self.assertIsNotNone(save_units.unit_check("xml", b"<!DOCTYPE x [<!ENTITY a 'b'>]><x>&a;</x>"))
+        self.assertIsNone(save_units.unit_check("xml", b"\xef\xbb\xbf<?xml version='1.0' encoding='UTF-8'?><a/><b/>"))
+        self.assertIsNone(save_units.unit_check("any", b""))
+        self.assertIsNotNone(save_units.unit_check("zlib-xml", zlib.compress(b"<a/>\0<b/>\0")), "a NUL inside is not a terminator")
+        self.assertIsNotNone(save_units.unit_check("zlib-xml", zlib.compress(b"<a/><b/>\0\0")), "only one terminator")
 
     def test_inflation_is_bounded(self):
-        bomb = zlib.compress(b"\0" * (launchd.INFLATE_LIMIT + 1))
-        self.assertIn("límite", launchd.unit_check("zlib", bomb))
+        bomb = zlib.compress(b"\0" * (save_units.INFLATE_LIMIT + 1))
+        self.assertIn("límite", save_units.unit_check("zlib", bomb))
 
     def test_manifest_declaration_is_rechecked(self):
         info = {"id": "g", "saves_directory": ".Sample/save", "saves_units": ["*.sav"], "saves_checks": ["zlib-xml"],
@@ -615,13 +1151,13 @@ class SessionTests(unittest.TestCase):
         h.runner = h.m.runner = TempRunner()
         h.watch, h.saves = FakeInotify(), []
         h.m.saver = lambda request, reply: h.saves.append((request, reply))
-        h.m.sync_factory = lambda *args: launchd.DirectorySync(*args, inotify_factory=lambda: h.watch,
-                                                               root_ids=(os.getuid(), os.getgid()), lease=h.runner.host.lease)
+        platform = directory_saves.CapturePlatform(inotify_factory=lambda: h.watch, root_ids=(os.getuid(), os.getgid()),
+                                           lease=h.runner.host.lease)
+        h.m.sync_factory = lambda *args, **named: launchd.DirectorySync(*args, platform=platform, **named)
         h.auto_stage = False
         sid = h.m.launch({"slot": "c1", "serial": "NPT-aq", "version": "1.1.3"})["session"]
         if card_save is not None:
             (h.runner.root / sid / "work" / "save.json").write_bytes(card_save)
-        request = h.stage_requests[-1]
         h.m._staged(sid, {"ok": True, "size": 10, "sha256": "ab" * 32,
                           "save": {"present": card_save is not None, "copied": card_save is not None}})
         h.advance(0.5)
@@ -631,7 +1167,7 @@ class SessionTests(unittest.TestCase):
 
     def write(self, h, name, data):
         (h.savedir / name).write_bytes(data)
-        h.watch.events.append((launchd.IN_CLOSE_WRITE, name))
+        h.watch.events.append((directory_saves.IN_CLOSE_WRITE, name))
 
     def test_saved_during_play_and_at_exit(self):
         h, sid = self.start(envelope({"save-0000.sav": SLOT}))
@@ -651,7 +1187,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(h.m.state, "idle"); self.assertEqual(h.shell.log, ["stop", "start"])
         result = h.result()
         self.assertEqual(result["reason"], "exited")
-        self.assertTrue(result["saves"]["ok"]); self.assertIn("Partida guardada en la Game Card", result["saves"]["message"])
+        self.assertTrue(result["saves"]["ok"]); self.assertIn("Partida guardada en la tarjeta", result["saves"]["message"])
 
     def test_card_pulled_reports_the_lost_changes(self):
         h, sid = self.start()
@@ -671,9 +1207,13 @@ class SessionTests(unittest.TestCase):
         self.write(h, "save-0000.sav", SLOT)
         h.runner.finish(sid, code=0); h.advance(0.5)
         h.saves[-1][1]({"ok": False, "error": {"code": "card_unavailable", "message": "La tarjeta ya no está disponible"}}); h.pump()
-        self.assertEqual((h.m.state, len(h.saves)), ("saving", 2), "a failed write is tried once more after the stop")
+        # Failed in the writing: what the card holds is asked, then the
+        # write is tried once more.
+        self.assertEqual((h.m.state, [request["type"] for request, _ in h.saves]), ("saving", ["save", "save_state"]))
+        h.saves[-1][1]({"ok": True, "units": {}}); h.pump()
+        self.assertEqual((h.m.state, len(h.saves)), ("saving", 3), "a failed write is tried once more after the stop")
         h.saves[-1][1]({"ok": False, "error": {"code": "card_unavailable", "message": "La tarjeta ya no está disponible"}}); h.pump()
-        self.assertEqual((h.m.state, len(h.saves)), ("idle", 2), "and only once")
+        self.assertEqual((h.m.state, len(h.saves)), ("idle", 3), "and only once")
         self.assertIn("La última partida no se guardó: La tarjeta ya no está disponible", h.result()["saves"]["message"])
 
     def test_an_unanswered_final_write_ends_at_the_deadline(self):
@@ -681,9 +1221,10 @@ class SessionTests(unittest.TestCase):
         self.write(h, "save-0000.sav", SLOT)
         h.runner.finish(sid, code=0); h.advance(0.5)
         self.assertEqual(h.m.state, "saving")
-        h.advance(launchd.SAVE_TIMEOUT + 6)
+        h.advance(card_link.SAVE_TIMEOUT + 6)
         self.assertEqual(h.m.state, "idle")
-        self.assertIn("no respondió a tiempo", h.result()["saves"]["message"])
+        saves = h.result()["saves"]
+        self.assertEqual(([note["code"] for note in saves["notes"]], saves["ok"]), (["save_unconfirmed"], False))
 
     def test_the_socket_save_contract_is_closed_to_a_directory_game(self):
         h, sid = self.start()
@@ -734,8 +1275,9 @@ class SessionTests(unittest.TestCase):
         h2.runner = h2.m.runner = h.runner
         h2.saves = []
         h2.m.saver = lambda request, reply: h2.saves.append((request, reply))
-        h2.m.sync_factory = lambda *args: launchd.DirectorySync(*args, inotify_factory=FakeInotify,
-                                                                root_ids=(os.getuid(), os.getgid()), lease=h.runner.host.lease)
+        platform = directory_saves.CapturePlatform(inotify_factory=FakeInotify, root_ids=(os.getuid(), os.getgid()),
+                                           lease=h.runner.host.lease)
+        h2.m.sync_factory = lambda *args, **named: launchd.DirectorySync(*args, platform=platform, **named)
         h2.m.adopt(sid, session)
         self.assertIsNone(h2.m.sync)
         h2.advance(0.5)
@@ -795,8 +1337,9 @@ class SessionTests(unittest.TestCase):
         h2.runner = h2.m.runner = h.runner
         h2.watch, h2.saves = FakeInotify(), []
         h2.m.saver = lambda request, reply: h2.saves.append((request, reply))
-        h2.m.sync_factory = lambda *args: launchd.DirectorySync(*args, inotify_factory=lambda: h2.watch,
-                                                                root_ids=(os.getuid(), os.getgid()), lease=h.runner.host.lease)
+        platform = directory_saves.CapturePlatform(inotify_factory=lambda: h2.watch, root_ids=(os.getuid(), os.getgid()),
+                                           lease=h.runner.host.lease)
+        h2.m.sync_factory = lambda *args, **named: launchd.DirectorySync(*args, platform=platform, **named)
         h.runner.host.calls = []
         h2.m.adopt(sid, session)
         self.assertEqual(h.runner.host.calls, ["thaw"], "a capture cut short between freeze and thaw is undone")
@@ -805,7 +1348,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len(h2.saves), 1, "the first tick captures: the proof does not depend on history")
         h2.saves[-1][1]({"ok": True, "bytes": 900}); h2.pump()
         (h.savedir / "save-0000.sav").write_bytes(SLOT2[:4])   # killed mid-write: the kernel still reports the close
-        h2.watch.events.append((launchd.IN_MODIFY, "save-0000.sav"))
+        h2.watch.events.append((directory_saves.IN_MODIFY, "save-0000.sav"))
         h.runner.finish(sid, code=0); h2.advance(0.5); h2.pump()
         self.assertEqual(h2.m.state, "idle")
         self.assertIn("se conservó su versión anterior", h2.result()["saves"]["message"],
@@ -873,7 +1416,7 @@ class StartupReconcileTests(unittest.TestCase):
             self.assertEqual((result["session"], result["reason"], result["card_id"]), ("sstopped", "interrupted", "sample.lab"))
             self.assertIn("señal 9", result["detail"])
             self.assertFalse(result["saves"]["ok"])
-            self.assertIn("No se pudo comprobar si la última partida llegó a la Game Card", result["saves"]["message"])
+            self.assertIn("No se pudo comprobar si la última partida llegó a la tarjeta", result["saves"]["message"])
             runner.forget_unit.assert_called_once_with("sstopped")
 
     def test_a_failed_unit_and_an_orphaned_directory_are_both_reported(self):
@@ -910,12 +1453,12 @@ class StartupReconcileTests(unittest.TestCase):
 class LinuxPieceTests(unittest.TestCase):
     def test_inotify_reports_a_close_after_write(self):
         directory = Path(tempfile.mkdtemp())
-        watch = launchd.Inotify()
+        watch = directory_saves.Inotify()
         self.addCleanup(watch.close)
         watch.add(directory)
         (directory / "save-0000.sav").write_bytes(b"x")
         events = watch.read()
-        self.assertIn(launchd.IN_CLOSE_WRITE, [mask & launchd.IN_CLOSE_WRITE for mask, name in events if name == "save-0000.sav"])
+        self.assertIn(directory_saves.IN_CLOSE_WRITE, [mask & directory_saves.IN_CLOSE_WRITE for mask, name in events if name == "save-0000.sav"])
 
     def test_the_watch_follows_the_held_directory_not_its_path(self):
         # After the walk, the watch is bound through /proc/self/fd.
@@ -924,14 +1467,14 @@ class LinuxPieceTests(unittest.TestCase):
         outside = base / "outside" / "save"; outside.mkdir(parents=True)
         fd = os.open(base / "home" / "save", os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
-        watch = launchd.Inotify()
+        watch = directory_saves.Inotify()
         self.addCleanup(watch.close)
         watch.add(Path(f"/proc/self/fd/{fd}"))
         (base / "home").rename(base / "moved")
         (base / "home").symlink_to(base / "outside", target_is_directory=True)
         (base / "home" / "save" / "canary.sav").write_bytes(b"x")     # lands in outside/
         (base / "moved" / "save" / "save-0000.sav").write_bytes(b"y")  # the held directory
-        names = {name for mask, name in watch.read() if mask & launchd.IN_CLOSE_WRITE}
+        names = {name for mask, name in watch.read() if mask & directory_saves.IN_CLOSE_WRITE}
         self.assertEqual(names, {"save-0000.sav"})
 
     def test_read_lease_refuses_while_a_writer_or_writable_mapping_exists(self):
@@ -944,7 +1487,7 @@ class LinuxPieceTests(unittest.TestCase):
         def probe():
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
             try:
-                return launchd.read_lease(fd)
+                return directory_saves.read_lease(fd)
             finally:
                 os.close(fd)
         self.assertTrue(probe())
@@ -957,6 +1500,19 @@ class LinuxPieceTests(unittest.TestCase):
         self.assertFalse(probe(), "a shared writable mapping still writes with its descriptor closed")
         mapping.close()
         self.assertTrue(probe())
+
+
+class WhatTheTestsReplaceTests(unittest.TestCase):
+    """Tests put a failure on `unit_check` and on `_write_all` by replacing
+    the name in a module. That only acts where the class reads the name."""
+
+    def test_the_class_reads_those_names_in_its_own_module_and_no_other_holds_them(self):
+        read = launchd.DirectorySync._write.__globals__
+        self.assertIs(read, vars(directory_saves))
+        for name in ("unit_check", "_write_all"):
+            self.assertIn(name, read)
+            self.assertFalse(hasattr(launchd, name), f"{name} replaced in the launcher would replace nothing the class reads")
+        self.assertIs(read["unit_check"], save_units.unit_check)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,17 @@ const QString kSoundsKey = QStringLiteral("audio/system-sounds");
 const QString kShapeKey = QStringLiteral("shape/mode");
 const QString kMotionKey = QStringLiteral("display/reduce-motion");
 const QString kGameSoundsKey = QStringLiteral("audio/game-sounds");
+const QString kWelcomedKey = QStringLiteral("interface/welcomed");
+const QString kLastTitleKey = QStringLiteral("home/last-title");
+const QString kLastVersionKey = QStringLiteral("home/last-version");
+const QString kLastEditionKey = QStringLiteral("home/last-edition");
+const QString kLastWhereKey = QStringLiteral("home/last-where");
+// Where a game was before `last-where`: written only for a game of the
+// library, and only with its edition. Read for a file written then, and
+// removed when the next game is kept.
+const QString kLastKeyKey = QStringLiteral("home/last-key");
+const QString kLastSessionKey = QStringLiteral("home/last-session");
+constexpr int kTitleMax = 200, kFieldMax = 512;
 
 const QStringList kLanguages{QStringLiteral("en"), QStringLiteral("es")};
 const QStringList kClockFormats{QStringLiteral("24h"), QStringLiteral("12h")};
@@ -29,6 +40,36 @@ const QList<int> kAutoOffHours{0, 1, 3, 6};
 
 // Long enough for the scene to fade out before the display goes dark.
 constexpr int kRestartDelayMs = 600;
+
+// One line of text of at most `limit` characters, or "": a file anyone may
+// have written is not shown or sent on as it comes.
+QString readLine(const QSettings &file, const QString &key, int limit)
+{
+    const QString text = file.value(key).toString().trimmed();
+    if (text.size() > limit)
+        return {};
+    for (const QChar c : text)
+        if (c.category() == QChar::Other_Control)
+            return {};
+    return text;
+}
+
+QVariantMap readLastGame(const QSettings &file)
+{
+    const QString title = readLine(file, kLastTitleKey, kTitleMax);
+    if (title.isEmpty())
+        return {};
+    const QString edition = readLine(file, kLastEditionKey, kFieldMax);
+    QString where = readLine(file, kLastWhereKey, kFieldMax);
+    if (!file.contains(kLastWhereKey) && !edition.isEmpty())
+        where = readLine(file, kLastKeyKey, kFieldMax).isEmpty() ? QStringLiteral("card") : QStringLiteral("console");
+    if (where != QLatin1String("console") && where != QLatin1String("card"))
+        where.clear();
+    return {{QStringLiteral("title"), title},
+            {QStringLiteral("version"), readLine(file, kLastVersionKey, kFieldMax)},
+            {QStringLiteral("edition"), edition},
+            {QStringLiteral("where"), where}};
+}
 
 QString readChoice(const QSettings &file, const QString &key, const QStringList &allowed)
 {
@@ -72,6 +113,9 @@ ShellSettings::ShellSettings(QObject *parent)
     m_shapeMode = readChoice(*m_file, kShapeKey, kShapeModes);
     m_reduceMotion = readChoice(*m_file, kMotionKey, kOffOn) == QLatin1String("on");
     m_gameSounds = readChoice(*m_file, kGameSoundsKey, kOnOff) == kOnOff.first();
+    m_welcomed = readChoice(*m_file, kWelcomedKey, kOffOn) == QLatin1String("on");
+    m_lastGame = readLastGame(*m_file);
+    m_lastSession = readLine(*m_file, kLastSessionKey, kFieldMax);
     if (m_file->status() == QSettings::FormatError)
         m_lastError = QStringLiteral("%1 is not a valid settings file; the defaults apply").arg(path());
 }
@@ -131,6 +175,14 @@ void ShellSettings::setReduceMotion(bool on)
     store(kMotionKey, on ? QStringLiteral("on") : QStringLiteral("off"));
 }
 
+void ShellSettings::setWelcomed(bool done)
+{
+    if (done == m_welcomed)
+        return;
+    m_welcomed = done;
+    store(kWelcomedKey, done ? QStringLiteral("on") : QStringLiteral("off"));
+}
+
 void ShellSettings::setGameSounds(bool on)
 {
     if (on == m_gameSounds)
@@ -160,6 +212,39 @@ QStringList ShellSettings::resolutions() const
 QString ShellSettings::nativeResolution() const
 {
     return display::plan().preferred;
+}
+
+QString ShellSettings::activeRate() const
+{
+    return display::plan().currentRate;
+}
+
+QStringList ShellSettings::refreshRates() const
+{
+    return display::plan().rates;
+}
+
+QString ShellSettings::currentResolution() const
+{
+    return display::plan().currentSize;
+}
+
+void ShellSettings::changeRate(const QString &milliHz)
+{
+    const display::Plan &plan = display::plan();
+    if (m_restarting || plan.currentSize.isEmpty() || !plan.rates.contains(milliHz))
+        return;
+    if (milliHz == plan.currentRate && !m_resolutionOnTrial)
+        return;
+    if (milliHz == plan.currentRate) {
+        keepResolution();
+        return;
+    }
+    // A rate belongs to a size: under Automatic it fixes the size in use.
+    m_file->setValue(display::kTrialKey, plan.currentSize + QLatin1Char('@') + milliHz);
+    sync();
+    if (m_lastError.isEmpty())
+        restart(QStringLiteral("resolution"));
 }
 
 QString ShellSettings::colourRange() const
@@ -213,7 +298,8 @@ void ShellSettings::keepResolution()
     if (!m_resolutionOnTrial)
         return;
     m_resolutionOnTrial = false;
-    store(display::kResolutionKey, display::plan().active);
+    const display::Plan &plan = display::plan();
+    store(display::kResolutionKey, plan.rate.isEmpty() ? plan.active : plan.active + QLatin1Char('@') + plan.rate);
 }
 
 void ShellSettings::revertResolution()
@@ -255,6 +341,29 @@ void ShellSettings::restart(const QString &resume)
     m_restarting = true;
     emit changed();
     QTimer::singleShot(kRestartDelayMs, qApp, [] { QCoreApplication::exit(display::kRestartStatus); });
+}
+
+void ShellSettings::rememberGame(const QString &title, const QString &version, const QString &edition, const QString &where,
+                                 const QString &session)
+{
+    const QString name = title.trimmed();
+    if (name.isEmpty() || name.size() > kTitleMax)
+        return;
+    m_lastSession = session.left(kFieldMax);
+    m_file->setValue(kLastSessionKey, m_lastSession);
+    m_file->setValue(kLastTitleKey, name);
+    m_file->setValue(kLastVersionKey, version.left(kFieldMax));
+    m_file->setValue(kLastEditionKey, edition.left(kFieldMax));
+    const bool placed = where == QLatin1String("console") || where == QLatin1String("card");
+    m_file->setValue(kLastWhereKey, placed ? where : QString());
+    m_file->remove(kLastKeyKey);
+    // Read back as it will be read next time: one rule for what is kept.
+    const QVariantMap kept = readLastGame(*m_file);
+    sync();
+    if (kept == m_lastGame)
+        return;
+    m_lastGame = kept;
+    emit changed();
 }
 
 void ShellSettings::store(const QString &key, const QVariant &value)

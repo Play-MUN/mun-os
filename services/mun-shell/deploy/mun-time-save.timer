@@ -1,0 +1,13 @@
+# Every quarter of an hour, the time is kept as the clock's floor
+# (mun-time-save.service): a power cut costs the clock at most that, plus
+# the time the console was off.
+[Unit]
+Description=MUN: keep the time to start from, every quarter of an hour
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

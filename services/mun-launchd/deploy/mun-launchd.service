@@ -2,7 +2,7 @@
 # systemd units as another user and stops/starts the shell; it needs no mounts
 # and no network, touches only /run/mun, and opens one device: the display's
 # card, to keep the console's mode from the shell to a game (DisplayHold in
-# launchd.py). No capability comes with it: the first to open a card nobody
+# display_hold.py). No capability comes with it: the first to open a card nobody
 # is master of becomes master.
 [Unit]
 Description=MUN game launcher (Game Card session supervisor)
@@ -46,8 +46,16 @@ PrivateTmp=yes
 # would hide it).
 DevicePolicy=closed
 DeviceAllow=/dev/dri/card0 rw
+# The input devices, read-only: the system button during a game
+# (system_button.py). Nothing is written to them and none is grabbed.
+DeviceAllow=char-input r
 PrivateNetwork=yes
 ReadWritePaths=/run/mun
+# The launch record (launch_record.py): the one thing the launcher keeps
+# on permanent storage, so that a launch cut short by a loss of power can
+# still be told from one that ended.
+StateDirectory=mun/launchd
+StateDirectoryMode=0750
 RestrictAddressFamilies=AF_UNIX
 RestrictNamespaces=yes
 LockPersonality=yes

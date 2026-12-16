@@ -2,17 +2,16 @@
 
 [English](../mun-dev.md) · **Español**
 
-MUN Dev es la placa en la que se desarrolla MUN™ OS cuando una consola
-virtual no basta: una Radxa Dragon Q6A (Qualcomm QCS6490, gráficos Adreno
-643), con una pantalla por HDMI, un teclado, red por cable y su ranura
-microSD haciendo de lector de tarjetas. El perfil `q6a-dev` de la
-construcción de imágenes hace MUN OS para ella.
+MUN Dev es cómo se desarrolla MUN™ OS en hardware real cuando una consola
+virtual no basta: la Radxa Dragon Q6A (Qualcomm QCS6490, gráficos Adreno
+643), la placa sobre la que se hace MUN, con una pantalla por HDMI, un mando,
+red por cable y su ranura microSD. El perfil `q6a-dev` de la construcción de
+imágenes hace MUN OS para ella.
 
-**No es MUN.** La consola se diseña alrededor de otra placa, la Radxa
-Dragon Q8B, en la que nada de esto se ha ejecutado y de la que nada de esto
-dice nada. La imagen dice lo que es (`environment = "radxa-dragon-q6a"`,
-`release = false`), la ranura microSD de la placa no es el lector de la
-consola, y nada de esta página es una cualificación de hardware. El perfil
+**Todavía no es la consola.** La imagen dice lo que es (`environment =
+"radxa-dragon-q6a"`, `release = false`), la consola montada tiene sus propias
+piezas y su carcasa, y nada de esta página es una cualificación de
+hardware. El perfil
 es experimental: existe para que el sistema se encuentre con una GPU, una
 pantalla, un sonido y una tarjeta reales, y cambia con ese trabajo.
 
@@ -24,7 +23,7 @@ pantalla, un sonido y una tarjeta reales, y cambia con ese trabajo.
 - **Ninguna imagen para descargar.** Una versión preliminar lleva solo la
   imagen de QEMU. Este perfil instala paquetes que Debian no tiene (el
   kernel de la placa, el firmware de su GPU y de su DSP de audio, su
-  topología de audio:
+  topología de audio, el firmware y el código del driver de su radio:
   [`pinned-packages.json`](../../os/mkosi/mkosi.profiles/q6a-dev/pinned-packages.json)
   nombra cada uno con su fuente), parte de ello firmware que no declara
   licencia propia, y `./mun dev sources` no reúne su código fuente
@@ -52,7 +51,7 @@ xz -dc mun-os-<versión>-radxa-dragon-q6a.img.xz | sudo dd of=/dev/DISPOSITIVO b
 Nosotros escribimos la eMMC desde el sistema del fabricante arrancado de
 una tarjeta microSD, y la leemos de vuelta contra la imagen. El firmware de
 la placa debe arrancar la eMMC antes que la ranura para que una tarjeta en
-la ranura se lea como Game Card y no se arranque. La placa que usamos tiene
+la ranura la lea la consola y no se arranque. La placa que usamos tiene
 el firmware 6.0.251230 en su flash SPI, el que traía; no lo hemos
 actualizado. El perfil arranca con una entrada de arranque simple y no con
 una imagen de núcleo unificada porque un informe sobre un firmware posterior
@@ -61,7 +60,9 @@ ninguna de las dos cosas en esta placa.
 
 La imagen no lleva ninguna clave SSH: añade la tuya a
 `/root/.ssh/authorized_keys` en el sistema instalado. La red por cable toma
-dirección por DHCP, y SSH solo acepta claves.
+dirección por DHCP, y resuelve nombres con los servidores DNS de esa misma
+respuesta (`systemd-resolved`, para que el reloj encuentre su servidor de
+hora); SSH solo acepta claves.
 
 ## Qué hace distinto el perfil
 
@@ -99,8 +100,8 @@ dirección por DHCP, y SSH solo acepta claves.
   llegan a Linux se le reinicia el enlace una vez. No se restaura ningún estado
   guardado del mezclador: en esta placa esa restauración apagaba la ruta a
   HDMI.
-- **Game Cards.** Una imagen de tarjeta escrita entera en una tarjeta
-  microSD es una Game Card en la ranura de la placa (`MUN_CARDD_SLOTS`,
+- **Tarjetas.** Una imagen de tarjeta escrita entera en una tarjeta
+  microSD se lee como tarjeta en la ranura de la placa (`MUN_CARDD_SLOTS`,
   [servicio de tarjetas](../../services/mun-cardd/README.md), en inglés).
 - **Red.** El enlace por cable se mantiene fuera de los estados de ahorro de
   PCIe L1.1 y L1.2. Aun así puede caerse: ver *Límites conocidos*.
@@ -126,7 +127,7 @@ candidato es aquí aquel del que se hace la versión de esta página.
 | La imagen del candidato instalada entera, y un recorrido sobre ella | Comprobado el 16 de noviembre de 2026: construcción `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) instalada entera en la eMMC y leída de vuelta; arranque (imagen y sonido), Reef en Home, una tarjeta metida y sacada con la placa en marcha, retirada segura, jugar a MUN Collect y volver, un guardado escrito en la tarjeta y apagado desde el menú. El cambio de resolución y la lectura del guardado tras una nueva inserción no formaron parte de ese recorrido |
 | Un arranque sin dispositivo de sonido | Pendiente en la placa; lo cubren las comprobaciones del propio shell |
 | Pantallas | Un monitor 1080p, un monitor 3440x1440 (el shell a 1080p) y un televisor, todos por HDMI |
-| Mandos | Un mando, un GameSir Nova Lite por Bluetooth, manejó los menús en esta placa con una imagen de laboratorio anterior, con el Bluetooth configurado a mano. El perfil no configura Bluetooth, y con el candidato no se ha probado ningún mando |
+| Mandos | Un mando, un GameSir Nova Lite por Bluetooth, manejó los menús en esta placa con una imagen de laboratorio anterior, con el Bluetooth configurado a mano. En esta rama Configuración › Mandos los empareja ([`services/mun-bluetooth`](../../services/mun-bluetooth/README.md), en inglés): en diciembre de 2026 un mando de tipo DualShock 4, emparejado ahí con la compilación `20261213T193241Z-a1478649703b` y los archivos de Bluetooth de esta rama instalados a mano, volvió por sí solo unos 14 s después de un encendido en frío y envió un informe cada 9 ms (mediana; 26 ms como máximo en 150 s). Un mando de un tipo, en una placa |
 
 ## Límites conocidos
 
@@ -144,7 +145,10 @@ candidato es aquí aquel del que se hace la versión de esta página.
   sigue funcionando: tarjetas, juegos y guardados van bien.
 - La placa no tiene pila de reloj: sin un servidor de hora, su reloj
   empieza en una hora antigua en cada arranque.
-- El sonido es solo por HDMI. Sin Wi-Fi ni configuración de Bluetooth.
+- El sonido es solo por HDMI. El driver y el firmware de la radio están en
+  la imagen, y el Wi-Fi se conecta a redes desde Configuración › Red, y los
+  mandos Bluetooth se emparejan desde Configuración › Mandos; en esta placa
+  cada uno se ha comprobado con una red y un mando, nada más.
 - Los cortes de corriente se han sobrevivido, no estudiado: nada de esto
   establece qué conserva una tarjeta o el disco del sistema después de uno.
 - Las cifras medidas aquí no dicen nada de la placa de la consola.

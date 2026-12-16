@@ -1,0 +1,32 @@
+# The console at its fastest while a game runs (performance.py): the
+# launcher starts this before a game's unit and stops it at the session's
+# cleanup. Installed by deploy/stage.sh; started only by the launcher.
+[Unit]
+Description=MUN game performance (CPU and GPU governors while a game runs)
+Documentation=file:/opt/mun/launchd/README.md
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/mun-performance on
+# Also runs if the switch was interrupted partway through activation.
+ExecStopPost=/usr/local/libexec/mun-performance off
+TimeoutStartSec=3s
+TimeoutStopSec=3s
+# Keep any unrestored governors for the next attempt, until reboot.
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0700
+RuntimeDirectory=mun-performance
+# Writes only the governor files under /sys (root's own files: no
+# capability needed) and its record in its runtime directory.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+SystemCallArchitectures=native

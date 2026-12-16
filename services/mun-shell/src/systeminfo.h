@@ -22,6 +22,12 @@ class SystemInfo : public QObject {
     // installed outside an image build) the title is "MUN OS", fromImage is
     // false and the environment empty.
     Q_PROPERTY(QString osTitle READ osTitle NOTIFY changed)
+    // How this start was launched, as main() tells before QML loads
+    // (setStart()): the first start of this boot (the start-up plays then),
+    // and Home's orbital design. Without it, as in QML tools, a first start
+    // and the previous design.
+    Q_PROPERTY(bool firstStart READ firstStart CONSTANT)
+    Q_PROPERTY(bool orbital READ orbital CONSTANT)
     Q_PROPERTY(QString environment READ environment NOTIFY changed)
     Q_PROPERTY(bool release READ release NOTIFY changed)
     Q_PROPERTY(bool fromImage READ fromImage NOTIFY changed)
@@ -57,14 +63,30 @@ class SystemInfo : public QObject {
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY networkChanged)
     Q_PROPERTY(QStringList addresses READ addresses NOTIFY networkChanged) // "eth0 192.0.2.10"
 
+    // Where the console's sound goes, as the image declares it in the
+    // shell's unit (MUN_SHELL_SOUND_OUTPUT): "hdmi" on a board whose sound
+    // is routed to HDMI, "virtual" in the laboratory's guests; empty when
+    // the image declares none. A declaration, not a measurement: whether a
+    // sound card is there is soundCard()'s to say.
+    Q_PROPERTY(QString soundOutput READ soundOutput CONSTANT)
+
     Q_PROPERTY(QString shellVersion READ shellVersion CONSTANT)
     Q_PROPERTY(QString buildId READ buildId CONSTANT)
 
 public:
     explicit SystemInfo(QObject *parent = nullptr);
 
+    // Before the QML engine creates the singleton.
+    static void setStart(bool firstStart, bool orbital) { s_firstStart = firstStart; s_orbital = orbital; }
+    bool firstStart() const { return s_firstStart; }
+    bool orbital() const { return s_orbital; }
+
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshNetwork();
+    // The short name of the system's first sound card (src/soundcards.h),
+    // read from /proc/asound/cards at each call, since a board's card comes
+    // some seconds after the shell starts; empty when there is none.
+    Q_INVOKABLE QString soundCard() const;
 
     QString osTitle() const { return m_osTitle; }
     QString environment() const { return m_environment; }
@@ -94,6 +116,7 @@ public:
     bool wifiPresent() const { return m_wifiPresent; }
     bool wifiConnected() const { return m_wifiConnected; }
     QStringList addresses() const { return m_addresses; }
+    QString soundOutput() const;
     QString shellVersion() const;
     QString buildId() const;
 
@@ -110,4 +133,7 @@ private:
     double m_displayScale = 1;
     QStringList m_inputDevices, m_addresses;
     bool m_wiredPresent = false, m_wiredConnected = false, m_wifiPresent = false, m_wifiConnected = false;
+
+    static inline bool s_firstStart = true;
+    static inline bool s_orbital = false;
 };

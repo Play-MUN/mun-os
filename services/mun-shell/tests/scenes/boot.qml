@@ -5,8 +5,9 @@ import MUN.Shell
 // here as the binary makes it on the first start of a boot (the start-up
 // plays), against the stand-ins for the card service and the launcher the
 // test runs. Every 100 ms it prints a BOOT line: the start-up's clock (t),
-// whether it plays, waits for the system (the LED breathing) or is in standby
-// before it (the LED lit, its opacity in `led`), may be skipped
+// whether it plays, waits for the system (the mark still) or is in standby
+// before it (black), whether it has an intro and draws it (`drawn`: -1 once
+// the layer's drawing is gone), may be skipped
 // and shows its hint (-1: the layer's drawing is gone), whether Home is
 // powered and whether the memory has settled (src/memory.h). CONFIG's steps
 // press a key at a time ({"at": ms, "key": "A"}: the key goes through Main's
@@ -39,9 +40,10 @@ Item {
     function state() {
         // Looked up each time: the layer lets its drawing go once it has left.
         const hint = find(boot, it => it.objectName === "skipHint")
-        const led = find(boot, it => it.objectName === "standbyLed")
+        const intro = find(boot, it => it.objectName === "shortIntro")
         return { t: Math.round(boot.t * 100) / 100, playing: boot.playing, waiting: boot.waiting, warming: boot.warming,
-                 standby: boot.standby, led: led ? Math.round(led.opacity * 100) / 100 : -1, canSkip: boot.canSkip,
+                 standby: boot.standby, hasIntro: boot.hasIntro, drawn: intro ? (intro.visible ? 1 : 0) : -1,
+                 introT: intro ? Math.round(intro.t * 100) / 100 : -9, canSkip: boot.canSkip,
                  hint: hint ? Math.round(hint.opacity * 100) / 100 : -1, shown: boot.shown,
                  ready: boot.ready, powered: main.powered, settled: Memory.settled }
     }

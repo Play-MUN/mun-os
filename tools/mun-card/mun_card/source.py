@@ -201,6 +201,7 @@ class DebugfsSource:
         digest, count = hashlib.sha256(), 0
         with subprocess.Popen([self.debugfs, "-R", f"cat <{int(inode)}>", str(self.image)],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            assert process.stdout is not None   # a pipe was asked for
             while count <= limit:
                 block = process.stdout.read(min(1 << 20, limit + 1 - count))
                 if not block:

@@ -53,7 +53,7 @@ Three we need today:
    `./mun play` on a Linux ARM64 computer with KVM. None of these has been
    tried outside CI. Report what you saw at each step with the bug report
    template; a report that it works counts as much as one that it does not.
-2. **Bring an open-source game to a MUN Disk.** Follow
+2. **Bring an open-source game to MUN.** Follow
    [bring a game to MUN](docs/guides/port-a-game.md) with an SDL or OpenGL
    game you may redistribute, and turn every step the guide did not explain
    into a fix. MUN Collect is the only example game so far.
@@ -107,11 +107,35 @@ Say in the pull request which checks you ran and which you could not.
 installed in the checkout (`lefthook install`); `lefthook-local.yml` is
 ignored and can extend it locally.
 
+### Check a Python change
+
+From the repository root, set up Python 3.12 once. Only the install step
+downloads packages. The console and `make check` run without these tools.
+
+```sh
+python3.12 -m venv .local/quality
+. .local/quality/bin/activate
+python3 -m pip install --require-hashes --only-binary=:all: -r scripts/quality-requirements.txt
+make quality
+```
+
+In a new terminal, activate the environment and run `make quality`. Ruff
+checks code and tests for common mistakes. mypy checks the launcher, the
+card service with its library and exFAT probe, the modules of the card tool
+that the card service runs on the console, and the Bluetooth, network and
+reset services. Its options are in `mypy.ini`. See the Makefile for the
+exact files checked for strict types and formatting.
+
+Name adjacent arguments of the same type at the call site. Group values
+that belong together. For example, `SaveDirectory` identifies the session
+directory and its owner. The clock that measures timeouts is configured
+separately.
+
 ## Changes
 
 - Keep a change to one purpose, and keep the working game path (insert,
   play, save, remove, continue) usable.
-- **Never break existing Game Cards, their saves or the games on them.** A
+- **Never break existing cards, their saves or the games on them.** A
   name or behaviour that cards, saves or games depend on changes only with a
   new version of its contract, the earlier one still honoured.
 - Treat card contents and removable-media paths as untrusted input, and

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mun-launchd: starts a game from the active Game Card and gets the shell back.
+"""mun-launchd: start the selected game and return control to the shell.
 
 Contract (docs/runtime.md): the shell asks; this service checks the card with
 mun-cardd at that moment, has cardd stage a bounded copy of the entry
@@ -7,20 +7,14 @@ into a launcher-owned directory on an exec-capable tmpfs, stops the shell,
 runs the copy as the unprivileged `mun-game` user in a transient systemd
 unit (own cgroup, device allow-list, no network), and when the unit ends for
 any reason it removes the copy and starts the shell again with a result the
-shell shows. A removed card or a lost card service ends the session.
+shell shows. Removing the active medium ends the session. After a reader disconnect,
+the same insertion must return within the grace period.
 
 `SessionManager` holds the state machine with injected platform pieces so
-host tests can drive it; `main()` wires systemd, sockets and files.
+host tests can drive it; `serve()` wires systemd, sockets and files.
 """
 
 import argparse
-import array
-import base64
-import calendar
-import ctypes
-import fcntl
-import fnmatch
-import hashlib
 import json
 import os
 import re
@@ -28,27 +22,44 @@ import selectors
 import shutil
 import signal
 import socket
-import stat as statmod
-import struct
 import subprocess
 import threading
 import time
 import traceback
 import uuid
-import zlib
+from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
-from xml.parsers import expat
+from typing import Callable, Dict, List, Optional, Tuple, TypedDict
+
+from launch_frames import (JSON_MAX_DEPTH as JSON_MAX_DEPTH, MAX_FRAME_BYTES as MAX_FRAME_BYTES,
+                           FrameTooLarge, LineReader, encode_line)
+from card_link import (CARDD_SOCKET, PREPARE_TIMEOUT, SAVE_TIMEOUT, card_records, release_card, release_for,
+                       stage_via_cardd)
+from directory_saves import CARD_NOT_HELD, DIRECTORY_SAVE_SCHEMA, DirectorySync, SaveDirectory
+from display_hold import DisplayHold
+from launch_record import LaunchRecord
+import preflight
+from front_display import FrontDisplay
+from system_button import SystemButton
+from save_gate import SaveGate, SAVE_CLIENTS_MAX as SAVE_CLIENTS_MAX
+from save_units import card_naming, directory_saves_spec
 
 PROTOCOL = 1
 SOCKET_PATH = Path(os.environ.get("MUN_LAUNCHD_SOCKET", "/run/mun/launchd.sock"))
 SOCKET_GROUP = "mun-shell"
-CARDD_SOCKET = Path(os.environ.get("MUN_CARDD_SOCKET", "/run/mun/cardd.sock"))
-CARDD_CONTROL = Path(os.environ.get("MUN_CARDD_CONTROL_SOCKET", "/run/mun/cardd-control.sock"))
 LAUNCH_ROOT = Path(os.environ.get("MUN_LAUNCH_ROOT", "/run/mun/launch"))
 RESULT_FILE = LAUNCH_ROOT / "last-result.json"
+# The stages of every launch, on permanent storage (launch_record.py): what
+# is under LAUNCH_ROOT does not survive a loss of power.
+RECORD_FILE = Path(os.environ.get("MUN_LAUNCH_RECORD", "/var/lib/mun/launchd/launches.jsonl"))
 GAME_USER = "mun-game"
+# Where a game finds its session's endpoint to the front display, when it
+# declares the API and the service gives one (front_display.py).
+GAME_DISPLAY_SOCKET = "/run/mun/display-game.sock"
+FRONT_DISPLAY_API = "mun-display/1"
 SHELL_UNIT = "mun-shell.service"
+PERFORMANCE_UNIT = "mun-performance.service"
 UNIT_PREFIX = "mun-game-"
 # Cleanup after a game unit, as a unit of its own (deploy/mun-launch-cleanup@.service)
 # started by the game unit's OnSuccess=/OnFailure=; see unit_properties().
@@ -87,8 +98,13 @@ def content_grant(content) -> Optional[dict]:
         return None
     return {"device": device, "root": root}
 
-PREPARE_TIMEOUT = 20.0     # staging must finish within this
 START_TIMEOUT = 10.0       # unit must become active within this
+# How long a game whose first picture the launcher can see (first_image in
+# PROFILES) may run without showing one. A choice, open to measurement:
+# three times the longest start to a first picture measured for a game on
+# the reference board, 40 s. Past it the session ends as `no_image`, so a
+# console is never left on a black display with no way back but its player.
+FIRST_IMAGE_TIMEOUT = 120.0
 STOP_TIMEOUT = 3.0         # SIGTERM grace before SIGKILL (also in the unit)
 # cardd unreachable (or unable to confirm the session's card) for longer than
 # this ends the session. The environment variable is a lab hook for timing
@@ -96,43 +112,25 @@ STOP_TIMEOUT = 3.0         # SIGTERM grace before SIGKILL (also in the unit)
 # identity check; unset it is the 5 s policy.
 READER_GRACE = float(os.environ.get("MUN_LAUNCHD_READER_GRACE", "5.0"))
 POLL_INTERVAL = 0.5
-# Largest line accepted from cardd's feed: the same budget cardd enforces when
-# it serializes (a 1 MiB cover as base64 plus metadata). A longer unfinished
-# line means the peer is not speaking the protocol; the feed is reconnected.
-MAX_FRAME_BYTES = 2 * 1024 * 1024
+# At most this often, the player's presses during a game reach the front
+# display as activity (front_display.py): well inside its idle clock's first
+# step (dim_after, 30 s), and a line a few seconds whatever the player does.
+ACTIVITY_EVERY = 5.0
 # Largest line accepted from a client of the launcher's own socket (the shell):
 # its requests are a few short fields.
 CLIENT_LINE_MAX = 64 * 1024
-# Deepest nesting of arrays and objects accepted in JSON the launcher did not
-# write (a game's request, the shell's, a card's save envelope). The parser
-# recurses once per level, and so does everything that later walks the value,
-# here and in the card service; nothing the console exchanges comes near this.
-JSON_MAX_DEPTH = 64
 # A game's save payload (docs/saves.md), measured as compact UTF-8. The request
 # line may spell it less compactly: a character escaped as \uXXXX takes up to
 # six times its bytes, so the line's limit leaves room for that and a little
 # framing, and the payload's own size is what a save is refused for.
 SAVE_MAX_BYTES = 64 * 1024
 SAVE_LINE_MAX = 6 * SAVE_MAX_BYTES + 4096
-SAVE_TIMEOUT = 20.0                   # the card service must answer a save within this
-# A session's save socket takes one request per connection. A connection has
-# this long to send its line, and only so many are held at once: connections
-# that never ask would otherwise use up the launcher's descriptors, which it
-# needs to run systemctl at every tick.
+# A game has this many seconds to send its first request line. Once it
+# has, SAVE_TIMEOUT bounds the wait for the card service instead.
 SAVE_REQUEST_TIMEOUT = 10.0
-SAVE_CLIENTS_MAX = 8
 # Clients of the launcher's own socket held at once: the shell and, for a
 # moment, the safe-removal command.
 CLIENTS_MAX = 16
-# Save envelope formats by the card's naming generation (docs/game-cards.md), as the
-# card service validated it: "earlier" for cards with neptune.toml, "mun" for
-# cards with mun.toml. A session record without it is from before and is earlier.
-SAVE_FORMATS = {"earlier": "neptune-save/1", "mun": "mun-save/1"}
-
-
-def card_naming(record: dict) -> str:
-    naming = record.get("naming")
-    return naming if naming in SAVE_FORMATS else "earlier"
 
 
 def log(message: str) -> None:
@@ -160,43 +158,96 @@ def run_step(seen: set, what: str, step: Callable, *args) -> bool:
 
 # ---------------------------------------------------------------- state machine
 
+CardRequest = Callable[[dict, Callable[[dict], None]], None]
+
+
+@dataclass(frozen=True)
+class CardAccess:
+    """A live view of insertions and the requests tied to them.
+
+    Production uses the same card service socket for staging and saving.
+    A separate save handler can model a delayed reply during removal.
+    """
+    view: "CardView"
+    stage: CardRequest
+    save: Optional[CardRequest] = None
+
+
+@dataclass(frozen=True)
+class SessionEvents:
+    """Worker replies must return to the event loop before changing session state."""
+    publish: Callable[[dict], None]
+    schedule: Callable[[Callable[[], None]], None]
+    clock: Callable[[], float] = time.monotonic
+
+
 class SessionManager:
     """States: idle → preparing → starting → running → stopping → idle."""
 
-    def __init__(self, cards: "CardView", stager: Callable[[dict, Callable[[dict], None]], None],
-                 runner: "Runner", shell: "ShellControl", publish: Callable[[dict], None],
-                 schedule: Callable[[Callable[[], None]], None], clock: Callable[[], float] = time.monotonic,
-                 results: Optional["ResultStore"] = None,
-                 saver: Optional[Callable[[dict, Callable[[dict], None]], None]] = None):
-        self.cards = cards
-        self.stager = stager
-        self.saver = saver or stager
-        # Set by main(): open/close the per-session save socket in the event loop.
+    def __init__(self, cards: CardAccess, runner: "Runner", shell: "ShellControl",
+                 events: SessionEvents, *, results: Optional["ResultStore"] = None,
+                 record: Optional[LaunchRecord] = None):
+        self.cards = cards.view
+        self.stager = cards.stage
+        self.saver = cards.save if cards.save is not None else cards.stage
+        # Set by serve(): open/close the per-session save socket in the event loop.
         self.gate_open: Optional[Callable[[str], None]] = None
         self.gate_close: Optional[Callable[[], None]] = None
         self.runner = runner
         self.shell = shell
-        # Set by main(): keeps the console's display mode for a GL game.
+        # Set by serve(): keeps the console's display mode for a GL game.
         self.display: Optional["DisplayHold"] = None
-        self.publish = publish
-        self.schedule = schedule
-        self.clock = clock
+        # Set by serve(): the console at its fastest while a game runs.
+        self.performance: Optional["PerformanceHold"] = None
+        # Set by serve(): the system button, read from Play until the
+        # dashboard is back (system_button.py).
+        self.button: Optional[SystemButton] = None
+        # Set by serve(): what refuses a launch while the dashboard is still
+        # on screen, as the error to answer with (preflight.py).
+        self.preflight: Optional[Callable[[], Optional[dict]]] = None
+        # Set by serve(): the loading scene on the front display, best effort
+        # and never waited for (front_display.py).
+        self.front: Optional[FrontDisplay] = None
+        # The press last passed to the front display as activity, and when.
+        self.activity_press: Optional[float] = None
+        self.activity_sent = float("-inf")
+        self.publish = events.publish
+        self.schedule = events.schedule
+        self.clock = events.clock
         self.results = results or ResultStore(None)
+        # Each stage a launch reaches, kept where a loss of power leaves it.
+        self.record = record or LaunchRecord(None)
         self.state = "idle"
         self.session: Optional[dict] = None
         self.reader_lost_at: Optional[float] = None
+        # The session's record could not be written with the identity it
+        # holds now (_keep_identity): tried again at every tick.
+        self.identity_unkept = False
+        # The session was adopted from a record of this launcher's format
+        # that holds no edition (adopt()): the edition may have been learned
+        # and the record not written, so nothing shows that a card on
+        # another insertion is its edition (_continuity).
+        self.edition_unproven = False
         self.deadline: Optional[float] = None
         # Directory saves (docs/saves.md): the session's save directory, and the
         # result held back until its last capture has been answered.
         self.sync: Optional[DirectorySync] = None
         self.pending_result: Optional[dict] = None
         self.saves_failure: Optional[dict] = None
+        # What became of the saves the running game asked for over its
+        # socket; None for a game whose saves the console copies (`sync`),
+        # and until a game runs.
+        self.asked: Optional[SocketSaves] = None
+        # The same, for the last session that ended with a save unanswered.
+        self.unsettled: Dict[str, SocketSaves] = {}
         self.sync_factory: Callable[..., DirectorySync] = DirectorySync
         # Cleanup units whose outcome is not known yet, by session id, with the
         # time after which the launcher stops waiting (docs/runtime.md). A
         # session may be over before its cleanup is; the id keeps any later
         # warning with that session's result.
         self.cleanups: Dict[str, float] = {}
+        # Only completed sessions. A restart reconstructs this set from disk.
+        self.pending_dirs: set[str] = set()
 
     # --- saves (docs/saves.md) --------------------------------------------------------
     def save_request(self, sid: str, request: dict, reply: Callable[[dict], None]) -> None:
@@ -208,9 +259,12 @@ class SessionManager:
         is delivered only if the session still exists when it comes back.
         """
         def fail(code: str, message: str) -> None:
+            if self.asked is not None and self.session and self.session["id"] == sid and code != "save_busy":
+                self.asked.refused(code)     # asked for and not written: part of the session's result
             reply({"type": "saved", "ok": False, "error": {"code": code, "message": message}})
         if not self.session or self.session["id"] != sid or self.state != "running":
-            return fail("no_session", "No hay una sesión de juego en curso")
+            return reply({"type": "saved", "ok": False,
+                          "error": {"code": "no_session", "message": "No hay una sesión de juego en curso"}})
         if self.session.get("saves"):
             return fail("save_invalid", "Las partidas de este juego las guarda la consola")
         if not self.cards.connected:
@@ -234,23 +288,49 @@ class SessionManager:
         if self.session.get("saving"):
             return fail("save_busy", "Ya hay un guardado en curso")
         self.session["saving"] = True
-        forwarded = {"type": "save", "slot": self.session["slot"], "insertion": self.session.get("insertion"),
-                     "serial": self.session["serial"], "version": self.session.get("version"),
-                     "game": self.session.get("card_id"), "session": sid, "schema": schema, "payload": request["data"]}
+        number = self.asked.sent() if self.asked is not None else 0
+        forwarded = dict(self._directory_save_names(self.session), type="save", schema=schema, payload=request["data"])
         log(f"session {sid}: save requested ({size} bytes, schema {schema})")
-        self.saver(forwarded, lambda outcome: self.schedule(lambda: self._save_done(sid, outcome, reply)))
+        try:
+            self.saver(forwarded, lambda outcome: self.schedule(lambda: self._save_done(sid, number, outcome, reply)))
+        except Exception as exc:
+            # Nothing was forwarded and no answer will come back: the save is
+            # over, so the session must not stay "saving" and refuse every
+            # later save as busy, nor wait at its end for an answer. It was
+            # counted when it was sent on: it is settled, not counted again.
+            self.session["saving"] = False
+            if self.asked is not None:
+                self.asked.unsent(number, "save_failed")
+            log(f"session {sid}: save could not be forwarded: {exc}")
+            return reply({"type": "saved", "ok": False, "error": {
+                "code": "save_failed", "message": "No se pudo enviar el guardado al lector de tarjetas"}})
 
-    def _save_done(self, sid: str, outcome: dict, reply: Callable[[dict], None]) -> None:
+    def _save_done(self, sid: str, number: int, outcome: dict, reply: Callable[[dict], None]) -> None:
+        """The card service's answer to save `number` of session `sid`. The game
+        hears it only while it is there to hear; the session's result says
+        what the answer was whenever it comes: while the game runs, after
+        it ended with the save still out (the session waits for it, state
+        "saving"), or after the wait was given up (`unsettled`)."""
         if self.session and self.session["id"] == sid:
             self.session["saving"] = False
         if outcome.get("ok"):
             log(f"session {sid}: save completed ({outcome.get('bytes')} bytes)")
         else:
-            log(f"session {sid}: save failed: {outcome.get('error', {}).get('code')}")
-        if not self.session or self.session["id"] != sid:
-            log(f"session {sid}: save reply after the session ended; not delivered")
+            log(f"session {sid}: save failed: {(outcome.get('error') or {}).get('code')}")
+        asked = self.asked if self.session and self.session["id"] == sid else self.unsettled.get(sid)
+        if asked is not None:
+            asked.answered(number, outcome)
+        if self.session and self.session["id"] == sid and self.state in ("running", "stopping"):
+            reply({"type": "saved", "ok": bool(outcome.get("ok")), **({"bytes": outcome.get("bytes")} if outcome.get("ok") else {"error": outcome.get("error")})})
             return
-        reply({"type": "saved", "ok": bool(outcome.get("ok")), **({"bytes": outcome.get("bytes")} if outcome.get("ok") else {"error": outcome.get("error")})})
+        log(f"session {sid}: save reply after the game ended; not delivered to it")
+        current = self.results.current()
+        if asked is not None and current and current.get("session") == sid:
+            self.results.store(dict(current, saves=asked.summary()))
+            log(f"session {sid}: result now says the save " + {"saved": "was written", "failed": "was not written"}.get(asked.latest, "is unconfirmed"))
+        self.unsettled.pop(sid, None)
+        if self.session and self.session["id"] == sid and self.state == "saving":
+            self._cleanup()
 
     def release_request(self, serial: str) -> Optional[dict]:
         """Safe removal asks the launcher first: a card with a live session stays."""
@@ -259,28 +339,63 @@ class SessionManager:
         return None
 
     # --- requests -------------------------------------------------------------
-    def launch(self, request: dict) -> dict:
+    def _requested_card(self, request: dict) -> Tuple[Optional[dict], dict]:
+        """The active card a launch request may start, and {}; or None and why
+        the request cannot be taken now, before anything is prepared. The card
+        is read once: the one checked here is the one launch() stages."""
         if self.state != "idle":
-            return {"accepted": False, "error": {"code": "busy", "message": "Ya hay una sesión de juego en curso"}}
+            return None, {"code": "busy", "message": "Ya hay una sesión de juego en curso"}
         if not self.cards.connected:
-            return {"accepted": False, "error": {"code": "reader_unavailable", "message": "El lector de tarjetas no está disponible"}}
+            return None, {"code": "reader_unavailable", "message": "El lector de tarjetas no está disponible"}
         card = self.cards.active()
         if card is None or card.get("slot") != request.get("slot") or card.get("serial") != request.get("serial"):
-            return {"accepted": False, "error": {"code": "card_mismatch", "message": "La tarjeta solicitada ya no es la tarjeta activa"}}
+            return None, {"code": "card_mismatch", "message": "La tarjeta solicitada ya no es la tarjeta activa"}
         info = card.get("info") or {}
         if card.get("state") != "valid" or info.get("kind") != "game" or not info.get("entry"):
-            return {"accepted": False, "error": {"code": "not_runnable", "message": "La tarjeta no contiene un juego ejecutable"}}
+            return None, {"code": "not_runnable", "message": "La tarjeta no contiene un juego ejecutable"}
         if info.get("version") != request.get("version"):
-            return {"accepted": False, "error": {"code": "card_mismatch", "message": "La versión del contenido cambió"}}
+            return None, {"code": "card_mismatch", "message": "La versión del contenido cambió"}
+        # An option of the game's menu (docs/game-cards.md#the-games-menu), or
+        # Play: only what the card itself declares reaches the game.
+        entry = request.get("entry") or ""
+        if not isinstance(entry, str) or (entry and entry not in menu_ids(info)):
+            return None, {"code": "entry_unknown", "message": "La opción elegida no está en el menú del juego"}
+        return card, {}
+
+    def launch(self, request: dict) -> dict:
+        card, refusal = self._requested_card(request)
+        if card is None:
+            return {"accepted": False, "error": refusal}
+        info = card.get("info") or {}
+        entry = request.get("entry") or ""
         try:
             saves = directory_saves_spec(info)
         except ValueError as exc:
             return {"accepted": False, "error": {"code": "not_runnable", "message": "La declaración de partidas de la tarjeta no es válida", "detail": str(exc)}}
+        refused = self.preflight() if self.preflight is not None else None
+        if refused is not None:
+            # Nothing was prepared and the shell was never stopped.
+            log(f"launch of {info.get('id')} refused: {refused['code']}" + (f" ({refused['detail']})" if refused.get("detail") else ""))
+            return {"accepted": False, "error": refused}
+        # Retry only completed sessions, once per new launch request. Never
+        # stage more data on a mount we could not reclaim.
+        for old in sorted(self.pending_dirs):
+            if not self.remove_ended(old, self.runner.remove_dir):
+                return {"accepted": False, "error": {
+                    "code": "cleanup_pending", "message": "No se pudo liberar el espacio temporal de la sesión anterior"}}
         sid = "s" + uuid.uuid4().hex[:10]
         self.session = {"id": sid, "slot": card["slot"], "insertion": card.get("insertion"), "serial": card["serial"],
                         "card_id": info.get("id"), "title": info.get("title"), "version": info.get("version"),
+                        # The edition of what is played, when the card service has
+                        # read it (_learn_edition: it may come after the launch).
+                        "edition": _edition_of(card),
                         "profile": info.get("profile"), "started_at": self.clock(), "saves": saves,
-                        "naming": card_naming(info)}
+                        "naming": card_naming(info),
+                        # Where this game's saves are kept (docs/library.md): on
+                        # the console for a game of the library, on its card
+                        # otherwise. What the player is told names that place.
+                        "where": "console" if card.get("library") else "card", "entry": entry,
+                        "front_display": info.get("front_display")}
         try:
             dest = self.runner.prepare_dir(sid)
         except OSError as exc:
@@ -290,9 +405,17 @@ class SessionManager:
         # The copy is authorised against this one insertion and nothing may move
         # it while the copy is in flight; _staged() refuses a reply otherwise.
         self.session["stage_insertion"] = card.get("insertion")
+        self.record.stage(sid, "accepted", card_id=info.get("id"), title=info.get("title"),
+                          version=info.get("version"), profile=info.get("profile"), where=self.session["where"],
+                          edition=self.session["edition"])
         self._set_state("preparing")
         self.deadline = self.clock() + PREPARE_TIMEOUT
-        log(f"session {sid}: launch accepted for {info.get('id')} {info.get('version')} on {card['slot']} ({card['serial']}); staging")
+        if self.button is not None:
+            self.button.watch()
+        if self.front is not None:
+            self.front.loading(sid, until_picture=_sees_first_image(self.session.get("profile")))
+        log(f"session {sid}: launch accepted for {info.get('id')} {info.get('version')} on {card['slot']} ({card['serial']})"
+            + (f", menu option {entry}" if entry else "") + "; staging")
         self.stager({"type": "stage", "slot": card["slot"], "insertion": card.get("insertion"), "serial": card["serial"],
                      "version": info["version"], "session": sid, "dest": str(dest)},
                     lambda reply: self.schedule(lambda: self._staged(sid, reply)))
@@ -312,7 +435,7 @@ class SessionManager:
             return
         same = (insertion == self.session.get("insertion")) if insertion and self.session.get("insertion") else (slot == self.session["slot"])
         if same:
-            self._end("card_removed", "Se retiró la Game Card durante la sesión")
+            self._end("card_removed", "Se retiró la tarjeta durante la sesión")
 
     def reader_disconnected(self) -> None:
         if self.state in ("preparing", "starting", "running") and self.reader_lost_at is None:
@@ -322,14 +445,62 @@ class SessionManager:
         if not self.session or self.state not in ("preparing", "starting", "running"):
             self.reader_lost_at = None
             return
+        # A snapshot can name the edition of the very insertion the session
+        # runs from: learned before anything is decided of it.
+        self._learn_edition()
         if self.reader_lost_at is None:
             self.reader_lost_at = self.clock()   # bound the verification even if the loss went unnoticed
         self._verify_card()
 
     def card_changed(self) -> None:
-        """A card event arrived while a session waits for its card to be verified."""
+        """A card event arrived: the session learns its card's edition, and one
+        that waits for its card to be verified is verified again."""
+        self._learn_edition()
         if self.session and self.reader_lost_at is not None and self.cards.connected:
             self._verify_card()
+
+    def _learn_edition(self) -> None:
+        """The edition of the card the session runs from, once the card service
+        has read it of that insertion: a card's edition may be published
+        after the card, and after the launch. Never of another insertion."""
+        if not self.session or self.session.get("edition"):
+            return
+        card = self.cards.active()
+        if card is not None and card.get("insertion") == self.session.get("insertion") and _edition_of(card):
+            self.session["edition"] = _edition_of(card)
+            log(f"session {self.session['id']}: the card's edition is {self.session['edition'][:16]}")
+            self._keep_identity()
+
+    def _keep_identity(self) -> None:
+        """Write the session's record anew (Runner.keep_session) with the
+        identity it holds now: the insertion it runs from and its edition.
+        It is what a launcher that adopts the session after a restart goes
+        by, so it holds no less than this one knows.
+
+        A record that cannot be written is removed instead: a launcher
+        that comes after finds no record, and ends the game as interrupted
+        (reconcile_sessions) rather than take it up under an identity it no
+        longer holds. This launcher goes on with the session, and writes
+        the record again at every tick until it can (tick()). Before the
+        unit has started there is nothing to write over: its start writes
+        the record with the session as it is then."""
+        if not self.session or not self.session.get("unit_started"):
+            return
+        sid = self.session["id"]
+        try:
+            self.runner.keep_session(sid, self.session)
+        except OSError as exc:
+            if not self.identity_unkept:
+                log(f"session {sid}: its record could not be written with the card's identity ({exc}); removed until it can be")
+            self.identity_unkept = True
+            try:
+                self.runner.drop_session(sid)
+            except OSError as gone:
+                log(f"session {sid}: nor could its earlier record be removed ({gone})")
+            return
+        if self.identity_unkept:
+            log(f"session {sid}: its record holds the card's identity again")
+        self.identity_unkept = False
 
     def _verify_card(self) -> None:
         """Decide continuity once the reader speaks again; wait while it is still reading.
@@ -339,6 +510,8 @@ class SessionManager:
         wait is bounded by the same READER_GRACE deadline (tick()). A session
         still `preparing` is cancelled instead of re-verified: see below.
         """
+        if self.session is None:
+            return
         card = self.cards.active()
         verdict = self._continuity(card)
         if verdict == "same":
@@ -353,28 +526,51 @@ class SessionManager:
             log(f"session {self.session['id']}: card identity changed while preparing "
                 f"(copy authorised against {self.session.get('stage_insertion')}, "
                 f"now {card.get('insertion') if card else 'no card'}); cancelling")
-            self._end("prepare_failed", "La Game Card dejó de ser la misma mientras se preparaba el juego")
+            self._end("prepare_failed", "La tarjeta dejó de ser la misma mientras se preparaba el juego")
             return
-        if verdict == "reverified":
+        if verdict == "reverified" and card is not None:
             # The reader restarted and re-registered the card under a new
-            # insertion; serial, card id and content version all match.
-            log(f"session {self.session['id']}: reader restarted; same card re-verified by serial/id/version "
-                f"(slot {card.get('slot')}, insertion {card.get('insertion')})")
+            # insertion; serial, card id and content version all match, and
+            # the edition too when both are known.
+            log(f"session {self.session['id']}: reader restarted; same card re-verified by serial/id/version"
+                + (" and edition" if self.session.get("edition") else "")
+                + f" (slot {card.get('slot')}, insertion {card.get('insertion')})")
             self.session["slot"], self.session["insertion"] = card.get("slot"), card.get("insertion")
+            self.session["edition"] = self.session.get("edition") or _edition_of(card)
             self.reader_lost_at = None
+            self._keep_identity()
             return
+        if verdict == "unconfirmed":
+            return   # its edition is still to be read: keep waiting, deadline stays armed (card_changed)
         if card is not None and card.get("state") == "reading" and card.get("serial") == self.session.get("serial"):
             return   # same serial still being validated: keep waiting, deadline stays armed
-        self._end("card_removed", "La Game Card de la sesión ya no estaba presente al reconectar con el lector")
+        if card is not None and card.get("state") == "valid" and self.edition_unproven and not self.session.get("edition"):
+            log(f"session {self.session['id']}: adopted from a record with no edition; the card on insertion "
+                f"{card.get('insertion')} cannot be shown to be its edition, and is not taken up")
+            self._end("edition_unverified", "No se pudo comprobar que la tarjeta fuera la misma edición de la sesión")
+            return
+        self._end("card_removed", "La tarjeta de la sesión ya no estaba presente al reconectar con el lector")
 
     def _continuity(self, card: Optional[dict]) -> str:
         """Is `card` the card this session was started from?
 
         "same": the insertion token matches (issued by the card service for that
         one insertion). "reverified": a different insertion, as after a card
-        service restart, but the same serial, card id and content version.
-        "other": anything else, including no valid active card. Neither a slot
-        (restarts at c1) nor a serial alone (the card's own claim) is enough.
+        service restart, but the same serial, card id and content version, and
+        the same edition where the session knows its own: two editions of one
+        version are not the same game, and a game of the library keeps its
+        saves by edition. "unconfirmed": all that, but the new insertion's
+        edition is still to be read, while the session knows its own; it is
+        waited for. "other": anything else, including no valid active card.
+        Neither a slot (restarts at c1) nor a serial alone (the card's own
+        claim) is enough. A session that never learned its edition (a card
+        service that reads none, or a card lost before it was read) is
+        re-verified as before, by serial, card id and version; but not one
+        adopted from a record of this format that holds no edition: the
+        launcher before may have learned it and been unable to write it, so
+        a new insertion cannot be shown to be its edition, and only its own
+        insertion, or an edition learned of it, carries it on. A record an
+        earlier launcher wrote, with no edition field, as before.
         """
         if not self.session or card is None or card.get("state") != "valid":
             return "other"
@@ -383,16 +579,38 @@ class SessionManager:
         info = card.get("info") or {}
         if (card.get("serial") == self.session.get("serial") and info.get("id") == self.session.get("card_id")
                 and info.get("version") == self.session.get("version")):
-            return "reverified"
+            known, found = self.session.get("edition"), _edition_of(card)
+            if known and found and found != known:
+                return "other"
+            if not known and self.edition_unproven:
+                return "other"
+            return "unconfirmed" if known and not found else "reverified"
         return "other"
 
     # --- periodic ---------------------------------------------------------------
+    def _pass_activity(self, now: float) -> None:
+        """The player's presses while a game has the console, to the front display: the dashboard, which tells
+        it otherwise, is stopped, and a panel the game draws on would go dark under a player at play."""
+        press = getattr(self.button, "last_press", None)
+        if press is None or self.front is None or press == self.activity_press or now - self.activity_sent < ACTIVITY_EVERY:
+            return
+        self.front.activity()
+        self.activity_press, self.activity_sent = press, now
+
     def tick(self) -> None:
         now = self.clock()
         self._watch_cleanups(now)
+        if self.session is None:
+            return
+        if self.identity_unkept:
+            self._keep_identity()
+        if self.button is not None and self.state in ("preparing", "starting", "running") and self.button.held():
+            self.system_button()
+            return
+        self._pass_activity(now)
         if self.reader_lost_at is not None and now - self.reader_lost_at > READER_GRACE and self.state in ("preparing", "starting", "running"):
             if self.cards.connected:
-                self._end("card_removed", "No se pudo confirmar la Game Card de la sesión tras reconectar con el lector")
+                self._end("card_removed", "No se pudo confirmar la tarjeta de la sesión tras reconectar con el lector")
             else:
                 self._end("reader_lost", "Se perdió la comunicación con el lector de tarjetas")
             return
@@ -401,6 +619,8 @@ class SessionManager:
         elif self.state == "starting":
             status = self.runner.unit_status(self.session["id"])
             if status["active"]:
+                self.record.stage(self.session["id"], "running",
+                                  seconds=round(now - self.session.get("started_at", now), 3))
                 self._set_state("running")
             elif status["finished"]:
                 self._finished(status)
@@ -412,14 +632,52 @@ class SessionManager:
             status = self.runner.unit_status(self.session["id"])
             if status["finished"] or not status["active"]:
                 self._finished(status)
+            else:
+                self._watch_first_image(now)
         elif self.state == "stopping":
             status = self.runner.unit_status(self.session["id"])
             if status["finished"] or not status["active"]:
                 self._after_stop()
         elif self.state == "saving" and self.deadline and now > self.deadline:
             log(f"session {self.session['id']}: the last save was not answered in time")
-            self.sync.abandon()
+            if self.sync is not None:
+                self.sync.abandon()
             self._cleanup()
+
+    def _watch_first_image(self, now: float) -> None:
+        """Until the running game has shown a picture of its own: note when
+        it does, and end a session that has shown none by its deadline."""
+        if self.session is None or self.session.get("image_deadline") is None:
+            return
+        sid = self.session["id"]
+        shown = self.display.replaced() if self.display is not None else None
+        if shown is None:
+            # Not a reason to end a game: what cannot be told is not bounded.
+            log(f"session {sid}: the display does not say what it shows; the first picture is not waited for")
+            self.session["image_deadline"] = None
+            if self.front is not None:
+                self.front.done(sid)
+        elif shown:
+            seconds = round(now - self.session.get("started_at", now), 3)
+            log(f"session {sid}: first picture {seconds:.2f}s after the launch was accepted")
+            self.record.stage(sid, "first_image", seconds=seconds)
+            self.session["image_deadline"] = None
+            if self.front is not None:
+                self.front.done(sid)
+        elif now > self.session["image_deadline"]:
+            self._end("no_image", "El juego no mostró ninguna imagen")
+
+    def system_button(self) -> None:
+        """The player held the system button: back to the dashboard. While
+        the game is still being prepared or started this cancels the launch;
+        once it runs it closes the game, which is stopped as at any other end
+        (SIGTERM first) and whose saves are taken as after an exit."""
+        if self.session is None or self.state not in ("preparing", "starting", "running"):
+            return
+        if self.state == "running":
+            self._end("closed_by_player", "El jugador cerró el juego con el botón de sistema")
+        else:
+            self._end("cancelled", "El jugador canceló el arranque con el botón de sistema")
 
     # --- reconciliation after a restart -------------------------------------------
     def adopt(self, sid: str, session: dict) -> None:
@@ -431,13 +689,22 @@ class SessionManager:
         reader_reconnected() clears the deadline once the card is verified.
         """
         self.session = dict(session, id=sid)
+        self.record.stage(sid, "adopted")
         self.session["saving"] = False
         self.session["unit_started"] = True
+        # A record of this format always names an edition, known or not
+        # (`None`); one an earlier launcher wrote has no such field and is
+        # taken up as it always was.
+        self.edition_unproven = "edition" in session and not _edition_of(session)
+        if not self.session.get("saves"):
+            # What the game asked before the restart, and whether it was
+            # written, went with the launcher that was asked.
+            self.asked = SocketSaves(where=self.session.get("where"), unknown=True)
         if self.session.get("saves"):
             # A capture may have been cut short between freeze and thaw.
             self.runner.thaw(sid)
             try:
-                self.sync = self._new_sync(sid)
+                self.sync = self._new_sync(sid, self.session["saves"])
                 self.sync.resume()
             except OSError as exc:
                 log(f"session {sid}: the save directory could not be watched again: {exc}")
@@ -445,7 +712,10 @@ class SessionManager:
                     self.sync.close()
                 self.sync = None
                 self.saves_failure = {"ok": False, "message": "La partida de esta sesión no se pudo guardar: el lanzador se reinició y no pudo volver a vigilarla",
+                                      "notes": [{"code": "not_watched"}],
                                       "error": {"code": "save_failed", "detail": str(exc)}}
+        if self.button is not None:
+            self.button.watch()
         self._set_state("running")
         if self.gate_open:
             self.gate_open(sid)              # the previous launcher's socket died with it
@@ -464,12 +734,12 @@ class SessionManager:
         if self.session.get("insertion") != self.session.get("stage_insertion"):
             # Backstop: no path may move a preparing session onto another
             # insertion, so a reply for the old one cannot be accepted here.
-            self._end("prepare_failed", "La Game Card dejó de ser la misma mientras se preparaba el juego")
+            self._end("prepare_failed", "La tarjeta dejó de ser la misma mientras se preparaba el juego")
             return
         if not self.cards.connected or self._continuity(self.cards.active()) != "same":
             # Only the very insertion that was staged may start: a reader restart
             # or a replaced card between copy and start is not proven continuity.
-            self._end("card_removed", "La Game Card desapareció antes de arrancar")
+            self._end("card_removed", "La tarjeta desapareció antes de arrancar")
             return
         self.session["binary_sha256"] = reply.get("sha256")
         self.session["binary_size"] = reply.get("size")
@@ -477,7 +747,7 @@ class SessionManager:
         if content is not None:
             content = content_grant(content)
             if content is None:
-                self._end("prepare_failed", "El acceso al contenido de la Game Card no es válido", str(reply.get("content")))
+                self._end("prepare_failed", "El acceso al contenido de la tarjeta no es válido", str(reply.get("content")))
                 return
         self.session["content"] = content
         staged_save = reply.get("save") or {}
@@ -485,17 +755,20 @@ class SessionManager:
             # The card service kept it from the game (docs/saves.md); say so with the result.
             detail = staged_save["error"].get("detail") or ""
             log(f"session {sid}: the card's save was not used: {detail}")
-            self.saves_failure = {"ok": False, "message": "La partida de la Game Card no se usó: no corresponde a esta "
-                                  "tarjeta; se conserva en ella", "detail": detail}
+            self.saves_failure = {"ok": False, "message": "La partida de la tarjeta no se usó: no corresponde a este "
+                                  "juego; se conserva en ella", "detail": detail,
+                                  "notes": [{"code": "save_other_generation"}]}
         if self.session.get("saves"):
             try:
-                self.sync = self._new_sync(sid)
+                self.sync = self._new_sync(sid, self.session["saves"])
                 self.sync.prepare(Path(self.session["dest"]) / "work" / "save.json", reply.get("save"))
             except OSError as exc:
                 log(f"session {sid}: save directory preparation failed: {exc}")
                 self._end("prepare_failed", "No se pudo preparar la carpeta de partidas", str(exc))
                 return
         log(f"session {sid}: staged {reply.get('size')} bytes in {self.clock() - self.session['started_at']:.2f}s; stopping shell, starting unit")
+        self.record.stage(sid, "staged", bytes=reply.get("size"),
+                          seconds=round(self.clock() - self.session["started_at"], 3))
         self._set_state("starting")
         self.deadline = self.clock() + START_TIMEOUT
         try:
@@ -505,10 +778,27 @@ class SessionManager:
             # back for a game that asks the display for its mode (DisplayHold).
             shown = self.display.current() if self.display and self.session.get("profile") == GL_PROFILE else None
             self.shell.stop()
-            if shown:
+            self.record.stage(sid, "shell_stopped")
+            if shown and self.display is not None:
                 self.session["display"] = self.display.hold(shown)
+            if not self.session.get("saves"):
+                self.asked = SocketSaves(where=self.session.get("where"), before=self.saves_failure)
+            if self.performance is not None:
+                self.performance.hold()
+            if self.session.get("front_display") == FRONT_DISPLAY_API and self.front is not None:
+                self.session["display_asked"] = True
+                self.session["display_socket"] = self.front.open_session(sid, self.runner.uid)
             self.runner.start_unit(sid, self.session)
             self.session["unit_started"] = True    # a cleanup unit will follow its end
+            self.record.stage(sid, "unit_started")
+            if self.session.get("display") and _sees_first_image(self.session.get("profile")):
+                # Only when the black picture is up: without it there is
+                # nothing a first picture would be told from.
+                self.session["image_deadline"] = self.clock() + FIRST_IMAGE_TIMEOUT
+            elif _sees_first_image(self.session.get("profile")) and self.front is not None:
+                # The loading scene was asked to wait for a picture no one
+                # will see: nothing else would end it before the session.
+                self.front.done(sid)
         except Exception as exc:  # noqa: BLE001 - must become a visible result
             # Nothing is running: no unit to stop, go straight to cleanup.
             log(f"session {sid}: start failed: {exc}")
@@ -516,8 +806,9 @@ class SessionManager:
             self._cleanup()
 
     def _finished(self, status: dict) -> None:
-        """The game's result comes from its own process; what systemd says about
-        the unit around it is reported next to it, never in its place (N1)."""
+        """Keep the game exit status separate from a failure of its systemd unit."""
+        if self.session is None:
+            return
         code, unit_result = status.get("exit_code"), status.get("result")
         if status.get("started") is False:
             self._record("start_failed", "El juego no llegó a arrancar", detail=f"systemd: {unit_result}")
@@ -536,8 +827,16 @@ class SessionManager:
 
     def _after_stop(self) -> None:
         """The unit is gone. A directory-save session captures once more
-        (docs/saves.md) and cleans up once the card has answered."""
-        if self.sync is None or self.state == "saving":
+        (docs/saves.md) and cleans up once the card has answered. A game
+        that ended with a save of its own still out is waited for as long:
+        its result says the save is unconfirmed until the answer comes."""
+        if self.session is not None and self.sync is None and self.asked is not None and self.asked.pending \
+                and self.state != "saving":
+            log(f"session {self.session['id']}: the game ended with a save still out; waiting for its answer")
+            self._set_state("saving")
+            self.deadline = self.clock() + SAVE_TIMEOUT + 5
+            return
+        if self.sync is None or self.session is None or self.state == "saving":
             self._cleanup()
             return
         reason = (self.pending_result or {}).get("reason")
@@ -545,26 +844,49 @@ class SessionManager:
         self._set_state("saving")
         self.deadline = self.clock() + SAVE_TIMEOUT + 5
         self.sync.final(lambda: self.schedule(lambda: self._saves_done(sid)),
-                        write=reason not in ("card_removed", "reader_lost"))
+                        write=reason not in CARD_NOT_HELD)
 
     def _saves_done(self, sid: str) -> None:
         if self.session and self.session["id"] == sid and self.state == "saving":
             self._cleanup()
 
-    def _new_sync(self, sid: str) -> "DirectorySync":
-        return self.sync_factory(sid, self.session["saves"], self.runner.root / sid, self.runner.uid, self.runner.gid,
-                                 self.runner, lambda path, size, digest, done: self._send_directory_save(sid, path, size, digest, done))
+    def _new_sync(self, sid: str, spec: dict) -> "DirectorySync":
+        directory = SaveDirectory(sid=sid, dest=self.runner.root / sid, uid=self.runner.uid, gid=self.runner.gid)
+        return self.sync_factory(directory, spec, self.runner,
+                                 lambda path, size, digest, base, done:
+                                     self._send_directory_save(sid, path, size, digest, base, done),
+                                 asker=lambda done: self._ask_directory_save(sid, done), log=log)
 
-    def _send_directory_save(self, sid: str, path: Path, size: int, digest: str, done: Callable[[dict], None]) -> None:
+    def _send_directory_save(self, sid: str, path: Path, size: int, digest: str, base: Dict[str, str],
+                             done: Callable[[dict], None]) -> None:
         session = self.session
         if not session or session["id"] != sid:
             done({"ok": False, "error": {"code": "no_session", "message": "La sesión ya terminó"}})
             return
-        forwarded = {"type": "save", "slot": session["slot"], "insertion": session.get("insertion"),
-                     "serial": session["serial"], "version": session.get("version"), "game": session.get("card_id"),
-                     "session": sid, "schema": DIRECTORY_SAVE_SCHEMA, "payload_kind": "files",
-                     "payload_file": str(path), "payload_size": size, "payload_sha256": digest}
+        forwarded = dict(self._directory_save_names(session), type="save", schema=DIRECTORY_SAVE_SCHEMA,
+                         payload_kind="files", payload_file=str(path), payload_size=size, payload_sha256=digest, base=base)
         self.saver(forwarded, lambda outcome: self.schedule(lambda: done(outcome)))
+
+    def _ask_directory_save(self, sid: str, done: Callable[[dict], None]) -> None:
+        """Ask the card service what the card holds of this session's save
+        (docs/saves.md, `save_state`), on the same socket as its saves."""
+        session = self.session
+        if not session or session["id"] != sid:
+            done({"ok": False, "error": {"code": "no_session", "message": "La sesión ya terminó"}})
+            return
+        forwarded = dict(self._directory_save_names(session), type="save_state")
+        self.saver(forwarded, lambda outcome: self.schedule(lambda: done(outcome)))
+
+    @staticmethod
+    def _directory_save_names(session: dict) -> dict:
+        """What names a session's save to the card service: its slot, the
+        insertion it runs from, the card's serial, content version and game,
+        and the edition when the session knows it."""
+        names = {"slot": session["slot"], "insertion": session.get("insertion"), "serial": session["serial"],
+                 "version": session.get("version"), "game": session.get("card_id"), "session": session["id"]}
+        if session.get("edition"):
+            names["edition"] = session["edition"]
+        return names
 
     def _end(self, reason: str, message: str, detail: str = "") -> None:
         """Terminate whatever is running and finish with the given reason."""
@@ -582,12 +904,16 @@ class SessionManager:
         elapsed = self.clock() - self.session.get("started_at", self.clock())
         log(f"session {self.session['id']}: result {reason} (code={code}, signal={signal}) after {elapsed:.2f}s"
             + (f": {detail}" if detail else ""))
+        self.record.stage(self.session["id"], "result", reason=reason, code=code, signal=signal,
+                          detail=detail or None, seconds=round(elapsed, 3))
         result = {"session": self.session["id"], "reason": reason, "message": message, "code": code,
                   "signal": signal, "detail": detail, "card_id": self.session.get("card_id"),
                   "title": self.session.get("title"), "version": self.session.get("version"),
-                  "ended_at": self.clock(), "acknowledged": False}
-        if self.saves_failure is not None:
-            result["saves"] = self.saves_failure
+                  "ended_at": self.clock(), "acknowledged": False, **_played(self.session)}
+        if self.asked is not None:
+            result["saves"] = self.asked.summary()
+        elif self.saves_failure is not None:
+            result["saves"] = saves_place(self.saves_failure, self.session.get("where"))
         if self.session.get("platform"):
             result["platform"] = self.session["platform"]
         if self.sync is not None:
@@ -599,11 +925,16 @@ class SessionManager:
     def _cleanup(self) -> None:
         if self.gate_close:
             self.gate_close()
+        # Given back below whenever one was asked for: a reply too late for
+        # the launcher left no path here, but the service made the endpoint
+        # all the same, and a session it does not hold is closed as nothing.
+        endpoint = bool(self.session and self.session.get("display_asked"))
         failed_cleanup = self._check_cleanup(self.session["id"], bool(self.session.get("unit_started"))) \
             if self.session else None
         if self.sync is not None:
             if self.pending_result is not None:
-                saves = self.sync.summary(self.pending_result["reason"])
+                saves = saves_place(self.sync.summary(self.pending_result["reason"]),
+                                    (self.session or {}).get("where"))
                 log(f"session {self.session['id'] if self.session else '?'}: saves "
                     + ("ok" if saves["ok"] else "NOT ok") + (": " + saves["message"].replace("\n", " / ") if saves["message"] else ""))
                 result = dict(self.pending_result, saves=saves)
@@ -618,17 +949,51 @@ class SessionManager:
                 self.results.store(dict(current, platform=failed_cleanup))
         self.pending_result = None
         self.saves_failure = None
+        if self.asked is not None and self.asked.pending and self.session:
+            # Given up waiting: the result says unconfirmed, and an answer
+            # that still comes is written into it (_save_done). One session
+            # is kept: a later one's result replaces this one's.
+            self.unsettled = {self.session["id"]: self.asked}
+        self.asked = None
+        ended = self.session["id"] if self.session else None
         if self.session:
-            self.runner.remove_dir(self.session["id"])
+            if self.remove_ended(self.session["id"], self.runner.remove_dir):
+                log(f"session {self.session['id']}: cleaned up, restoring shell")
             self.runner.forget_unit(self.session["id"])
-            log(f"session {self.session['id']}: cleaned up, restoring shell")
         self.session = None
         self.deadline = None
         self.reader_lost_at = None
+        self.identity_unkept = self.edition_unproven = False
         if self.display:
             self.display.release()
+        if self.performance is not None:
+            self.performance.release()
+        if self.button is not None:
+            self.button.unwatch()
+        if ended and self.front is not None:
+            self.front.done(ended)
+            if endpoint:
+                self.front.close_session(ended)
         self._set_state("idle")
         self.shell.start()
+        if ended:
+            self.record.stage(ended, "shell_restored")
+
+    def remove_ended(self, sid: str, remove_dir: Callable[[str], None]) -> bool:
+        """Release a finished session after its final save has been accounted for."""
+        try:
+            remove_dir(sid)
+        except (OSError, RecursionError) as error:
+            # A game may leave a deeper tree than rmtree can descend into.
+            log(f"session {sid}: temporary directory cleanup failed ({type(error).__name__})")
+            if sid not in self.pending_dirs:
+                self.pending_dirs.add(sid)
+                self.attach_notice(sid, {
+                    "ok": False, "code": "cleanup_pending",
+                    "message": "No se pudo liberar el espacio temporal de la sesión"})
+            return False
+        self.pending_dirs.discard(sid)
+        return True
 
     def _check_cleanup(self, sid: str, expected: bool) -> Optional[dict]:
         """One look at the session's cleanup unit when the session ends: the
@@ -679,7 +1044,10 @@ class SessionManager:
             return
         platform = current.get("platform")
         if platform and notice["message"] not in platform.get("message", ""):
-            notice = dict(platform, message=platform["message"] + "\n" + notice["message"])
+            # The shell can explain pending cleanup even when another platform
+            # warning came first. Keep both diagnostics in the stored result.
+            primary = notice if notice["code"] == "cleanup_pending" else platform
+            notice = dict(primary, message=platform["message"] + "\n" + notice["message"])
         elif platform:
             return
         self.results.store(dict(current, platform=notice, acknowledged=False))
@@ -745,119 +1113,24 @@ class ResultStore:
 
 # ---------------------------------------------------------------- platform pieces
 
-class FrameTooLarge(Exception):
-    """An unfinished line exceeded MAX_FRAME_BYTES."""
+def _edition_of(card: dict) -> Optional[str]:
+    """A card record's edition, or None while it is not known."""
+    edition = card.get("edition")
+    return edition if isinstance(edition, str) and edition else None
 
 
-_JSON_BRACES = bytes.maketrans(b"{}", b"[]")
-_JSON_NOT_STRUCTURE = bytes(byte for byte in range(256) if byte not in b'[]{}"')
-
-
-def json_too_deep(raw: bytes, limit: int = JSON_MAX_DEPTH) -> bool:
-    """Whether UTF-8 `raw` nests arrays and objects deeper than `limit`,
-    decided without parsing it, in time and memory linear in its size. For
-    text that is not JSON the answer covers the part a parser would read
-    before refusing it."""
-    if raw.count(b"[") + raw.count(b"{") <= limit:
-        return False
-    # Without escaped backslashes and then escaped quotes, every quote left
-    # delimits a string; then only quotes and brackets (as one kind) are kept.
-    marks = raw.replace(b"\\\\", b"").replace(b'\\"', b"").translate(_JSON_BRACES, _JSON_NOT_STRUCTURE)
-    if b'"' in marks:
-        # Drop what is inside strings, a bounded piece at a time: a line made
-        # of quotes alone must not become a list as long as the line.
-        outside, inside = [], False
-        for start in range(0, len(marks), 1 << 20):
-            pieces = marks[start:start + (1 << 20)].split(b'"')
-            outside.append(b"".join(pieces[inside::2]))
-            inside ^= not len(pieces) % 2
-        marks = b"".join(outside)
-    if b"[" * (limit + 1) in marks:
-        return True
-    # Each pass removes the innermost level of every group, so whatever is
-    # left after `limit` passes is nested deeper, or never closes.
-    for _ in range(limit):
-        if not marks:
-            return False
-        marks = marks.replace(b"[]", b"")
-    return bool(marks)
-
-
-# A save envelope holds a few named fields and one entry of four per unit
-# (docs/saves.md); everything big in it is a string. Commas and colons
-# outside strings count its values: a few hundred in any envelope the console
-# writes, millions in 16 MiB of tiny values that would parse into hundreds of
-# megabytes of objects before anything could refuse them. The bound is the
-# card tool's (mun_card.saves), which judges single-object envelopes too: as
-# many values as that envelope's file bound (112 KiB) has room for.
-ENVELOPE_MAX_SEPARATORS = 57344
-_JSON_NOT_SEPARATOR = bytes(byte for byte in range(256) if byte not in b',:"')
-
-
-def json_too_many_values(raw: bytes, limit: int = ENVELOPE_MAX_SEPARATORS) -> bool:
-    """Whether `raw` holds more than `limit` commas and colons outside its
-    strings, decided without parsing it, in time and memory linear in its size."""
-    if raw.count(b",") + raw.count(b":") <= limit:
-        return False
-    marks = raw.replace(b"\\\\", b"").replace(b'\\"', b"").translate(None, _JSON_NOT_SEPARATOR)
-    count, inside = 0, False
-    for start in range(0, len(marks), 1 << 20):
-        pieces = marks[start:start + (1 << 20)].split(b'"')
-        count += sum(len(piece) for piece in pieces[inside::2])
-        if count > limit:
-            return True
-        inside ^= not len(pieces) % 2
-    return False
-
-
-def parse_envelope(raw: bytes):
-    """parse_json for a save envelope from a card, refusing first, and
-    cheaply, what holds far more values than an envelope can."""
-    if json_too_many_values(raw):
-        raise ValueError(f"more than {ENVELOPE_MAX_SEPARATORS} values")
-    return parse_json(raw)
-
-
-def parse_json(raw: bytes):
-    """json.loads for bytes the launcher did not write: UTF-8 only, and
-    nesting beyond JSON_MAX_DEPTH is a ValueError like any other malformed
-    text instead of a RecursionError somewhere inside the parser."""
-    if json_too_deep(raw):
-        raise ValueError(f"nested deeper than {JSON_MAX_DEPTH} levels")
-    return json.loads(raw.decode("utf-8-sig"))
-
-
-class LineReader:
-    """Newline-delimited JSON from a stream, fed in whatever fragments arrive.
-    A line that is not a JSON object within JSON_MAX_DEPTH is skipped; a line
-    longer than `limit`, finished or not, is a protocol break."""
-
-    def __init__(self, limit: int = MAX_FRAME_BYTES):
-        self.buffer = bytearray()
-        self.limit = limit
-
-    def feed(self, data: bytes) -> List[dict]:
-        self.buffer.extend(data)
-        messages: List[dict] = []
-        while True:
-            newline = self.buffer.find(b"\n")
-            if newline < 0:
-                break
-            if newline > self.limit:
-                self.buffer.clear()
-                raise FrameTooLarge(f"line over {self.limit} bytes")
-            line = bytes(self.buffer[:newline])
-            del self.buffer[:newline + 1]
-            try:
-                message = parse_json(line)
-            except ValueError:
-                continue   # a malformed line is skipped, the stream stays in sync
-            if isinstance(message, dict):
-                messages.append(message)
-        if len(self.buffer) > self.limit:
-            self.buffer.clear()
-            raise FrameTooLarge(f"unfinished line over {self.limit} bytes")
-        return messages
+def _played(session: dict) -> dict:
+    """What a result says of the game that was played besides its id, title
+    and version: where its saves are kept (`where`, "console" or "card") and
+    its edition, each only when the session knew it. The shell remembers the
+    game by these (Home), never by what the console holds when the result
+    is read: by then the medium may be another copy, or another edition."""
+    told = {}
+    if session.get("where") in ("console", "card"):
+        told["where"] = session["where"]
+    if _edition_of(session):
+        told["edition"] = session["edition"]
+    return told
 
 
 class CardView:
@@ -875,9 +1148,24 @@ class CardView:
         elif kind == "card":
             card = message["card"]
             self.cards[card["slot"]] = card
+        elif kind == "edition":
+            # A card's edition, read by the card service after it published
+            # the card; only for that insertion.
+            card = self.cards.get(str(message.get("slot")))
+            if card is not None and card.get("insertion") == message.get("insertion") \
+                    and isinstance(message.get("edition"), str):
+                card["edition"] = message["edition"]
         elif kind == "removed":
-            self.cards.pop(message.get("slot"), None)
-            return message.get("slot")
+            slot = message.get("slot")
+            if not isinstance(slot, str):
+                return None
+            # The session may still belong to the old insertion even when
+            # the reader has already shown us its replacement in this slot.
+            removed = message.get("insertion")
+            current = self.cards.get(slot, {}).get("insertion")
+            if not removed or not current or current == removed:
+                self.cards.pop(slot, None)
+            return slot
         return None
 
     def active(self) -> Optional[dict]:
@@ -885,747 +1173,6 @@ class CardView:
             if card.get("active"):
                 return card
         return None
-
-
-
-# ------------------------------------------------------------ directory saves
-#
-# Games that write their own save files (docs/saves.md). The console keeps a
-# snapshot only at an instant it can show to be a save point: the game is
-# frozen, no process of the game holds a unit open for writing (or mapped
-# shared and writable), and every unit passes its completeness check. Quiet
-# time proves nothing and is never used.
-
-IN_MODIFY, IN_CLOSE_WRITE = 0x2, 0x8
-IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x40, 0x80, 0x100, 0x200
-IN_DELETE_SELF, IN_MOVE_SELF, IN_Q_OVERFLOW, IN_IGNORED, IN_ISDIR = 0x400, 0x800, 0x4000, 0x8000, 0x40000000
-IN_NONBLOCK, IN_CLOEXEC, IN_ONLYDIR = 0o4000, 0o2000000, 0x01000000
-# IN_MODIFY marks a unit changed (a crash may leave it torn with no clean close
-# to trigger on); only a close after writing or a rename into place triggers.
-WATCH_MASK = (IN_MODIFY | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO
-              | IN_DELETE_SELF | IN_MOVE_SELF)
-UNIT_CHECKS = ("zlib-xml", "zlib", "xml", "any")
-DIRECTORY_SAVES_MAX_BYTES = 8 * 1024 * 1024   # the card format's ceiling (validator)
-MAX_UNIT_FILES = 64                           # the card service's ceiling per snapshot
-# How far a unit may inflate and still be a save. The launcher inflates every
-# unit of every capture on its own loop, so the work is bounded twice: by a
-# multiple of what the card declared for all its saves, and absolutely. XML
-# is also read in full, so it has a bound of its own. The figures leave a
-# wide margin over what was measured from an engine: saves of a few hundred
-# KiB of XML, and a thumbnail of 4 MiB that inflates five times, or over a
-# thousand times when the picture is black.
-INFLATE_LIMIT = 64 * 1024 * 1024
-INFLATE_FACTOR = 64
-XML_INFLATE_LIMIT = 16 * 1024 * 1024
-DIRECTORY_SAVE_SCHEMA = 1
-# Why a capture was given up when no read lease can be taken at all, and what
-# the session's result then carries: unlike a writer in the middle, whose
-# close brings the next save point, nothing can be copied while the game runs.
-NO_LEASE = "open files cannot be checked (no read lease)"
-SAVE_UNVERIFIED = {"code": "save_unverified",
-                   "message": "No se pudo comprobar si el juego estaba escribiendo sus partidas, y no se copiaron mientras se jugaba"}
-_SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,128}")
-_UNIT_PATTERN = re.compile(r"[A-Za-z0-9._*-]{1,64}")
-
-
-def directory_saves_spec(info: dict) -> Optional[dict]:
-    """The card's directory-save declaration, re-checked; None for a card without one.
-
-    The card service validated the manifest already; the launcher checks the
-    shape again before any of it becomes a path, like the content grant."""
-    if not info.get("saves_directory"):
-        return None
-    directory, units, checks, max_bytes = (info.get("saves_directory"), info.get("saves_units"),
-                                           info.get("saves_checks"), info.get("saves_max_bytes"))
-    segments = directory.split("/") if isinstance(directory, str) else []
-    if not segments or len(segments) > 8 or any(not _SEGMENT.fullmatch(p) or p in (".", "..") for p in segments):
-        raise ValueError(f"saves.directory {str(directory)[:80]!r}")
-    if not isinstance(units, list) or not isinstance(checks, list) or not 1 <= len(units) <= 8 or len(units) != len(checks) \
-            or any(not isinstance(u, str) or not _UNIT_PATTERN.fullmatch(u) for u in units) \
-            or any(c not in UNIT_CHECKS for c in checks):
-        raise ValueError("saves.units / saves.checks")
-    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or not 1024 <= max_bytes <= DIRECTORY_SAVES_MAX_BYTES:
-        raise ValueError(f"saves.max_bytes {max_bytes!r}")
-    return {"directory": directory, "units": list(units), "checks": list(checks), "max_bytes": max_bytes,
-            "card_id": info.get("id"), "naming": card_naming(info)}
-
-
-class Inotify:
-    """The three libc calls inotify needs, through ctypes (no dependency)."""
-
-    def __init__(self):
-        self._libc = ctypes.CDLL(None, use_errno=True)
-        self.fd = self._libc.inotify_init1(IN_NONBLOCK | IN_CLOEXEC)
-        if self.fd < 0:
-            raise OSError(ctypes.get_errno(), "inotify_init1 failed")
-
-    def add(self, path: Path) -> int:
-        wd = self._libc.inotify_add_watch(self.fd, os.fsencode(str(path)), WATCH_MASK | IN_ONLYDIR)
-        if wd < 0:
-            raise OSError(ctypes.get_errno(), f"inotify_add_watch {path} failed")
-        return wd
-
-    def read(self) -> List[tuple]:
-        """Every queued event as (mask, name); never blocks."""
-        events: List[tuple] = []
-        while True:
-            try:
-                data = os.read(self.fd, 65536)
-            except BlockingIOError:
-                return events
-            offset = 0
-            while offset + 16 <= len(data):
-                _wd, mask, _cookie, length = struct.unpack_from("iIII", data, offset)
-                name = data[offset + 16:offset + 16 + length].split(b"\0", 1)[0].decode("utf-8", "replace")
-                events.append((mask, name))
-                offset += 16 + length
-
-    def close(self) -> None:
-        if self.fd >= 0:
-            os.close(self.fd)
-            self.fd = -1
-
-
-def inflate_limit(max_bytes: int) -> int:
-    """How far a unit may inflate on a card that declares `max_bytes` for its saves."""
-    return min(INFLATE_LIMIT, INFLATE_FACTOR * max_bytes)
-
-
-_XML_SPACE = re.compile(rb"[ \t\n\r\x0b\x0c]*")
-
-
-# Units checked together share a budget of a few units' limit: each one may
-# still inflate to the whole limit, but a payload of many small zlib bombs
-# costs a few limits, not one each (64 units of 64 MiB were 4 GiB to inflate).
-INFLATE_TOTAL_FACTOR = 4
-
-
-INFLATING_CHECKS = ("zlib", "zlib-xml")
-
-
-def inflate_share(limit: int, units: int) -> int:
-    """How far each of `units` units checked together by inflating them
-    (INFLATING_CHECKS; the others take no share) may inflate."""
-    return min(limit, INFLATE_TOTAL_FACTOR * limit // max(units, 1))
-
-
-def unit_check(check: str, data: bytes, limit: int = INFLATE_LIMIT) -> Optional[str]:
-    """Why `data` is not one complete unit under `check` (docs/saves.md), or
-    None. `limit` is how far it may inflate (inflate_limit()). Never raises
-    for what `data` holds, and its memory is bounded by the limits: the
-    inflated bytes of an XML unit once, of any other unit a step at a time."""
-    if check == "any":
-        return None
-    if check in ("zlib", "zlib-xml"):
-        if check == "zlib-xml":
-            limit = min(limit, XML_INFLATE_LIMIT)
-        # Inflate in bounded steps and keep the output only when XML follows:
-        # a thumbnail inflates to 4 MiB and is checked for its end marker only.
-        inflater, pending, total, parts = zlib.decompressobj(), data, 0, []
-        try:
-            while True:
-                chunk = inflater.decompress(pending, 1 << 20)
-                total += len(chunk)
-                if total > limit:
-                    return "se descomprime más allá del límite"
-                if check == "zlib-xml":
-                    parts.append(chunk)
-                pending = inflater.unconsumed_tail
-                if inflater.eof or (not chunk and not pending):
-                    break
-        except zlib.error as exc:
-            return f"no es un flujo zlib válido ({exc})"
-        if not inflater.eof:
-            return "el flujo zlib está incompleto (escritura a medias)"
-        if inflater.unused_data:
-            return "hay datos después del flujo zlib"
-        if check == "zlib":
-            return None
-        data = b"".join(parts)
-        del parts
-    # The document is read where it lies, by position: no second copy of it.
-    # Some engines write their XML with the C string terminator (measured on
-    # one: a NUL at the very end); their own loaders stop there, so one final
-    # NUL is not part of the document. A NUL anywhere else still fails the parse.
-    end = len(data) - 1 if data.endswith(b"\0") else len(data)
-    # Some games' files have several top-level elements: they are wrapped in
-    # one root, after the XML declaration if there is one (it must stay first).
-    start = 3 if data.startswith(b"\xef\xbb\xbf") else 0
-    declared = _XML_SPACE.match(data, start, end).end()
-    body = start
-    if data.startswith(b"<?xml", declared, end):
-        body = data.find(b"?>", declared, end) + 2
-        if body < 2:
-            return "declaración XML incompleta"
-    if data.find(b"<!DOCTYPE", body, end) >= 0 or data.find(b"<!ENTITY", body, end) >= 0:
-        return "XML con declaraciones no admitidas"
-    # Well-formedness only: the parser is given no handlers, so it builds
-    # nothing (a document tree of a unit made of millions of empty elements
-    # took gigabytes), and with the document inside a root element of ours
-    # no document type can be declared, so there are no entities to expand.
-    view, parser = memoryview(data), expat.ParserCreate(None, "}")
-    try:
-        for piece in (view[:start], view[declared:body] if body > start else b"", b"<mun-unit>", view[body:end]):
-            parser.Parse(piece, False)
-        parser.Parse(b"</mun-unit>", True)
-    except expat.ExpatError as exc:
-        return f"XML incompleto o dañado ({exc})"
-    except (LookupError, ValueError) as exc:
-        # The declaration names an encoding the parser cannot read: it knows
-        # UTF-8, US-ASCII and ISO-8859-1 itself and takes any other
-        # single-byte encoding from Python's codecs; a name they do not have
-        # is a LookupError there and a multibyte encoding (Shift-JIS, EUC-JP)
-        # a ValueError. Such a unit cannot be shown to be complete. (UTF-16,
-        # which the parser also knows, never gets this far: the unit is
-        # checked inside a root element written in ASCII, so it is malformed.)
-        return f"codificación XML no admitida ({exc})"
-    return None
-
-
-def read_lease(fd: int) -> Optional[bool]:
-    """Take a read lease on `fd` (opened read-only): the kernel grants it only
-    when no process holds the file open for writing, and a shared writable
-    mapping keeps it open for writing even after its descriptor is closed.
-    True: no writer (the lease is held until the descriptor is closed).
-    False: a writer. None: leases cannot be taken here (no CAP_LEASE, a file
-    system without leases), which is no proof either way."""
-    try:
-        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
-    except BlockingIOError:
-        return False
-    except OSError:
-        return None
-    return True
-
-
-def _payload_bytes(snapshot: Dict[str, bytes], carried: List[str], captured_at: float, restored: bool = False) -> bytes:
-    payload = {"captured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(captured_at)),
-               "files": [{"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-                          "data": base64.b64encode(data).decode("ascii")} for name, data in sorted(snapshot.items())],
-               "carried": sorted(carried)}
-    if restored:
-        payload["restored"] = True    # the launcher's own record only: what the card held at the start
-    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
-
-
-class DirectorySync:
-    """The save directory of one session (docs/saves.md).
-
-    `prepare()` restores the card's save into the directory and starts the
-    watch before the game exists (`resume()` does the same for a session
-    adopted after a launcher restart); `poll()` runs from the launcher's tick
-    and captures after a unit was closed for writing; `final()` captures once
-    the game has stopped. `summary()` is what the player is told.
-
-    `host` freezes and thaws the unit; `sender(path, size, sha256, done)` hands one
-    payload file to the card service and calls `done(outcome)` on the
-    launcher's loop. Everything else runs on that loop too."""
-
-    def __init__(self, sid: str, spec: dict, dest: Path, uid: int, gid: int, host: "Runner",
-                 sender: Callable[[Path, int, str, Callable[[dict], None]], None],
-                 wall: Callable[[], float] = time.time, inotify_factory: Callable[[], "Inotify"] = Inotify,
-                 root_ids: "tuple[int, int]" = (0, 0), lease: Callable[[int], Optional[bool]] = read_lease):
-        self.sid, self.spec, self.dest, self.uid, self.gid = sid, spec, dest, uid, gid
-        self.root_ids = root_ids     # owner of sync/: root on the console, the test user on a host
-        self.lease = lease
-        self.host, self.sender, self.wall, self.inotify_factory = host, sender, wall, inotify_factory
-        self.patterns = list(zip(spec["units"], spec["checks"]))
-        self.max_bytes = int(spec["max_bytes"])
-        self.inflate_limit = inflate_limit(self.max_bytes)
-        self.sync_dir = dest / "sync"
-        self.dir_fd = -1
-        self.watch: Optional["Inotify"] = None
-        self.event_gen = 0          # bumped by every change to a unit name
-        self.synced_gen = 0         # event_gen the card is known to hold
-        self.pending = False        # a unit was closed for writing since the last capture
-        self.in_flight: Optional[dict] = None
-        self.last_synced: Dict[str, bytes] = {}   # what the card holds, as far as this session knows
-        self.last_ok_at: Optional[float] = None     # this session's last confirmed write
-        self.card_saved_at: Optional[float] = None  # when the save restored at the start was written
-        self.last_error: Optional[dict] = None
-        self.lost: Optional[str] = None           # the directory itself was moved or deleted
-        self.carried: List[str] = []
-        self.omitted: List[str] = []
-        self.restore: dict = {"state": "none"}
-        self.sequence = 0
-        self.frozen_ms: Optional[int] = None     # the last capture's freeze, freeze to thaw
-        self._final_done: Optional[Callable[[], None]] = None
-        self._final_write = True
-        self._final_captured = False
-
-    def unit_pattern(self, name: str) -> Optional[str]:
-        """The check for a file name that is a unit, or None."""
-        for pattern, check in self.patterns:
-            if fnmatch.fnmatchcase(name, pattern):
-                return check
-        return None
-
-    # --- start -------------------------------------------------------------
-    def prepare(self, envelope_path: Path, staged_save: Optional[dict]) -> None:
-        """Before the game runs: create the directory, restore the card's save, watch.
-        `envelope_path` is `work/<name>` as staged by the card service."""
-        self.sync_dir.mkdir(mode=0o700)
-        os.chown(self.sync_dir, *self.root_ids)
-        work_fd = self._walk(self.dest, ["work"], create=False)
-        try:
-            self.dir_fd = self._walk(work_fd, self.spec["directory"].split("/"), create=True)
-            self._restore(work_fd, envelope_path.name, staged_save or {})
-        finally:
-            os.close(work_fd)
-        self._keep_synced(_payload_bytes(self.last_synced, [], self.wall(), restored=True))
-        self._start_watch()
-
-    def resume(self) -> None:
-        """A session adopted after a launcher restart: nothing to restore; what
-        the card holds is the last snapshot the previous launcher saw written.
-        Captures work at once: the writer check does not depend on history.
-        Raises OSError if any component of the directory is no longer a plain
-        directory (the game may have replaced one while no launcher watched)."""
-        self.dir_fd = self._walk(self.dest, ["work"] + self.spec["directory"].split("/"), create=False)
-        try:
-            self.last_synced, restored = self._load_synced()
-            if not restored:
-                self.last_ok_at = os.stat(self.sync_dir / "synced.json").st_mtime
-        except (OSError, ValueError) as exc:
-            log(f"session {self.sid}: no record of the last save written ({exc}); unit versions cannot be carried")
-        self.restore = {"state": "adopted"}
-        for leftover in self.sync_dir.glob("payload-*.json"):
-            leftover.unlink()          # a write whose answer died with the previous launcher
-        self._start_watch()
-        self.event_gen, self.pending = 1, True   # closes before the restart went unseen
-
-    def _walk(self, start, parts: List[str], create: bool) -> int:
-        """A descriptor for `start`/`parts`, resolved one component at a time
-        without following a link, each step relative to the descriptor of the
-        step before. The game owns `work/` and everything below it, so any
-        component may have been replaced by a link or a file; that is ELOOP or
-        ENOTDIR here, never a path outside the session. `start` is the
-        session directory (root-owned, not writable by the game) or a
-        descriptor already obtained this way. With `create`, missing
-        components are made and every one is given to the game user."""
-        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-        fd = os.open(start, flags) if not isinstance(start, int) else os.dup(start)
-        try:
-            for part in parts:
-                if create:
-                    try:
-                        os.mkdir(part, 0o700, dir_fd=fd)
-                    except FileExistsError:
-                        pass
-                step = os.open(part, flags, dir_fd=fd)
-                os.close(fd)
-                fd = step
-                if create:
-                    os.fchown(fd, self.uid, self.gid)
-        except BaseException:
-            os.close(fd)
-            raise
-        return fd
-
-    def _start_watch(self) -> None:
-        # Watch the directory the descriptor holds, not a path: /proc/self/fd/N
-        # resolves to that very inode, so a component replaced after the walk
-        # cannot redirect the watch.
-        self.watch = self.inotify_factory()
-        self.watch.add(Path(f"/proc/self/fd/{self.dir_fd}"))
-
-    def _restore(self, work_fd: int, envelope_name: str, staged: dict) -> None:
-        try:
-            if staged.get("present") and not staged.get("copied"):
-                error = staged.get("error") or {}
-                self.restore = {"state": "damaged", "detail": error.get("detail") or error.get("message") or "no se pudo leer"}
-                return
-            try:
-                fd = os.open(envelope_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=work_fd)
-            except FileNotFoundError:
-                return
-            with os.fdopen(fd, "rb") as handle:
-                raw = handle.read(self.max_bytes * 2 + 256 * 1024)
-            problem, files, document = self._check_envelope(raw)
-            recovered = bool(document.get("recovered_from"))
-            if problem:
-                self.restore = {"state": "damaged", "detail": problem}
-                log(f"session {self.sid}: the card's save was refused: {problem}")
-                return
-            for name, data in sorted(files.items()):
-                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
-                             dir_fd=self.dir_fd)
-                try:
-                    _write_all(fd, data)
-                    os.fchown(fd, self.uid, self.gid)
-                finally:
-                    os.close(fd)
-            self.last_synced = dict(files)
-            try:
-                self.card_saved_at = float(calendar.timegm(time.strptime(document.get("saved_at", ""), "%Y-%m-%dT%H:%M:%SZ")))
-            except (TypeError, ValueError):
-                self.card_saved_at = None
-            self.restore = {"state": "recovered" if recovered else "restored", "units": len(files)}
-            log(f"session {self.sid}: restored {len(files)} save unit(s) into {self.spec['directory']}"
-                + (" from the previous copy" if recovered else ""))
-        finally:
-            try:
-                os.unlink(envelope_name, dir_fd=work_fd)
-            except FileNotFoundError:
-                pass
-
-    def _check_envelope(self, raw: bytes) -> "tuple[Optional[str], Dict[str, bytes], dict]":
-        """Refuse the whole envelope for any flaw; nothing is unpacked outside the directory."""
-        try:
-            document = parse_envelope(raw)
-        except ValueError:
-            return "no es JSON", {}, {}
-        if not isinstance(document, dict) or document.get("format") not in SAVE_FORMATS.values():
-            return "no es una partida de la consola", {}, {}
-        if document.get("format") != SAVE_FORMATS[card_naming(self.spec)]:
-            return f"es una partida {document.get('format')} y esta tarjeta guarda {SAVE_FORMATS[card_naming(self.spec)]}", {}, {}
-        if document.get("game") != self.spec.get("card_id"):
-            return "la partida es de otro juego", {}, {}
-        if document.get("payload_kind") != "files" or document.get("schema") != DIRECTORY_SAVE_SCHEMA:
-            return "no es una partida de carpeta de esta versión", {}, {}
-        problem, files = self._check_files(document.get("payload"))
-        return problem, files, document
-
-    def _check_files(self, payload: object) -> "tuple[Optional[str], Dict[str, bytes]]":
-        if not isinstance(payload, dict) or not isinstance(payload.get("files"), list) \
-                or len(payload["files"]) > MAX_UNIT_FILES:
-            return "partida sin lista de archivos válida", {}
-        files: Dict[str, bytes] = {}
-        total = 0
-        share = inflate_share(self.inflate_limit, sum(
-            1 for entry in payload["files"]
-            if isinstance(entry, dict) and isinstance(entry.get("path"), str)
-            and self.unit_pattern(entry["path"]) in INFLATING_CHECKS))
-        for entry in payload["files"]:
-            name = entry.get("path") if isinstance(entry, dict) else None
-            if not isinstance(name, str) or not _SEGMENT.fullmatch(name) or name in (".", "..") or name in files:
-                return f"nombre no permitido: {str(name)[:40]}", {}
-            check = self.unit_pattern(name)
-            if check is None:
-                return f"{name} no es un archivo de partida declarado", {}
-            try:
-                data = base64.b64decode(entry.get("data", ""), validate=True)
-            except (ValueError, TypeError):
-                return f"{name}: datos no válidos", {}
-            total += len(data)
-            if total > self.max_bytes:
-                return "la partida supera el tamaño declarado", {}
-            if len(data) != entry.get("size") or hashlib.sha256(data).hexdigest() != entry.get("sha256"):
-                return f"{name}: tamaño o huella no coinciden", {}
-            problem = unit_check(check, data, share)
-            if problem:
-                return f"{name}: {problem}", {}
-            files[name] = data
-        return None, files
-
-    def _keep_synced(self, raw: bytes, source: Optional[Path] = None) -> None:
-        """Remember what the card holds (root-only, in RAM) for a launcher restart."""
-        target = self.sync_dir / "synced.json"
-        if source is not None:
-            os.replace(source, target)
-            return
-        tmp = self.sync_dir / "synced.json.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            _write_all(fd, raw)
-        finally:
-            os.close(fd)
-        os.replace(tmp, target)
-
-    def _load_synced(self) -> "tuple[Dict[str, bytes], bool]":
-        with open(self.sync_dir / "synced.json", "rb") as handle:
-            raw = handle.read(self.max_bytes * 2 + 256 * 1024)
-        payload = json.loads(raw)
-        problem, files = self._check_files(payload)
-        if problem:
-            raise ValueError(problem)
-        return files, bool(payload.get("restored"))
-
-    # --- watch -------------------------------------------------------------
-    def _drain(self) -> None:
-        if self.watch is None:
-            return
-        for mask, name in self.watch.read():
-            if mask & IN_Q_OVERFLOW:
-                self.event_gen += 1
-                self.pending = True       # a close may be among the lost events: try once
-                continue
-            if mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED):
-                if self.lost is None:
-                    self.lost = "El juego movió o borró su carpeta de partidas"
-                    log(f"session {self.sid}: the save directory was moved or deleted; no further captures")
-                continue
-            if mask & IN_ISDIR or not name or self.unit_pattern(name) is None:
-                continue
-            self.event_gen += 1
-            if mask & (IN_CLOSE_WRITE | IN_MOVED_TO):
-                self.pending = True
-
-    def poll(self) -> None:
-        """From the launcher's tick while the game runs."""
-        try:
-            self._drain()
-            if self.pending and self.in_flight is None and self.lost is None:
-                self._attempt(frozen=True)
-        except Exception as exc:  # noqa: BLE001 - whatever it is, it is this capture's failure
-            # The loop must go on; the failure is the player's to know.
-            self.last_error = {"code": "save_failed", "message": "No se pudieron leer los archivos de partida", "detail": str(exc)}
-            log(f"session {self.sid}: save capture failed: {exc}"
-                + ("" if isinstance(exc, OSError) else "\n" + traceback.format_exc().rstrip()))
-
-    # --- capture -------------------------------------------------------------
-    def _read_units(self, check_writers: bool) -> "tuple[Dict[str, Optional[bytes]], bool, Optional[str]]":
-        """Every unit's bytes (None when it is not a plain file within bounds),
-        whether the directory holds more than a snapshot may, and, with
-        `check_writers`, why there is no save point (a unit open for writing,
-        or no way to tell), which abandons the capture."""
-        found: Dict[str, Optional[bytes]] = {}
-        total = 0
-        # Listed through a descriptor opened for this listing. A directory
-        # descriptor remembers what it listed, and on overlayfs the one held
-        # for the whole session went on serving an earlier listing: a unit
-        # created since was not seen. "." from the held descriptor is that
-        # same directory, with no path resolved again and nothing to follow.
-        listing = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=self.dir_fd)
-        try:
-            names = sorted(os.listdir(listing))
-        finally:
-            os.close(listing)
-        for name in names:
-            if self.unit_pattern(name) is None:
-                continue
-            if len(found) >= MAX_UNIT_FILES:
-                return found, True, None
-            found[name] = None
-            try:
-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=self.dir_fd)
-            except OSError:
-                continue
-            try:
-                st = os.fstat(fd)
-                # A hard link could be written through another name the watch never sees.
-                if not statmod.S_ISREG(st.st_mode) or st.st_nlink != 1:
-                    continue
-                if check_writers:
-                    # The lease stays held while the unit is read: no writer
-                    # can even open it until the descriptor is closed.
-                    free = self.lease(fd)
-                    if free is None:
-                        return found, False, NO_LEASE
-                    if not free:
-                        return found, False, f"{name} is open for writing"
-                chunks, size = [], 0
-                while size <= self.max_bytes - total:
-                    chunk = os.read(fd, 1 << 20)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    size += len(chunk)
-                total += size
-                if total > self.max_bytes:
-                    return found, True, None
-                found[name] = b"".join(chunks)
-            finally:
-                os.close(fd)
-        return found, False, None
-
-    def _attempt(self, frozen: bool) -> None:
-        """One capture. `frozen` while the game runs; after the stop nothing can write."""
-        self.pending = False
-        started = time.monotonic()
-        if frozen:
-            if not self.host.freeze(self.sid):
-                log(f"session {self.sid}: could not freeze the game for a save capture; waiting for the next save point")
-                self.host.thaw(self.sid)
-                return
-        try:
-            self._drain()                 # every event up to the freeze is queued by now
-            gen = self.event_gen
-            found, too_many, no_point = self._read_units(check_writers=frozen)
-            if no_point:
-                log(f"session {self.sid}: no save point: {no_point}")
-                if no_point == NO_LEASE:
-                    self.last_error = dict(SAVE_UNVERIFIED)    # until a capture succeeds: summary()
-                return                    # the writer's close triggers the next attempt
-        finally:
-            if frozen:
-                self.host.thaw(self.sid)
-                self.frozen_ms = int((time.monotonic() - started) * 1000)
-        if too_many:
-            self.last_error = {"code": "save_too_large", "message": "La partida supera el tamaño declarado por la Game Card"}
-            log(f"session {self.sid}: the save directory exceeds {self.max_bytes} bytes or {MAX_UNIT_FILES} files; not written")
-            return
-        previous = self.last_synced
-        snapshot: Dict[str, bytes] = {}
-        carried, omitted = [], []
-        share = inflate_share(self.inflate_limit, sum(1 for name in found if self.unit_pattern(name) in INFLATING_CHECKS))
-        for name, data in found.items():
-            check = self.unit_pattern(name) or "any"
-            problem = "no es un archivo normal" if data is None else unit_check(check, data, share)
-            if problem is None:
-                snapshot[name] = data
-            elif name in previous:
-                snapshot[name] = previous[name]
-                carried.append(name)
-                log(f"session {self.sid}: {name} is not complete ({problem}); its previous version is kept")
-            else:
-                omitted.append(name)
-                log(f"session {self.sid}: {name} is not complete ({problem}) and has no previous version; left out")
-        for name, data in previous.items():
-            snapshot.setdefault(name, data)   # a deleted unit stays on the card in v0
-        self.carried, self.omitted = carried, omitted
-        if sum(len(d) for d in snapshot.values()) > self.max_bytes or len(snapshot) > MAX_UNIT_FILES:
-            self.last_error = {"code": "save_too_large", "message": "La partida supera el tamaño declarado por la Game Card"}
-            log(f"session {self.sid}: the snapshot exceeds the card's bound; not written")
-            return
-        if snapshot == previous:
-            # The card already holds exactly this (or there is nothing yet: a new
-            # game before its first save). Not written again.
-            self.synced_gen, self.last_error = gen, None
-            return
-        self._write(snapshot, carried, gen)
-
-    def _write(self, snapshot: Dict[str, bytes], carried: List[str], gen: int) -> None:
-        raw = _payload_bytes(snapshot, carried, self.wall())
-        self.sequence += 1
-        path = self.sync_dir / f"payload-{self.sequence}.json"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            _write_all(fd, raw)
-        finally:
-            os.close(fd)
-        self.in_flight = {"snapshot": snapshot, "gen": gen, "path": path}
-        log(f"session {self.sid}: saving {len(snapshot)} unit(s), {sum(len(d) for d in snapshot.values())} bytes, to the card"
-            + (f" (game frozen {self.frozen_ms} ms)" if self.frozen_ms is not None else " (game stopped)"))
-        self.frozen_ms = None
-        self.sender(path, len(raw), hashlib.sha256(raw).hexdigest(), self._written)
-
-    def _written(self, outcome: dict) -> None:
-        flight, self.in_flight = self.in_flight, None
-        if flight is None or flight.get("abandoned"):
-            return
-        if outcome.get("ok"):
-            try:
-                self._keep_synced(b"", source=flight["path"])
-            except OSError as exc:
-                log(f"session {self.sid}: could not keep the record of the last save: {exc}")
-            self.last_synced = flight["snapshot"]
-            self.synced_gen = max(self.synced_gen, flight["gen"])
-            self.last_ok_at = self.wall()
-            self.last_error = None
-            log(f"session {self.sid}: save written to the card ({outcome.get('bytes')} bytes)")
-        else:
-            try:
-                flight["path"].unlink()
-            except OSError:
-                pass
-            self.last_error = outcome.get("error") or {"code": "save_failed", "message": "No se pudo guardar"}
-            log(f"session {self.sid}: save to the card failed: {self.last_error.get('code')} {self.last_error.get('detail', '')}")
-        if self._final_done is not None:
-            self._final_step()
-
-    # --- end of session ------------------------------------------------------
-    def final(self, done: Callable[[], None], write: bool = True) -> None:
-        """The game has stopped: nothing runs that could be mid-write, so one last
-        capture without the freeze. `done` is called once the card has answered,
-        or at once when there is nothing to write. With `write` False (the card
-        is gone) only the accounting is completed.
-
-        Every process of the game is gone, so every event it caused is queued
-        now; the events are accounted for before anything is decided, and again
-        after a write that was still in flight, since a game can save and quit
-        between the last poll and the moment its stop is seen."""
-        self._final_done = done
-        self._final_write = write
-        self._final_captured = False
-        self._drain()
-        if self.in_flight is None:
-            self._final_step()
-
-    def _final_step(self) -> None:
-        """Runs once no write is in flight: drain, then one capture of whatever
-        the card does not hold yet (a failed write is tried once more), then
-        done. Bounded: at most one final capture, whatever the answers."""
-        self._drain()
-        if (not self._final_captured and self._final_write and self.lost is None
-                and (self.event_gen > self.synced_gen or self.last_error is not None)):
-            self._final_captured = True
-            try:
-                self._attempt(frozen=False)
-            except Exception as exc:  # noqa: BLE001 - the session must still end, with this as its last save
-                self.last_error = {"code": "save_failed", "message": "No se pudieron leer los archivos de partida", "detail": str(exc)}
-                log(f"session {self.sid}: the last save capture failed: {exc}"
-                    + ("" if isinstance(exc, OSError) else "\n" + traceback.format_exc().rstrip()))
-            if self.in_flight is not None:
-                return                    # _written() comes back here with the answer
-        self._finish_final()
-
-    def _finish_final(self) -> None:
-        done, self._final_done = self._final_done, None
-        if done is not None:
-            done()
-
-    def abandon(self) -> None:
-        """The card never answered the last write before the deadline."""
-        if self.in_flight is not None:
-            self.in_flight["abandoned"] = True
-            self.in_flight = None
-            self.last_error = {"code": "save_timeout", "message": "El lector no respondió a tiempo"}
-        self._final_done = None
-
-    # --- what the player is told ---------------------------------------------
-    def summary(self, reason: str) -> dict:
-        at = time.strftime("%H:%M", time.localtime(self.last_ok_at)) if self.last_ok_at else None
-        # What the card still holds if nothing was written this session.
-        held = self.last_ok_at or self.card_saved_at
-        held_at = time.strftime("%H:%M", time.localtime(held)) if held else None
-        unsynced = self.event_gen > self.synced_gen or self.in_flight is not None
-        lines, ok = [], True
-        if self.restore.get("state") == "recovered":
-            lines.append("Partida recuperada de la copia anterior")
-        elif self.restore.get("state") == "damaged":
-            lines.append(f"La partida de la Game Card no se pudo cargar: {self.restore.get('detail')}")
-            ok = False
-        if reason in ("card_removed", "reader_lost") and unsynced:
-            lines.append(f"Se perdieron los cambios de la partida posteriores a las {held_at}" if held_at
-                         else "Los cambios de la partida de esta sesión no llegaron a la Game Card")
-            if (self.last_error or {}).get("code") == SAVE_UNVERIFIED["code"]:
-                lines.append(self.last_error["message"])
-            ok = False
-        elif self.lost is not None:
-            lines.append(f"La última partida no se guardó: {self.lost}")
-            ok = False
-        elif self.last_error is not None:
-            lines.append(f"La última partida no se guardó: {self.last_error.get('message', 'error desconocido')}")
-            ok = False
-        elif unsynced:
-            lines.append("La última partida no se pudo comprobar completa y no se guardó")
-            ok = False
-        elif self.last_ok_at is not None:
-            lines.append(f"Partida guardada en la Game Card ({at})")
-        if self.carried:
-            lines.append("Una ranura no estaba completa; se conservó su versión anterior")
-            ok = False
-        if self.omitted:
-            lines.append("Una ranura nueva estaba incompleta y no se guardó")
-            ok = False
-        return {"ok": ok, "message": "\n".join(lines), "synced_at": self.last_ok_at,
-                "carried": list(self.carried), "omitted": list(self.omitted),
-                "error": self.last_error, "restore": dict(self.restore)}
-
-    def close(self) -> None:
-        if self.watch is not None:
-            self.watch.close()
-            self.watch = None
-        if self.dir_fd >= 0:
-            os.close(self.dir_fd)
-            self.dir_fd = -1
-
-
-def _write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    while view:
-        view = view[os.write(fd, view):]
 
 
 # Runtime profiles (docs/runtime.md): what a game unit may touch
@@ -1648,23 +1195,48 @@ def _write_all(fd: int, data: bytes) -> None:
 # /dev/shm (unit_properties()), well inside its memory ceiling.
 FRAMEBUFFER_PROFILE = "linux-arm64-v0"
 GL_PROFILE = "linux-arm64-gl-v0"
-PROFILES = {
+
+
+class RuntimeProfile(TypedDict):
+    groups: tuple[str, ...]
+    devices: tuple[str, ...]
+    memory_max: str
+    tasks_max: str
+    shm_max: str
+    # Whether the launcher can tell this profile's first picture (docs/runtime.md,
+    # "First picture"): only then is its absence bounded.
+    first_image: bool
+    environment: Dict[str, str]
+
+
+PROFILES: Dict[str, RuntimeProfile] = {
     FRAMEBUFFER_PROFILE: {
         "groups": ("video", "input"),
         "devices": ("/dev/fb0 rw", "char-input r"),
         "memory_max": "512M", "tasks_max": "32", "shm_max": "128M",
+        # It draws on the kernel console's own buffer: nothing changes hands.
+        "first_image": False,
         "environment": {},
     },
     GL_PROFILE: {
         "groups": ("video", "render", "audio", "input"),
         "devices": ("char-drm rw", "char-alsa rw", "char-input r"),
         "memory_max": "2G", "tasks_max": "64", "shm_max": "512M",
+        # Its first picture replaces the black one the launcher holds (DisplayHold).
+        "first_image": True,
         "environment": {"SDL_VIDEODRIVER": "kmsdrm", "SDL_AUDIODRIVER": "alsa", "ALSOFT_DRIVERS": "alsa"},
     },
 }
 
 
-def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optional[dict] = None) -> List[str]:
+def _sees_first_image(profile: Optional[str]) -> bool:
+    """Whether the launcher can tell a game of `profile` has shown its first picture."""
+    spec = PROFILES.get(profile or "")
+    return spec is not None and spec["first_image"]
+
+
+def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optional[dict] = None,
+                    display_socket: Optional[str] = None) -> List[str]:
     """systemd properties of a game unit for `profile`; raises for an unknown one.
     `content` is the card's {"device", "root"} to mount read-only at CONTENT_MOUNT
     (mount access), or None for a copy-only game."""
@@ -1709,6 +1281,13 @@ def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optio
     properties += [f"DeviceAllow={device}" for device in spec["devices"]]
     if content is not None:
         properties.append(f"DeviceAllow={content['device']} r")
+    if display_socket:
+        # The session's endpoint to the front display, and nothing else of the
+        # service's: the game never sees the system's control socket. "-": an
+        # endpoint gone between its opening and the unit's start (the service
+        # restarted) is left out, and the game plays as on a console without
+        # the panel; the front display is never on a launch's path.
+        properties.append(f"BindPaths=-{display_socket}:{GAME_DISPLAY_SOCKET}")
     # The cleanup runs as root when the unit stops, whatever happened to
     # launchd: copy gone, shell back if no launcher is there to do it. It is a
     # unit of its own, in the host's mount namespace, and not ExecStopPost=:
@@ -1734,6 +1313,13 @@ def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optio
 GAME_ENV_PREFIXES = {"mun": ("MUN_",), "earlier": ("MUN_", "NEPTUNE_")}
 
 
+def menu_ids(info: dict) -> List[str]:
+    """The ids of the options a card's game declares in its menu (the card service's validated info)."""
+    menu = info.get("menu")
+    return [entry["id"] for entry in menu if isinstance(entry, dict) and isinstance(entry.get("id"), str)] \
+        if isinstance(menu, list) else []
+
+
 def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path) -> Dict[str, str]:
     """Environment a game unit receives: session facts, the save contract, profile hints."""
     if profile not in PROFILES:
@@ -1749,6 +1335,10 @@ def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path
     })
     if session.get("display"):
         facts["DISPLAY_MODE"] = str(session["display"])     # the display's mode as the game starts
+    if session.get("entry"):
+        facts["MENU_ENTRY"] = str(session["entry"])         # the option of its menu the player chose
+    if session.get("display_socket"):
+        facts["DISPLAY_SOCKET"] = GAME_DISPLAY_SOCKET       # its session's endpoint to the front display
     if not session.get("saves"):
         # Saves (docs/saves.md): the current save as a file, and the socket to ask for a
         # write. A game with directory saves (docs/saves.md) is saved by the console instead.
@@ -1788,6 +1378,19 @@ def parse_unit_status(show: str) -> dict:
             "raw": props}
 
 
+def remove_session_tree(path: Path) -> None:
+    """A simultaneous cleanup may already have removed the staged executable."""
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        # A missing child does not prove that the whole directory was removed.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return
+        raise
+
+
 class Runner:
     """Transient systemd units for game sessions and the launcher-owned directories."""
 
@@ -1808,7 +1411,7 @@ class Runner:
         return dest
 
     def remove_dir(self, sid: str) -> None:
-        shutil.rmtree(self.root / sid, ignore_errors=True)
+        remove_session_tree(self.root / sid)
 
     def open_save_socket(self, sid: str) -> socket.socket:
         """A listening socket only this session's game can reach (root:mun-game 0660)."""
@@ -1830,9 +1433,33 @@ class Runner:
         """Drop a finished (possibly failed) transient unit once its result was read."""
         subprocess.run(["systemctl", "reset-failed", self.unit_name(sid)], capture_output=True, check=False)
 
+    def keep_session(self, sid: str, session: dict) -> None:
+        """Write the session's record, whole or not at all: what a launcher
+        that adopts the session after a restart reads (reconcile_sessions).
+        Raises OSError when it cannot be written; the record before stays."""
+        dest = self.root / sid
+        part = dest / "session.json.tmp"
+        try:
+            part.write_text(json.dumps(session))
+            os.replace(part, dest / "session.json")
+        except OSError:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+            raise
+
+    def drop_session(self, sid: str) -> None:
+        """Remove the session's record: the game is then not adopted by a
+        launcher after this one, which ends it as interrupted."""
+        try:
+            (self.root / sid / "session.json").unlink()
+        except FileNotFoundError:
+            pass
+
     def start_unit(self, sid: str, session: dict) -> None:
         dest = self.root / sid
-        (dest / "session.json").write_text(json.dumps(session))
+        self.keep_session(sid, session)
         # Cards validated before this increment carry no profile in the
         # session; they were all framebuffer games.
         profile = session.get("profile") or FRAMEBUFFER_PROFILE
@@ -1845,7 +1472,7 @@ class Runner:
         # unit_status() has read them; forget_unit() removes it then.
         cmd = ["systemd-run", "--unit", self.unit_name(sid)[:-8], "--description", f"Game session {sid}",
                "--uid", str(self.uid), "--gid", str(self.gid), "--quiet"]
-        for prop in unit_properties(profile, sid, dest, session.get("content")):
+        for prop in unit_properties(profile, sid, dest, session.get("content"), session.get("display_socket")):
             cmd += ["--property", prop]
         for name, value in unit_environment(profile, sid, session, dest).items():
             cmd.append(f"--setenv={name}={value}")
@@ -1913,146 +1540,6 @@ class Runner:
         return [line.split()[0] for line in out.splitlines() if line.strip()]
 
 
-# DRM ioctls (include/uapi/drm/drm.h, drm_mode.h) and their structs.
-def _drm_iowr(nr: int, size: int) -> int:
-    return (3 << 30) | (size << 16) | (ord("d") << 8) | nr
-
-
-DRM_SET_MASTER, DRM_DROP_MASTER = 0x641E, 0x641F
-DRM_MODEINFO = "68s"                                   # struct drm_mode_modeinfo, kept as the kernel gave it
-DRM_RES, DRM_CONNECTOR, DRM_ENCODER = "<QQQQIIIIIIII", "<QQQQIIIIIIIIIIII", "<IIIII"
-DRM_CRTC, DRM_DUMB, DRM_FB = "<QIIIIIII" + DRM_MODEINFO, "<IIIIIIQ", "<IIIIIII"
-DRM_GETRESOURCES, DRM_GETCRTC, DRM_SETCRTC = _drm_iowr(0xA0, 64), _drm_iowr(0xA1, 104), _drm_iowr(0xA2, 104)
-DRM_GETENCODER, DRM_GETCONNECTOR = _drm_iowr(0xA6, 20), _drm_iowr(0xA7, 80)
-DRM_ADDFB, DRM_RMFB = _drm_iowr(0xAE, 28), _drm_iowr(0xAF, 4)
-DRM_CREATE_DUMB, DRM_DESTROY_DUMB = _drm_iowr(0xB2, 32), _drm_iowr(0xB4, 4)
-DRM_CONNECTED = 1
-
-
-class DisplayHold:
-    """The console's display mode, kept from the shell to a game.
-
-    The player's resolution is the console's, not only the shell's
-    (docs/runtime.md, "Display"). When the shell stops, the kernel's console
-    takes the display back in its own mode, fixed at boot, and a game that
-    asks for the current mode (SDL's desktop mode is the CRTC's, looked up in
-    the connector's list) would find that one. So the launcher reads the
-    exact mode the display shows while the shell still shows it, and, once
-    the shell has stopped, puts that same mode back with a black buffer.
-
-    No privilege is needed for that: the first process to open a card that
-    nobody is master of becomes its master. The launcher opens the card a
-    second time right after the shell has stopped, sets the mode as master
-    and gives mastership up, so that the game, opening the card next,
-    becomes master in turn and finds the mode current. The first descriptor,
-    kept open, only reads.
-
-    A framebuffer game (`linux-arm64-v0`) draws on the kernel console's own
-    buffer, whose size is set at boot: it is left to it. Nothing here may
-    keep a game from starting; a failure is a line in the journal and the
-    display as the kernel leaves it."""
-
-    DEVICE = "/dev/dri/card0"
-
-    def __init__(self, device: str = DEVICE, ioctl: Callable = fcntl.ioctl, opener: Callable = os.open,
-                 closer: Callable = os.close):
-        self.device, self.ioctl, self.opener, self.closer = device, ioctl, opener, closer
-        self.reader: Optional[int] = None     # opened when first needed (the launcher starts before the display)
-        self.holder: Optional[int] = None     # master for a moment, owns the black buffer until release()
-        self.fb: Optional[int] = None
-        self.handle: Optional[int] = None
-
-    def _open(self) -> Optional[int]:
-        try:
-            return self.opener(self.device, os.O_RDWR | os.O_CLOEXEC)
-        except OSError as exc:
-            log(f"display: {self.device} unavailable ({exc}); the game finds the display as the kernel leaves it")
-            return None
-
-    def _call(self, fd: int, request: int, fmt: str, values: list) -> list:
-        buffer = bytearray(struct.pack(fmt, *values))
-        self.ioctl(fd, request, buffer, True)
-        return list(struct.unpack(fmt, bytes(buffer)))
-
-    def current(self) -> Optional[tuple]:
-        """(connector, CRTC, mode) of what the display shows now, or None."""
-        if self.reader is None:
-            self.reader = self._open()
-            if self.reader is None:
-                return None
-            try:
-                self.ioctl(self.reader, DRM_DROP_MASTER)    # if nobody was master, this open made it one
-            except OSError:
-                pass
-        fd = self.reader
-        try:
-            counts = self._call(fd, DRM_GETRESOURCES, DRM_RES, [0] * 12)
-            connectors = array.array("I", [0] * counts[6])
-            self._call(fd, DRM_GETRESOURCES, DRM_RES, [0, 0, connectors.buffer_info()[0], 0, 0, 0, counts[6], 0,
-                                                        0, 0, 0, 0])
-            for connector in connectors:
-                info = self._call(fd, DRM_GETCONNECTOR, DRM_CONNECTOR, [0] * 8 + [connector] + [0] * 7)
-                if info[11] != DRM_CONNECTED or not info[7]:
-                    continue
-                crtc = self._call(fd, DRM_GETENCODER, DRM_ENCODER, [info[7], 0, 0, 0, 0])[2]
-                state = self._call(fd, DRM_GETCRTC, DRM_CRTC, [0, 0, crtc, 0, 0, 0, 0, 0, bytes(68)])
-                if crtc and state[7]:
-                    return connector, crtc, state[8]
-        except OSError as exc:
-            log(f"display: cannot read the display's mode: {exc}")
-        return None
-
-    @staticmethod
-    def size(mode: bytes) -> str:
-        width, height = struct.unpack_from("<H", mode, 4)[0], struct.unpack_from("<H", mode, 14)[0]
-        return f"{width}x{height}"
-
-    def hold(self, shown: tuple) -> Optional[str]:
-        """Put `shown` (from current()) back on the display, with nobody its
-        master; its size, or None."""
-        connector, crtc, mode = shown
-        width, height = (int(n) for n in self.size(mode).split("x"))
-        self.release()
-        self.holder = self._open()          # nobody is master now: this open makes the launcher master
-        if self.holder is None:
-            return None
-        try:
-            dumb = self._call(self.holder, DRM_CREATE_DUMB, DRM_DUMB, [height, width, 32, 0, 0, 0, 0])   # zeroed: black
-            self.handle = dumb[4]
-            self.fb = self._call(self.holder, DRM_ADDFB, DRM_FB, [0, width, height, dumb[5], 32, 24, dumb[4]])[0]
-            targets = array.array("I", [connector])
-            try:
-                self._call(self.holder, DRM_SETCRTC, DRM_CRTC, [targets.buffer_info()[0], 1, crtc, self.fb, 0, 0, 0, 1, mode])
-            finally:
-                try:
-                    self.ioctl(self.holder, DRM_DROP_MASTER)
-                except OSError:
-                    pass
-        except OSError as exc:
-            log(f"display: cannot keep {self.size(mode)} for the game: {exc}")
-            self.release()
-            return None
-        return self.size(mode)
-
-    def release(self) -> None:
-        """Free the black buffer and its descriptor, once a session is over
-        (the game or the shell shows its own by then)."""
-        if self.holder is None:
-            return
-        for request, value in ((DRM_RMFB, self.fb), (DRM_DESTROY_DUMB, self.handle)):
-            if value is not None:
-                try:
-                    self._call(self.holder, request, "<I", [value])
-                except OSError as exc:
-                    log(f"display: cannot free the black buffer: {exc}")
-        self.fb = self.handle = None
-        try:
-            self.closer(self.holder)
-        except OSError:
-            pass
-        self.holder = None
-
-
 class ShellControl:
     def stop(self) -> None:
         subprocess.run(["systemctl", "stop", SHELL_UNIT], capture_output=True, check=False)
@@ -2061,39 +1548,125 @@ class ShellControl:
         subprocess.run(["systemctl", "start", "--no-block", SHELL_UNIT], capture_output=True, check=False)
 
 
-def stage_via_cardd(request: dict, reply: Callable[[dict], None]) -> None:
-    """Ask cardd (root-only control socket) to copy the entry, write a save or
-    release a card; the answer arrives on a thread."""
-    def work() -> None:
+class PerformanceHold:
+    """The console at its fastest while a game runs (mun-performance.service,
+    performance.py): CPU and GPU governors at performance from just
+    before the game's unit starts until its session is cleaned up. Waited for
+    in both directions; it takes milliseconds. A failure is logged and never
+    keeps a game from starting."""
+
+    def hold(self) -> None:
+        self._run("start")
+
+    def release(self) -> None:
+        self._run("stop")
+
+    @staticmethod
+    def _run(verb: str) -> None:
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(PREPARE_TIMEOUT if request.get("type") == "stage" else SAVE_TIMEOUT)
-                sock.connect(str(CARDD_CONTROL))
-                # Unescaped, as the card service measures a save and stores
-                # it: escaped, every character outside ASCII became six bytes
-                # and a save well inside its bound outgrew the service's line.
-                sock.sendall((json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
-                data = b""
-                while b"\n" not in data:
-                    chunk = sock.recv(65536)
-                    if not chunk:
-                        break
-                    data += chunk
-            failure = ("save_failed", "El lector no respondió al guardado") if request.get("type") == "save" \
-                else ("prepare_failed", "El lector no respondió a la preparación")
-            reply(json.loads(data.split(b"\n", 1)[0]) if data.strip() else
-                  {"ok": False, "error": {"code": failure[0], "message": failure[1]}})
-        except (OSError, ValueError) as exc:
-            code = "save_failed" if request.get("type") == "save" else "prepare_failed"
-            reply({"ok": False, "error": {"code": code, "message": "No se pudo hablar con el lector de tarjetas", "detail": str(exc)}})
-    threading.Thread(target=work, name="stage", daemon=True).start()
+            done = subprocess.run(["systemctl", verb, PERFORMANCE_UNIT], capture_output=True,
+                                  text=True, check=False, timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            # A late start still has a matching stop on cleanup or reconciliation.
+            log(f"{PERFORMANCE_UNIT}: {verb} unavailable: {error}")
+            return
+        if done.returncode != 0:
+            log(f"{PERFORMANCE_UNIT}: {verb} failed: {(done.stderr or done.stdout).strip()}")
 
 
-def encode_line(message: dict) -> bytes:
-    """One message as a line for the shell or a game. A title or a detail
-    that came from a card or a game may hold half of a surrogate pair (JSON
-    can spell one), which UTF-8 cannot carry: it is replaced, not raised."""
-    return (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8", "replace")
+@dataclass
+class SocketSaves:
+    """What became of the saves a game asked for over its socket in one
+    session (docs/saves.md), for the session's result. A game is told that
+    its progress is saved only when the card service confirmed the last
+    write it asked for; an earlier confirmed write is said as earlier,
+    with its time, and never stands for what was asked after it."""
+    where: Optional[str] = None           # "console" or "card": where this game's saves are kept
+    before: Optional[dict] = None         # said of the save the game was given, when it was not the card's
+    unknown: bool = False                 # the launcher restarted: what was asked before is not known
+    count: int = 0                        # requests the game made and the console considered, save_busy apart
+    out: Optional[int] = None             # which of them is with the card service, unanswered
+    latest: str = "none"                  # of the last one: none, pending, saved, failed or unanswered
+    failed: Optional[str] = None          # why the last one was not written, when `latest` is failed
+    saved_at: Optional[float] = None      # when the last confirmed one was
+
+    @property
+    def pending(self) -> bool:
+        """An answer of the card service is still awaited."""
+        return self.out is not None
+
+    def refused(self, code: str) -> None:
+        """A request that was not sent on: nothing of it was written. It is
+        the last one asked, whatever an earlier one still out comes to."""
+        self.count, self.latest, self.failed = self.count + 1, "failed", code
+
+    def sent(self) -> int:
+        """A request goes to the card service; its number is given back
+        with the answer, so that an answer is only ever that request's."""
+        self.count, self.latest, self.failed = self.count + 1, "pending", None
+        self.out = self.count
+        return self.count
+
+    def unsent(self, number: int, code: str) -> None:
+        """Request `number` never left: no answer will come for it."""
+        if self.out == number:
+            self.out = None
+        if number == self.count:
+            self.latest, self.failed = "failed", code
+
+    def answered(self, number: int, outcome: dict) -> None:
+        """The card service's answer to request `number`. One that is not
+        the last asked adds to what was confirmed earlier and changes
+        nothing of the last."""
+        if self.out == number:
+            self.out = None
+        last = number == self.count
+        if outcome.get("ok"):
+            if last or self.latest != "saved":
+                self.saved_at = time.time()
+            if last:
+                self.latest, self.failed = "saved", None
+        elif last and (outcome.get("error") or {}).get("code") == "save_timeout":
+            self.latest = "unanswered"
+        elif last:
+            self.latest, self.failed = "failed", str((outcome.get("error") or {}).get("code") or "save_failed")
+
+    def summary(self) -> dict:
+        """`notes` are the stable codes the shell words (docs/runtime.md);
+        `message` says the same for the journal."""
+        at = time.strftime("%H:%M", time.localtime(self.saved_at)) if self.saved_at else None
+        earlier_notes: List[dict] = [{"code": "saved_earlier", "saved_at": self.saved_at}] if self.saved_at else []
+        notes: List[dict]
+        earlier = [f"Antes se confirmó una partida guardada en la tarjeta ({at})"] if self.saved_at else []
+        if self.latest in ("pending", "unanswered"):
+            notes, lines = [{"code": "save_unconfirmed"}, *earlier_notes], ["No se pudo confirmar el último guardado", *earlier]
+        elif self.latest == "failed":
+            notes, lines = [{"code": "not_saved", "error": self.failed}, *earlier_notes], ["La última partida no se guardó", *earlier]
+        elif self.latest == "saved":
+            notes, lines = [{"code": "saved", "saved_at": self.saved_at}], [f"Partida guardada en la tarjeta ({at})"]
+        elif self.unknown:
+            notes, lines = [{"code": "unchecked"}], ["No se pudo comprobar si la última partida llegó a la tarjeta"]
+        else:
+            notes, lines = [{"code": "no_save_asked"}], []
+        ok = notes[0]["code"] in ("saved", "no_save_asked")
+        if self.before is not None:
+            notes, lines, ok = [*self.before.get("notes", []), *notes], [self.before.get("message", ""), *lines], False
+        return saves_place({"ok": ok, "message": "\n".join(line for line in lines if line), "notes": notes,
+                            "asked": self.count}, self.where)
+
+
+def saves_place(saves: dict, where: Optional[str]) -> dict:
+    """What the player is told about a session's saves, naming where they
+    are kept: `where` is "console" for a game of the library, whose saves
+    never reach its package, and "card" otherwise. The sentences are written
+    for a card; for the console the place alone changes. What a game
+    declares (a size "declarado por el juego") names no place."""
+    where = where if where in ("console", "card") else "card"
+    told = dict(saves, where=where)
+    if where == "console" and isinstance(told.get("message"), str):
+        told["message"] = re.sub(r"\b(en|a|de) la tarjeta\b", lambda found: found.group(1) + " la consola",
+                                 told["message"])
+    return told
 
 
 # ---------------------------------------------------------------- shell-facing socket
@@ -2117,12 +1690,28 @@ class Server:
                 pass
         conn.close()
 
+    def close(self) -> None:
+        for client in list(self.clients):
+            self.drop(client)
+        if self.listener is not None:
+            self.drop(self.listener)
+            self.listener = None
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
+
     def start(self) -> socket.socket:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if self.path.exists():
             self.path.unlink()
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(self.path))
+        try:
+            listener.bind(str(self.path))
+        except OSError:
+            listener.close()
+            raise
+        self.listener = listener
         os.chmod(self.path, 0o660)
         try:
             import grp
@@ -2131,10 +1720,11 @@ class Server:
             log(f"warning: could not chown socket to group {SOCKET_GROUP}")
         listener.listen(4)
         listener.setblocking(False)
-        self.listener = listener
         return listener
 
     def accept(self) -> Optional[socket.socket]:
+        if self.listener is None:
+            return None
         conn, _ = self.listener.accept()
         if len(self.clients) >= CLIENTS_MAX:
             conn.close()         # the ones already served stay
@@ -2145,24 +1735,33 @@ class Server:
         return conn if conn in self.clients else None
 
     def handle(self, conn: socket.socket) -> bool:
+        broken = False
         try:
             data = conn.recv(65536)
             requests = self.clients[conn].feed(data) if data else []
-        except (OSError, FrameTooLarge):
-            data = b""           # a line with no end is not the shell's protocol
-        if not data:
+        except FrameTooLarge as too_long:
+            # A line with no end is not the shell's protocol. What it asked
+            # before that line is still answered, once; then it is dropped.
+            data, requests, broken = b"", too_long.messages, True
+        except OSError:
+            data, requests = b"", []
+        if not data and not requests:
             self.drop(conn)
             return False
         for request in requests:
             if conn not in self.clients:
                 return False     # dropped while an earlier request was answered
             if not run_step(self.faults, "shell request", self._request, conn, request):
-                # The shell waits for these two answers.
+                # Every request that expects a reply must also get one on failure.
                 error = {"code": "launcher_error", "message": "El lanzador no pudo atender la petición"}
                 if request.get("type") == "launch":
                     self._send(conn, {"type": "launch_result", "accepted": False, "error": error})
                 elif request.get("type") == "release":
                     self._send(conn, {"type": "released", "ok": False, "error": error})
+                elif request.get("type") == "select":
+                    self._send(conn, {"type": "selected", "ok": False, "error": error})
+        if broken:
+            self.drop(conn)
         return conn in self.clients
 
     def _request(self, conn: socket.socket, request: dict) -> None:
@@ -2182,8 +1781,20 @@ class Server:
             if refusal is not None:
                 self._send(conn, {"type": "released", **refusal})
             else:
-                stage_via_cardd({"type": "release", "serial": request.get("serial")},
-                                lambda outcome, c=conn: self.manager.schedule(lambda: self._send(c, {"type": "released", **outcome})))
+                stage_via_cardd(release_for(request),
+                                lambda outcome: self.manager.schedule(lambda: self._send(conn, {"type": "released", **outcome})))
+        elif request.get("type") == "select":
+            # A game of the library (docs/library.md): the card service makes
+            # it the active card. Only between sessions: the game that runs
+            # keeps its card.
+            if self.manager.state != "idle":
+                self._send(conn, {"type": "selected", "ok": False,
+                                  "error": {"code": "busy", "message": "Ya hay una sesión de juego en curso"}})
+            else:
+                stage_via_cardd({"type": "select", "key": str(request.get("key", ""))[:256],
+                                 # The edition the player confirmed, when the file had changed.
+                                 "edition": str(request.get("edition") or "")[:64]},
+                                lambda outcome: self.manager.schedule(lambda: self._send(conn, {**outcome, "type": "selected"})))
 
     def broadcast(self, message: dict) -> None:
         for conn in list(self.clients):
@@ -2191,7 +1802,14 @@ class Server:
 
     def _send(self, conn: socket.socket, message: dict) -> None:
         try:
-            conn.sendall(encode_line(message))
+            line = encode_line(message)
+        except ValueError as exc:
+            # The client keeps what it was told last; it is not dropped
+            # into a reconnection that would be answered the same.
+            log(f"not told to a client: {exc}")
+            return
+        try:
+            conn.sendall(line)
         except OSError:
             self.drop(conn)
 
@@ -2220,9 +1838,10 @@ def record_interrupted(results: "ResultStore", sid: str, dest: Path, status: Opt
     result = {"session": sid, "reason": "interrupted", "message": "El lanzador se reinició durante la sesión",
               "code": None, "signal": None, "detail": detail, "card_id": session.get("card_id"),
               "title": session.get("title"), "version": session.get("version"), "ended_at": time.monotonic(),
-              "acknowledged": False}
+              "acknowledged": False, **_played(session)}
     if session.get("saves"):
-        result["saves"] = {"ok": False, "message": "No se pudo comprobar si la última partida llegó a la Game Card"}
+        result["saves"] = {"ok": False, "message": "No se pudo comprobar si la última partida llegó a la tarjeta",
+                           "notes": [{"code": "unchecked"}]}
     if platform:
         result["platform"] = platform
     results.store(result)
@@ -2257,19 +1876,48 @@ def reconcile_sessions(runner: "Runner", manager: SessionManager, root: Path,
                     manager.sync.close()
                 manager.session, manager.sync, manager.reader_lost_at, manager.state = None, None, None, "idle"
         runner.stop_unit(sid)
-        if (root / sid).is_dir():
+        if (root / sid).is_dir() and (manager.results.current() or {}).get("session") != sid:
             record_interrupted(manager.results, sid, root / sid, status, notices.pop(sid, None))
-        runner.remove_dir(sid)
+        manager.remove_ended(sid, runner.remove_dir)
         runner.forget_unit(sid)
     for leftover in sorted(root.iterdir()):
-        if leftover.is_dir() and leftover.name != adopted:
-            # A session directory without a unit: the launcher died between Play
-            # and the end of the session. Say so instead of silently coming back.
-            record_interrupted(manager.results, leftover.name, leftover, platform=notices.pop(leftover.name, None))
-            shutil.rmtree(leftover, ignore_errors=True)
+        if leftover.is_dir() and leftover.name != adopted and leftover.name not in manager.pending_dirs:
+            # A completed session can also leave a directory after an I/O
+            # error. Preserve the result, including its save confirmation.
+            if (manager.results.current() or {}).get("session") != leftover.name:
+                record_interrupted(manager.results, leftover.name, leftover, platform=notices.pop(leftover.name, None))
+            manager.remove_ended(leftover.name, lambda name: remove_session_tree(root / name))
     for sid, notice in notices.items():
         manager.attach_notice(sid, notice)
+    # A crash between hold and start_unit leaves no game unit to trigger cleanup.
+    if adopted is None and manager.performance is not None:
+        manager.performance.release()
     return adopted is not None
+
+
+def close_lost_launches(record: LaunchRecord, manager: SessionManager) -> None:
+    """At launcher start, after reconcile_sessions(): close in the launch
+    record every session that never came back to the shell, and tell the
+    player about the one the console itself cut short.
+
+    A launcher restart leaves the session's files under LAUNCH_ROOT, and
+    reconcile_sessions() has already stored that result. A restart of the
+    console (power lost, a hang ended by hand) leaves nothing there: the
+    record is then the only witness, and the result is made from it."""
+    accepted = {entry["session"]: entry for entry in record.entries() if entry["stage"] == "accepted"}
+    keep = manager.session["id"] if manager.session else None
+    for sid, last in record.close_unfinished(keep).items():
+        same_boot = bool(record.boot) and last.get("boot") == record.boot
+        log(f"session {sid}: its launch stopped at stage {last['stage']} "
+            + ("when the launcher restarted" if same_boot else "when the console restarted"))
+        if same_boot or manager.results.current() is not None:
+            continue
+        game = accepted.get(sid, {})
+        manager.results.store({
+            "session": sid, "reason": "interrupted", "message": "La consola se apagó o se reinició durante la sesión",
+            "code": None, "signal": None, "detail": f"última etapa registrada: {last['stage']}",
+            "card_id": game.get("card_id"), "title": game.get("title"), "version": game.get("version"),
+            "ended_at": manager.clock(), "acknowledged": False, **_played(game)})
 
 
 def cleanup_outcome(status: dict) -> str:
@@ -2322,73 +1970,26 @@ def sweep_cleanups(runner: "Runner", manager: SessionManager) -> Dict[str, dict]
     return notices
 
 
-def release_card(serial: str, socket_path: Path) -> int:
-    """CLI for safe removal: ask the running launcher (which asks the card service)."""
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(SAVE_TIMEOUT + 5)
-            sock.connect(str(socket_path))
-            sock.sendall((json.dumps({"type": "release", "serial": serial}) + "\n").encode("utf-8"))
-            reader = LineReader()
-            while True:
-                data = sock.recv(65536)
-                if not data:
-                    print(json.dumps({"ok": False, "error": {"code": "no_reply", "message": "launcher closed the connection"}}))
-                    return 1
-                for message in reader.feed(data):
-                    if message.get("type") == "released":
-                        print(json.dumps(message))
-                        return 0 if message.get("ok") else 1
-    except (OSError, FrameTooLarge) as exc:
-        print(json.dumps({"ok": False, "error": {"code": "launcher_unavailable", "message": str(exc)}}))
-        return 1
-
-
-CARD_RECORD_FIELDS = ("slot", "serial", "state", "insertion", "active", "device")
-
-
-def card_records(cardd_socket: Path, timeout: float = 10.0) -> int:
-    """CLI for the lab: print the card service's current records, one JSON line.
-
-    It reads the snapshot cardd sends every client on connect and keeps only
-    identity and state (no manifest, no cover). The lab's automatic unplugger
-    uses it as the authority for "this insertion was released", instead of
-    trusting a log line that may be old (the insertion token changes with
-    every plug)."""
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            sock.connect(str(cardd_socket))
-            reader = LineReader()
-            while True:
-                data = sock.recv(65536)
-                if not data:
-                    print(json.dumps({"ok": False, "error": {"code": "no_snapshot", "message": "card service closed the connection"}}))
-                    return 1
-                for message in reader.feed(data):
-                    if message.get("type") == "snapshot":
-                        cards = [{key: card.get(key) for key in CARD_RECORD_FIELDS}
-                                 for card in message.get("cards", []) if isinstance(card, dict)]
-                        print(json.dumps({"ok": True, "reader": message.get("reader"), "cards": cards}))
-                        return 0
-    except (OSError, FrameTooLarge) as exc:
-        print(json.dumps({"ok": False, "error": {"code": "cardd_unavailable", "message": str(exc)}}))
-        return 1
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--socket", default=str(SOCKET_PATH))
     parser.add_argument("action", nargs="?", choices=["serve", "release", "cards"], default="serve")
     parser.add_argument("serial", nargs="?", help="with `release`: the card serial to release safely")
+    parser.add_argument("--insertion", help="with `release`: only if the card is still this insertion (as `cards` "
+                                            "prints it); without it, whatever card of that serial is in the reader")
     args = parser.parse_args(argv)
     if args.action == "release":
         if not args.serial:
             parser.error("release needs a card serial")
-        return release_card(args.serial, Path(args.socket))
+        return release_card(args.serial, Path(args.socket), args.insertion)
     if args.action == "cards":
         return card_records(CARDD_SOCKET)
 
+    with ExitStack() as resources:
+        return serve(Path(args.socket), resources)
+
+
+def serve(socket_path: Path, resources: ExitStack) -> int:
     LAUNCH_ROOT.mkdir(parents=True, exist_ok=True)
     CONTENT_MOUNT.mkdir(parents=True, exist_ok=True)   # mount point for mount-access games
     if os.path.realpath(LEGACY_CONTENT_MOUNT) != str(CONTENT_MOUNT):
@@ -2401,6 +2002,9 @@ def main(argv=None) -> int:
     queue: List[Callable[[], None]] = []
     lock = threading.Lock()
     wake_r, wake_w = socket.socketpair()
+    resources.callback(wake_r.close)
+    resources.callback(wake_w.close)
+    selector = resources.enter_context(selectors.DefaultSelector())
 
     def schedule(fn: Callable[[], None]) -> None:
         with lock:
@@ -2412,26 +2016,43 @@ def main(argv=None) -> int:
 
     cards = CardView()
     runner = Runner(LAUNCH_ROOT)
-    manager = SessionManager(cards, stage_via_cardd, runner, ShellControl(), lambda m: server.broadcast(m),
-                             schedule, results=ResultStore(RESULT_FILE), saver=stage_via_cardd)
-    manager.display = DisplayHold()
-    server = Server(Path(args.socket), manager)
+    events = SessionEvents(publish=lambda message: server.broadcast(message), schedule=schedule)
+    manager = SessionManager(CardAccess(cards, stage_via_cardd), runner, ShellControl(), events,
+                             results=ResultStore(RESULT_FILE), record=LaunchRecord(RECORD_FILE, log=log))
+    manager.display = DisplayHold(log=log)
+    manager.performance = PerformanceHold()
+    manager.button = SystemButton()
+    manager.preflight = preflight.refusal
+    manager.front = FrontDisplay(log=log)
+    resources.callback(manager.button.unwatch)
+    server = Server(socket_path, manager)
+    resources.callback(server.close)
     listener = server.start()
-    log(f"mun-launchd ready: socket {args.socket}, launch root {LAUNCH_ROOT}, game user {GAME_USER}")
+    log(f"mun-launchd ready: socket {socket_path}, launch root {LAUNCH_ROOT}, game user {GAME_USER}, "
+        f"launch record {RECORD_FILE}")
 
     # Card service feed: a client connection with reconnection.
     cardd_sock: Optional[socket.socket] = None
     cardd_reader = LineReader()
     last_cardd_attempt = 0.0
 
+    @resources.callback
+    def close_feed() -> None:
+        if cardd_sock is not None:
+            cardd_sock.close()
+
     def connect_cardd() -> Optional[socket.socket]:
         try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.connect(str(CARDD_SOCKET))
-            s.setblocking(False)
-            return s
+            stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         except OSError:
             return None
+        try:
+            stream.connect(str(CARDD_SOCKET))
+            stream.setblocking(False)
+        except OSError:
+            stream.close()
+            return None
+        return stream
 
     stop = {"flag": False}
     # A read lease (directory saves) is broken with SIGIO if someone opens the
@@ -2441,138 +2062,67 @@ def main(argv=None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__("flag", True))
     signal.signal(signal.SIGINT, lambda *_: stop.__setitem__("flag", True))
 
-    selector = selectors.DefaultSelector()
     server.selector = selector
     selector.register(listener, selectors.EVENT_READ, "accept")
     selector.register(wake_r, selectors.EVENT_READ, "wake")
 
-    # Per-session save socket (docs/saves.md): opened right before the game starts,
-    # closed with the session. Each connection carries one bounded request line;
-    # "clients" maps it to its line reader, the time by which the line must
-    # have come, and whether it has (the connection then waits for its answer).
-    gate = {"listener": None, "sid": None, "clients": {}}
-
-    def gate_send(conn: socket.socket, message: dict) -> None:
-        try:
-            conn.sendall(encode_line(message))
-        except OSError:
-            pass
-        gate_drop(conn)
-
-    def gate_drop(conn: socket.socket) -> None:
-        gate["clients"].pop(conn, None)
-        try:
-            selector.unregister(conn)
-        except (KeyError, ValueError):
-            pass
-        conn.close()
-
-    def gate_close() -> None:
-        for conn in list(gate["clients"]):
-            gate_drop(conn)
-        if gate["listener"] is not None:
-            try:
-                selector.unregister(gate["listener"])
-            except (KeyError, ValueError):
-                pass
-            gate["listener"].close()
-        gate["listener"], gate["sid"] = None, None
-
-    def gate_open(sid: str) -> None:
-        gate_close()
-        gate["listener"] = runner.open_save_socket(sid)
-        gate["sid"] = sid
-        selector.register(gate["listener"], selectors.EVENT_READ, "save-accept")
-
-    manager.gate_open, manager.gate_close = gate_open, gate_close
     faults: set = server.faults
+
+    def dispatch_save(sid: str, request: dict, reply: Callable[[dict], None]) -> bool:
+        return run_step(faults, "save request", manager.save_request, sid, request, reply)
+
+    gate = SaveGate(selector, runner.open_save_socket, dispatch_save,
+                    line_limit=SAVE_LINE_MAX, request_timeout=SAVE_REQUEST_TIMEOUT)
+    resources.callback(gate.close)
+    manager.gate_open, manager.gate_close = gate.open, gate.close
 
     # Reconcile: adopt a surviving game unit, or make sure the shell is back.
     # Only now that the save socket can be opened: the one the adopted game
     # holds the name of died with the previous launcher, and a game adopted
     # before this point could not save for the rest of its session.
-    if not reconcile_sessions(runner, manager, LAUNCH_ROOT, sweep_cleanups(runner, manager)):
+    adopted = reconcile_sessions(runner, manager, LAUNCH_ROOT, sweep_cleanups(runner, manager))
+    close_lost_launches(manager.record, manager)
+    if not adopted:
         ShellControl().start()
-
-    def save_accept() -> None:
-        try:
-            conn, _ = gate["listener"].accept()
-        except OSError:
-            return
-        if len(gate["clients"]) >= SAVE_CLIENTS_MAX:
-            # Room is made by the connection that has kept silent longest, so
-            # that a save always gets in; one waiting for its answer stays.
-            silent = [held for held, client in gate["clients"].items() if not client["asked"]]
-            if not silent:
-                conn.close()
-                return
-            gate_drop(silent[0])
-        conn.setblocking(False)
-        gate["clients"][conn] = {"reader": LineReader(limit=SAVE_LINE_MAX), "asked": False,
-                                 "deadline": time.monotonic() + SAVE_REQUEST_TIMEOUT}
-        selector.register(conn, selectors.EVENT_READ, "save-client")
-
-    def save_expire() -> None:
-        now = time.monotonic()
-        for conn, client in list(gate["clients"].items()):
-            if not client["asked"] and now > client["deadline"]:
-                gate_drop(conn)
-
-    def save_line(conn: socket.socket) -> None:
-        client = gate["clients"].get(conn)
-        try:
-            data = conn.recv(65536)
-            # Anything after the request line is read and dropped.
-            requests = client["reader"].feed(data) if (data and client and not client["asked"]) else []
-        except FrameTooLarge:
-            # No save needs a line that long; the game is told, then dropped.
-            gate_send(conn, {"type": "saved", "ok": False, "error": {
-                "code": "save_too_large", "message": "La partida supera el tamaño permitido"}})
-            return
-        except OSError:
-            data = b""
-            requests = []
-        if not data:
-            gate_drop(conn)
-            return
-        for request in requests[:1]:   # one request per connection
-            client["asked"] = True
-            if not run_step(faults, "save request", manager.save_request, gate["sid"], request,
-                            lambda message, c=conn: gate_send(c, message)):
-                gate_send(conn, {"type": "saved", "ok": False, "error": {
-                    "code": "save_failed", "message": "El lanzador no pudo atender el guardado"}})
 
     def card_feed() -> None:
         nonlocal cardd_sock
+        if cardd_sock is None:
+            return
         try:
             data = cardd_sock.recv(1 << 20)
             messages = cardd_reader.feed(data) if data else []
         except FrameTooLarge as exc:
             log(f"card service feed: {exc}; reconnecting for a fresh snapshot")
-            data = b""
+            # What the service said before that line was said: it is acted
+            # on, once, as if it had come in a read of its own.
+            data, messages = b"", exc.messages
         except OSError:
-            data = b""
+            data, messages = b"", []
+        for message in messages:
+            run_step(faults, "card service message", card_message, message)
         if not data:
             selector.unregister(cardd_sock)
             cardd_sock.close()
             cardd_sock = None
             cards.connected = False
             manager.reader_disconnected()
-            return
-        for message in messages:
-            run_step(faults, "card service message", card_message, message)
 
     def card_message(message: dict) -> None:
         was_connected = cards.connected
         removed = cards.apply(message)
         if message.get("type") == "snapshot" and not was_connected:
             manager.reader_reconnected()
-        elif message.get("type") == "card":
+        elif message.get("type") in ("card", "edition"):
             manager.card_changed()
         if removed:
             manager.card_removed(removed, message.get("insertion"))
 
     def event(key: selectors.SelectorKey) -> None:
+        # The selector also accepts bare descriptors. All registrations here
+        # own socket objects, including the wake-up pair.
+        if not isinstance(key.fileobj, socket.socket):
+            raise TypeError("launcher events require a socket")
         if key.data == "accept":
             conn = server.accept()
             if conn is not None:
@@ -2580,9 +2130,9 @@ def main(argv=None) -> int:
         elif key.data == "client":
             server.handle(key.fileobj)   # drop() unregisters on close
         elif key.data == "save-accept":
-            save_accept()
+            gate.accept()
         elif key.data == "save-client":
-            save_line(key.fileobj)
+            gate.read(key.fileobj)
         elif key.data == "wake":
             wake_r.recv(4096)
             with lock:
@@ -2611,13 +2161,9 @@ def main(argv=None) -> int:
                 time.sleep(0.05)
         if time.monotonic() - last_tick >= POLL_INTERVAL:
             run_step(faults, "tick", manager.tick)
-            save_expire()
+            gate.expire()
             last_tick = time.monotonic()
 
-    try:
-        Path(args.socket).unlink()
-    except OSError:
-        pass
     return 0
 
 

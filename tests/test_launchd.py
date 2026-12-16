@@ -1,13 +1,24 @@
 """State-machine tests for mun-launchd with fake systemd, shell, cards and staging."""
 
+import ctypes
 import json
+import os
+import shutil
+import socket
+import struct
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 
+import display_hold  # noqa: E402
+import card_link  # noqa: E402
 import launchd  # noqa: E402
 
 
@@ -21,6 +32,7 @@ class FakeRunner:
     def __init__(self):
         self.dirs = set(); self.started = []; self.stopped = []; self.forgotten = []; self.status = {}
         self.fail_start = False
+        self.uid = 4242   # stands for the game user's uid
 
     def prepare_dir(self, sid):
         self.dirs.add(sid); return Path("/run/mun/launch") / sid
@@ -36,6 +48,13 @@ class FakeRunner:
 
     def unit_status(self, sid):
         return self.status.get(sid, {"active": False, "finished": True, "result": "success", "exit_code": 0, "signal": None})
+
+    def keep_session(self, sid, session):
+        self.records = getattr(self, "records", {})
+        self.records[sid] = dict(session)
+
+    def drop_session(self, sid):
+        getattr(self, "records", {}).pop(sid, None)
 
     def forget_unit(self, sid):
         self.forgotten.append(sid)
@@ -67,6 +86,13 @@ class FakeShell:
     def start(self): self.log.append("start")
 
 
+class FakePerformance:
+    """PerformanceHold's calls, written into the shell's log to see the order."""
+    def __init__(self, log): self.log = log
+    def hold(self): self.log.append("performance on")
+    def release(self): self.log.append("performance off")
+
+
 class Harness:
     def __init__(self, card=None, stage_ok=True, stage_error=None):
         self.cards = launchd.CardView()
@@ -76,8 +102,8 @@ class Harness:
         self.time = 100.0
         self.stage_ok, self.stage_error = stage_ok, stage_error
         self.auto_stage = True
-        self.m = launchd.SessionManager(self.cards, self.stager, self.runner, self.shell, self.events.append,
-                                        self.pending.append, clock=lambda: self.time)
+        events = launchd.SessionEvents(publish=self.events.append, schedule=self.pending.append, clock=lambda: self.time)
+        self.m = launchd.SessionManager(launchd.CardAccess(self.cards, self.stager), self.runner, self.shell, events)
 
     def stager(self, request, reply):
         self.stage_requests.append(request)
@@ -97,7 +123,424 @@ class Harness:
         return self.m.results.current()
 
 
+EDITION, OTHER_EDITION = "a" * 64, "b" * 64
+
+
+class TheEditionAcrossAReaderRestart(unittest.TestCase):
+    """The reader restarts while a game runs and publishes the card again
+    under a new insertion. The session goes on with it only if it is the
+    same game: serial, card id and content version, and the edition where
+    the session knows its own; a game of the library keeps its saves by
+    edition."""
+
+    def running(self, edition=EDITION):
+        h = Harness(dict(game_card(), edition=edition) if edition else game_card())
+        sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+        h.pump(); h.advance(0.5)
+        self.assertEqual(h.m.state, "running")
+        return h, sid
+
+    @staticmethod
+    def reconnects(h, edition, version="0.1.0"):
+        h.cards.connected = False
+        h.m.reader_disconnected()
+        card = game_card(insertion="ins-2", version=version)
+        if edition:
+            card["edition"] = edition
+        h.cards.apply({"type": "snapshot", "cards": [card]})
+        h.m.reader_reconnected()
+
+    @staticmethod
+    def edition_read(h, insertion, edition):
+        h.cards.apply({"type": "edition", "slot": "c1", "insertion": insertion, "edition": edition})
+        h.m.card_changed()
+
+    @staticmethod
+    def game_saves(h, sid):
+        replies = []
+        h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"level": 2}}, replies.append)
+        h.pump()
+        return [request for request in h.stage_requests if request.get("type") == "save"], replies
+
+    def test_the_same_edition_takes_the_session_up_and_its_saves_name_it(self):
+        h, sid = self.running()
+        self.reconnects(h, EDITION)
+        self.assertEqual((h.m.state, h.m.session["insertion"], h.runner.stopped), ("running", "ins-2", []))
+        sent, _ = self.game_saves(h, sid)
+        self.assertEqual([(request["insertion"], request.get("edition")) for request in sent], [("ins-2", EDITION)])
+
+    def test_another_edition_of_the_same_version_ends_the_session_and_gets_no_save(self):
+        h, sid = self.running()
+        self.reconnects(h, OTHER_EDITION)
+        self.assertEqual((h.m.state, h.m.session["insertion"], h.runner.stopped), ("stopping", "ins-1", [sid]))
+        sent, replies = self.game_saves(h, sid)
+        self.assertEqual((sent, replies[0]["error"]["code"]), ([], "no_session"), "nothing of it reaches the other edition")
+
+    def test_another_version_ends_the_session_as_before(self):
+        h, sid = self.running()
+        self.reconnects(h, EDITION, version="0.2.0")
+        self.assertEqual(h.m.state, "stopping")
+
+    def test_an_edition_still_to_be_read_is_waited_for(self):
+        for later, state in ((EDITION, "running"), (OTHER_EDITION, "stopping")):
+            with self.subTest(same=later == EDITION):
+                h, sid = self.running()
+                self.reconnects(h, None)
+                self.assertEqual((h.m.state, h.m.session["insertion"]), ("running", "ins-1"), "waited for, not taken up yet")
+                self.edition_read(h, "ins-2", later)
+                self.assertEqual(h.m.state, state)
+
+    def test_an_edition_never_read_ends_the_session_at_the_deadline(self):
+        h, sid = self.running()
+        self.reconnects(h, None)
+        h.advance(launchd.READER_GRACE + 1)
+        self.assertEqual((h.m.state, h.runner.stopped), ("stopping", [sid]))
+
+    def test_an_edition_read_after_the_launch_counts(self):
+        h, sid = self.running(edition=None)
+        self.edition_read(h, "ins-9", EDITION)
+        self.assertIsNone(h.m.session.get("edition"), "not of another insertion")
+        self.edition_read(h, "ins-1", EDITION)
+        self.assertEqual(h.m.session.get("edition"), EDITION)
+        self.reconnects(h, OTHER_EDITION)
+        self.assertEqual(h.m.state, "stopping")
+
+    def test_with_no_edition_known_the_session_is_reverified_as_before(self):
+        # A card service that reads no edition: serial, card id and version.
+        h, sid = self.running(edition=None)
+        self.reconnects(h, None)
+        self.assertEqual((h.m.state, h.m.session["insertion"]), ("running", "ins-2"))
+        # A session that never learned its own cannot tell another edition
+        # from its own: it is taken up, and takes that edition from then on.
+        h, sid = self.running(edition=None)
+        self.reconnects(h, OTHER_EDITION)
+        self.assertEqual((h.m.state, h.m.session["insertion"], h.m.session.get("edition")), ("running", "ins-2", OTHER_EDITION))
+
+
+class RecordedRunner(launchd.Runner):
+    """The launcher's own runner over a temporary launch root, its session
+    records real files; the units themselves are FakeRunner's."""
+
+    def __init__(self, root):
+        # Not Runner.__init__, which looks up the game's user of a console.
+        self.root, self.uid, self.gid = root, os.getuid(), os.getgid()
+        self.units = FakeRunner()
+
+    def prepare_dir(self, sid):
+        (self.root / sid / "work").mkdir(parents=True)
+        return self.root / sid
+
+    def start_unit(self, sid, session):
+        with patch.object(launchd.subprocess, "run", return_value=launchd.subprocess.CompletedProcess([], 0)):
+            super().start_unit(sid, session)
+        self.units.start_unit(sid, session)
+
+    def list_game_units(self):
+        return [self.unit_name(sid) for sid in self.units.started]
+
+    def unit_status(self, sid):
+        return self.units.unit_status(sid)
+
+    def stop_unit(self, sid):
+        self.units.stop_unit(sid)
+
+    def cleanup_status(self, sid):
+        return self.units.cleanup_status(sid)
+
+    def release_cleanup(self, sid, outcome):
+        self.units.release_cleanup(sid, outcome)
+
+    def thaw(self, sid):
+        pass
+
+    def remove_dir(self, sid):
+        pass
+
+    def forget_unit(self, sid):
+        pass
+
+    def record(self, sid):
+        path = self.root / sid / "session.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+
+class TheEditionKeptForRecovery(unittest.TestCase):
+    """A session's edition, once known, is in the record a launcher that
+    adopts the session after a restart goes by, as is the insertion it was
+    re-verified on: a game of edition A goes on, and saves, with A after the
+    reader and the launcher restart, and ends when B is there, which gets
+    nothing of it."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        self.runner = RecordedRunner(self.tmp / "launch")
+        self.runner.root.mkdir()
+
+    def launched(self, edition=None):
+        h = Harness(dict(game_card(), edition=edition) if edition else game_card())
+        h.m.runner = self.runner
+        sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+        h.pump(); h.advance(0.5)
+        self.assertEqual(h.m.state, "running")
+        return h, sid
+
+    def launcher_restarts(self):
+        h = Harness()
+        h.m.runner = self.runner
+        h.cards.connected = False
+        return h, launchd.reconcile_sessions(self.runner, h.m, self.runner.root)
+
+    def card_of_edition(self, edition):
+        """A card the card service publishes under a new insertion, of that
+        edition, with the same serial, game and version; its saves real files."""
+        import test_cardd as card_side
+        service = card_side.Harness(mounter=card_side.RealDirMounter(self.tmp / edition[:1]),
+                                    validator=lambda mount: card_side.game_info())
+        service.manager.device_added("vdc", "NPT-game", "/dev/vdc")
+        service.pump()
+        service.manager.cards["vdc"].edition = edition
+        return service, service.manager.snapshot()["cards"][0]
+
+    def reader_brings(self, h, card):
+        h.cards.connected = False
+        h.m.reader_disconnected()
+        h.cards.apply({"type": "snapshot", "cards": [card]})
+        h.m.reader_reconnected()
+
+    def game_saves(self, h, sid, service):
+        h.m.saver = service.manager.save
+        replies = []
+        h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"level": 7}}, replies.append)
+        if h.m.state == "running":
+            service.pump()
+        h.pump()
+        saved = self.tmp / service.manager.cards["vdc"].edition[:1] / "c1" / "saves" / "mun.collect" / "save.json"
+        return replies[0].get("ok"), json.loads(saved.read_text())["payload"] if saved.exists() else None
+
+    def test_an_edition_read_after_the_launch_is_in_the_record(self):
+        for edition, goes_on in ((EDITION, True), (OTHER_EDITION, False)):
+            with self.subTest(goes_on=goes_on):
+                self.setUp()
+                h, sid = self.launched()
+                self.assertIsNone(self.runner.record(sid).get("edition"))
+                h.cards.apply({"type": "edition", "slot": "c1", "insertion": "ins-1", "edition": EDITION})
+                h.m.card_changed()
+                self.assertEqual(self.runner.record(sid)["edition"], EDITION)
+                h, adopted = self.launcher_restarts()
+                self.assertTrue(adopted)
+                service, card = self.card_of_edition(edition)
+                self.reader_brings(h, card)
+                outcome = self.game_saves(h, sid, service)
+                self.assertEqual((h.m.state, outcome), ("running", (True, {"level": 7})) if goes_on
+                                 else ("stopping", (False, None)))
+
+    def test_an_edition_named_by_a_snapshot_of_its_own_insertion_is_learned_and_kept(self):
+        for edition, goes_on in ((EDITION, True), (OTHER_EDITION, False)):
+            with self.subTest(goes_on=goes_on):
+                self.setUp()
+                h, sid = self.launched()
+                self.reader_brings(h, dict(game_card(), edition=EDITION))     # the same insertion, now with its edition
+                self.assertEqual((h.m.session.get("edition"), self.runner.record(sid)["edition"]), (EDITION, EDITION))
+                service, card = self.card_of_edition(edition)
+                self.reader_brings(h, card)
+                outcome = self.game_saves(h, sid, service)
+                self.assertEqual((h.m.state, outcome), ("running", (True, {"level": 7})) if goes_on
+                                 else ("stopping", (False, None)))
+
+    def test_the_insertion_re_verified_on_is_in_the_record(self):
+        h, sid = self.launched(EDITION)
+        service, card = self.card_of_edition(EDITION)
+        self.reader_brings(h, card)
+        record = self.runner.record(sid)
+        self.assertEqual((record["insertion"], record["edition"]), (card["insertion"], EDITION))
+        h, adopted = self.launcher_restarts()
+        h.cards.apply({"type": "snapshot", "cards": [card]})
+        h.m.reader_reconnected()
+        self.assertEqual((adopted, h.m.state, self.game_saves(h, sid, service)), (True, "running", (True, {"level": 7})))
+
+    def test_a_record_that_cannot_be_written_is_removed_and_written_again_once_it_can(self):
+        h, sid = self.launched()
+        real = launchd.os.replace
+
+        def refused(source, target, *args, **kwargs):
+            if Path(target).name == "session.json":
+                raise OSError(28, "No space left on device")
+            return real(source, target, *args, **kwargs)
+        with patch.object(launchd.os, "replace", refused):
+            h.cards.apply({"type": "edition", "slot": "c1", "insertion": "ins-1", "edition": EDITION})
+            h.m.card_changed()
+            self.assertEqual((h.m.session.get("edition"), self.runner.record(sid)), (EDITION, None),
+                             "known to this launcher; no record a later one would take for it")
+            self.assertEqual(sorted(p.name for p in (self.runner.root / sid).iterdir()), ["work"], "no half record left")
+            h.advance(0.5)
+            self.assertIsNone(self.runner.record(sid), "tried again, still refused")
+            later, adopted = self.launcher_restarts()
+            self.assertEqual((adopted, self.runner.units.stopped), (False, [sid]),
+                             "a launcher that comes now ends the game as interrupted")
+        # The same once the fault has gone, for a launcher that did not restart.
+        h, sid = self.launched()
+        with patch.object(launchd.os, "replace", refused):
+            h.cards.apply({"type": "edition", "slot": "c1", "insertion": "ins-1", "edition": EDITION})
+            h.m.card_changed()
+        h.advance(0.5)
+        self.assertEqual(self.runner.record(sid)["edition"], EDITION, "written at the next tick")
+        h, adopted = self.launcher_restarts()
+        self.assertEqual((adopted, h.m.session["edition"]), (True, EDITION))
+
+    def learned_with_the_record_unwritable(self):
+        """Edition A learned after the launch, its record neither written
+        nor removed (the session's directory refusing both), then a launcher
+        restart: the record it adopts from holds no edition."""
+        h, sid = self.launched()
+        real_replace, real_unlink = launchd.os.replace, Path.unlink
+
+        def replacing(source, target, *args, **kwargs):
+            if Path(target).name == "session.json":
+                raise OSError(13, "Permission denied")
+            return real_replace(source, target, *args, **kwargs)
+
+        def unlinking(path, *args, **kwargs):
+            if path.name == "session.json":
+                raise OSError(13, "Permission denied")
+            return real_unlink(path, *args, **kwargs)
+        with patch.object(launchd.os, "replace", replacing), patch.object(Path, "unlink", unlinking):
+            h.cards.apply({"type": "edition", "slot": "c1", "insertion": "ins-1", "edition": EDITION})
+            h.m.card_changed()
+        self.assertEqual((h.m.session["edition"], self.runner.record(sid)["edition"]), (EDITION, None))
+        restored, adopted = self.launcher_restarts()
+        self.assertTrue(adopted)
+        return restored, sid
+
+    def ends(self, h, sid):
+        """The game is stopped and the session's result is what the player is told."""
+        self.runner.units.finish(sid, signal=15)
+        h.advance(0.5)
+        return h.m.state, h.result()["reason"], h.result()["message"]
+
+    def test_adopted_from_a_record_without_its_edition_no_other_insertion_is_taken_up(self):
+        # Neither B nor A on a new insertion: the record does not say which
+        # edition the session was, so nothing shows either is its own. The
+        # game ends, and the card put in gets nothing of it.
+        for edition in (OTHER_EDITION, EDITION):
+            with self.subTest(edition=edition[:1]):
+                self.setUp()
+                h, sid = self.learned_with_the_record_unwritable()
+                service, card = self.card_of_edition(edition)
+                self.reader_brings(h, card)
+                self.assertEqual((h.m.state, self.game_saves(h, sid, service)), ("stopping", (False, None)))
+                self.assertEqual(self.ends(h, sid), ("idle", "edition_unverified",
+                                                     "No se pudo comprobar que la tarjeta fuera la misma edición de la sesión"))
+                self.assertFalse(list((self.tmp / edition[:1]).rglob("save.json*")), "the card put in is as it was")
+
+    def test_adopted_from_a_record_without_its_edition_its_own_insertion_goes_on(self):
+        h, sid = self.learned_with_the_record_unwritable()
+        own, = (dict(card, edition=None) for card in [game_card()])
+        h.cards.apply({"type": "snapshot", "cards": [own]})
+        h.m.reader_reconnected()
+        self.assertEqual((h.m.state, h.m.session["insertion"]), ("running", "ins-1"))
+        # Once its own insertion names its edition, that is proof enough for
+        # a new insertion of the same edition.
+        h.cards.apply({"type": "edition", "slot": "c1", "insertion": "ins-1", "edition": EDITION})
+        h.m.card_changed()
+        service, card = self.card_of_edition(EDITION)
+        self.reader_brings(h, card)
+        self.assertEqual((h.m.state, self.game_saves(h, sid, service)), ("running", (True, {"level": 7})))
+
+    def test_a_record_of_a_session_that_never_knew_its_edition_is_taken_up_as_before(self):
+        # A record an earlier launcher wrote, with no edition at all: adopted,
+        # and re-verified on a new insertion by serial, game and version.
+        h, sid = self.launched()
+        record = self.runner.record(sid)
+        record.pop("edition", None)
+        (self.runner.root / sid / "session.json").write_text(json.dumps(record))
+        h, adopted = self.launcher_restarts()
+        service, card = self.card_of_edition(OTHER_EDITION)
+        self.reader_brings(h, card)
+        self.assertEqual((adopted, h.m.state, h.m.session["insertion"]), (True, "running", card["insertion"]))
+
+
 class LaunchTests(unittest.TestCase):
+    def test_residual_work_blocks_another_launch_until_reclaimed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            h = Harness(game_card())
+            result_path = root / "result.json"
+            h.m.results = launchd.ResultStore(result_path)
+
+            class DiskRunner(FakeRunner):
+                def prepare_dir(self, sid):
+                    path = root / sid
+                    (path / "work").mkdir(parents=True)
+                    return path
+
+                remove_dir = launchd.Runner.remove_dir
+                keep_session = launchd.Runner.keep_session
+
+                def list_game_units(self):
+                    return []
+
+            h.runner = h.m.runner = DiskRunner()
+            h.runner.root = root
+            request = {"slot": "c1", "serial": "NPT-game", "version": "0.1.0"}
+            sid = h.m.launch(request)["session"]
+            h.pump()
+            h.advance(0.5)
+            work = root / sid / "work" / "scratch"
+            work.write_bytes(b"temporary")
+            unlink = os.unlink
+
+            def fail_cleanup(name, *args, **kwargs):
+                if os.path.basename(name) == "scratch":
+                    raise PermissionError("simulated failure to unlink")
+                return unlink(name, *args, **kwargs)
+
+            h.runner.finish(sid)
+            with patch.object(os, "unlink", fail_cleanup):
+                h.advance(0.5)
+                self.assertEqual(h.m.state, "idle")
+                self.assertTrue(work.exists())
+                self.assertEqual((h.result().get("platform") or {}).get("code"), "cleanup_pending")
+                retry = h.m.launch(request)
+                self.assertFalse(retry["accepted"])
+                self.assertEqual(retry["error"]["code"], "cleanup_pending")
+                self.assertEqual(len(h.stage_requests), 1)
+                # A fresh manager sees only the files that survived the failure.
+                h = Harness(game_card())
+                h.runner = h.m.runner = DiskRunner()
+                h.runner.root = root
+                h.m.results = launchd.ResultStore(result_path)
+                launchd.reconcile_sessions(h.runner, h.m, root)
+                self.assertEqual(h.result()["reason"], "exited")
+                self.assertFalse(h.m.launch(request)["accepted"])
+
+            self.assertTrue(h.m.launch(request)["accepted"])
+            self.assertFalse((root / sid).exists())
+            self.assertEqual(len(h.stage_requests), 1)
+
+    def test_disappearing_child_does_not_count_as_a_reclaimed_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp) / "stopped"
+            session.mkdir()
+            with patch.object(shutil, "rmtree", side_effect=FileNotFoundError):
+                with self.assertRaises(FileNotFoundError):
+                    launchd.remove_session_tree(session)
+            session.rmdir()
+            launchd.remove_session_tree(session)
+
+    def test_deep_work_tree_does_not_interrupt_return_to_the_menu(self):
+        h = Harness(game_card())
+        sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+        h.pump()
+        h.advance(0.5)
+        h.runner.finish(sid)
+        with patch.object(h.runner, "remove_dir", side_effect=RecursionError):
+            h.advance(0.5)
+        self.assertEqual(h.m.state, "idle")
+        self.assertEqual(h.shell.log[-1], "start")
+        self.assertEqual(h.result()["platform"]["code"], "cleanup_pending")
+
     def test_happy_path_launch_run_exit_restores_shell(self):
         h = Harness(game_card())
         reply = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})
@@ -114,6 +557,59 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(h.result()["reason"], "exited")
         self.assertFalse(h.result()["acknowledged"])
 
+    def test_the_console_runs_at_its_fastest_only_while_the_game_does(self):
+        h = Harness(game_card())
+        h.m.performance = FakePerformance(h.shell.log)
+        sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]; h.pump()
+        self.assertEqual(h.shell.log, ["stop", "performance on"], "on after the shell stops, before the game's unit")
+        self.assertEqual(h.runner.started, [sid])
+        h.advance(0.5); h.runner.finish(sid, code=0); h.advance(0.5)
+        self.assertEqual(h.shell.log, ["stop", "performance on", "performance off", "start"])
+
+    def test_recovery_without_a_surviving_game_releases_a_stranded_hold(self):
+        with tempfile.TemporaryDirectory() as directory:
+            h = Harness()
+            h.m.performance = FakePerformance(h.shell.log)
+            runner = RecordedRunner(Path(directory))
+            self.assertFalse(launchd.reconcile_sessions(runner, h.m, runner.root))
+            self.assertEqual(h.shell.log, ["performance off"])
+
+    def test_a_survivor_keeps_its_governors_until_it_exits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            h = Harness(game_card())
+            h.m.performance = FakePerformance(h.shell.log)
+            h.m.runner = runner = RecordedRunner(root)
+            (root / "s1").mkdir()
+            (root / "s1/session.json").write_text(json.dumps(game_card()))
+            runner.units.start_unit("s1", {})
+            self.assertTrue(launchd.reconcile_sessions(runner, h.m, root))
+            self.assertEqual(h.shell.log, [])
+            runner.units.finish("s1", code=0)
+            h.advance(0.5)
+            self.assertEqual(h.shell.log, ["performance off", "start"])
+
+    def test_performance_command_failure_never_blocks_return_to_home(self):
+        for failure in (OSError("missing"), launchd.subprocess.TimeoutExpired("systemctl", 4)):
+            h = Harness(game_card())
+            h.m.performance = launchd.PerformanceHold()
+            with patch.object(launchd.subprocess, "run", side_effect=failure) as call:
+                sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+                h.pump()
+                self.assertEqual(h.runner.started, [sid])
+                h.advance(0.5)
+                h.runner.finish(sid, code=0)
+                h.advance(0.5)
+                self.assertEqual(h.shell.log, ["stop", "start"])
+                self.assertGreater(call.call_args.kwargs["timeout"], 0)
+
+    def test_a_game_that_fails_to_start_leaves_the_performance_off(self):
+        h = Harness(game_card()); h.runner.fail_start = True
+        h.m.performance = FakePerformance(h.shell.log)
+        h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"}); h.pump()
+        self.assertEqual(h.result()["reason"], "start_failed")
+        self.assertEqual(h.shell.log, ["stop", "performance on", "performance off", "start"])
+
     def test_rejections(self):
         h = Harness(game_card())
         self.assertEqual(h.m.launch({"slot": "c9", "serial": "NPT-game", "version": "0.1.0"})["error"]["code"], "card_mismatch")
@@ -122,6 +618,26 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(h2.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["error"]["code"], "not_runnable")
         h3 = Harness(None); h3.cards.connected = False
         self.assertEqual(h3.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["error"]["code"], "reader_unavailable")
+
+    def test_an_option_of_the_games_menu_reaches_the_game_and_no_other(self):
+        # docs/game-cards.md, The game's menu; docs/runtime.md: MUN_MENU_ENTRY, absent for Play.
+        card = game_card()
+        card["info"]["menu"] = [{"id": "gallery", "label": "Gallery", "icon": "gallery"}]
+        h = Harness(card)
+        for refused in ("secret", 5, ["gallery"]):
+            reply = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0", "entry": refused})
+            self.assertEqual(reply["error"]["code"], "entry_unknown", refused)
+        self.assertEqual(h.m.state, "idle"); self.assertEqual(h.runner.dirs, set(), "nothing prepared")
+        sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0", "entry": "gallery"})["session"]
+        session = h.m.session
+        self.assertEqual(session["entry"], "gallery")
+        env = launchd.unit_environment("linux-arm64-gl-v0", sid, session, Path("/x") / sid)
+        self.assertEqual(env["MUN_MENU_ENTRY"], "gallery")
+        play = launchd.unit_environment("linux-arm64-gl-v0", sid, dict(session, entry=""), Path("/x") / sid)
+        self.assertNotIn("MUN_MENU_ENTRY", play)
+        self.assertEqual(Harness(game_card()).m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0",
+                                                        "entry": "gallery"})["error"]["code"], "entry_unknown",
+                         "a card without a menu offers no option")
 
     def test_duplicate_requests_are_busy(self):
         h = Harness(game_card())
@@ -315,7 +831,7 @@ class LaunchTests(unittest.TestCase):
     def test_staged_copy_starts_only_for_the_staged_insertion(self):
         h = Harness(game_card()); h.auto_stage = False
         sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
-        request, reply = h.stage_requests[0], None
+        request = h.stage_requests[0]
         # Between copy and start the reader re-registered a card in c1: same
         # serial/version, different insertion. Not proven continuity: no start.
         h.cards.apply({"type": "card", "card": game_card(insertion="ins-2")})
@@ -356,7 +872,27 @@ class LaunchTests(unittest.TestCase):
 
 
 class FeedReaderTests(unittest.TestCase):
-    """R3: cardd's feed arrives in arbitrary fragments and may carry lines over 1 MiB."""
+    """Card events can arrive in fragments and reuse a slot from an earlier insertion."""
+
+    def test_delayed_removal_keeps_the_new_insertion_visible(self):
+        view = launchd.CardView()
+        current = game_card(insertion="new")
+        view.apply({"type": "snapshot", "cards": [current]})
+        removed = view.apply({"type": "removed", "slot": "c1", "insertion": "old"})
+        self.assertEqual(removed, "c1", "the session supervisor must still see the event")
+        self.assertEqual(view.active(), current)
+        view.apply({"type": "removed", "slot": "c1", "insertion": "new"})
+        self.assertIsNone(view.active())
+
+    def test_only_string_slots_can_remove_a_card(self):
+        view = launchd.CardView()
+        current = game_card()
+        view.apply({"type": "snapshot", "cards": [current]})
+        for slot in ([], {}, 1, None):
+            self.assertIsNone(view.apply({"type": "removed", "slot": slot}))
+            self.assertEqual(view.active(), current)
+        view.apply({"type": "removed", "slot": "c1"})
+        self.assertIsNone(view.active(), "older events can lack an insertion token")
 
     def test_fragmented_lines_are_reassembled_in_order(self):
         import json
@@ -377,7 +913,6 @@ class FeedReaderTests(unittest.TestCase):
         with self.assertRaises(launchd.FrameTooLarge):
             reader.feed(b"y" * 600)
         self.assertEqual(bytes(reader.buffer), b"", "buffer released; caller reconnects for a fresh snapshot")
-        self.assertEqual(launchd.MAX_FRAME_BYTES, 2 * 1024 * 1024)
 
 
 class SaveGateTests(unittest.TestCase):
@@ -433,6 +968,31 @@ class SaveGateTests(unittest.TestCase):
         h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"a": 3}}, replies.append)
         self.assertEqual(len(h.saves), 2, "after the reply the next save is accepted")
 
+    def test_a_save_that_cannot_be_forwarded_is_answered_and_the_next_one_goes_through(self):
+        h, sid = self.running(); replies = []
+        forward = h.m.saver
+
+        def no_thread(request, reply):
+            raise RuntimeError("can't start new thread")
+        h.m.saver = no_thread
+        h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"a": 1}}, replies.append)
+        self.assertEqual((replies[-1]["ok"], replies[-1]["error"]["code"]), (False, "save_failed"))
+        h.m.saver = forward
+        h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"a": 2}}, replies.append)
+        self.assertEqual([request["payload"] for request, _ in h.saves], [{"a": 2}], "the next save is forwarded")
+        h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"a": 3}}, replies.append)
+        self.assertEqual(replies[-1]["error"]["code"], "save_busy", "still one save at a time")
+        h.saves[-1][1]({"ok": True, "bytes": 10}); h.pump()
+        self.assertEqual(replies[-1], {"type": "saved", "ok": True, "bytes": 10})
+
+    def test_a_forward_without_a_thread_answers_with_the_failure_of_its_kind(self):
+        for kind, code in (("save", "save_failed"), ("stage", "prepare_failed")):
+            replies = []
+            with patch.object(launchd.threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+                card_link.stage_via_cardd({"type": kind}, replies.append)
+            self.assertEqual(len(replies), 1, kind)
+            self.assertEqual((replies[0]["ok"], replies[0]["error"]["code"]), (False, code))
+
     def test_the_size_of_a_save_is_that_of_its_compact_utf8_text_as_the_card_stores_it(self):
         h, sid = self.running()
         replies = []
@@ -467,9 +1027,10 @@ class SaveGateTests(unittest.TestCase):
         h, sid = self.running(); replies = []
         h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"a": 1}}, replies.append)
         h.runner.finish(sid, code=0); h.advance(0.5)
-        self.assertEqual(h.m.state, "idle"); self.assertEqual(h.closed, [True], "socket closed with the session")
+        self.assertEqual(h.m.state, "saving", "the session waits for the answer its result needs")
         h.saves[-1][1]({"ok": True, "bytes": 5}); h.pump()
         self.assertEqual(replies, [], "nobody to confirm to; nothing is confirmed")
+        self.assertEqual(h.m.state, "idle"); self.assertEqual(h.closed, [True], "socket closed with the session")
 
     def test_release_is_refused_while_the_card_has_a_session(self):
         h, sid = self.running()
@@ -488,6 +1049,256 @@ class SaveGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SocketSaveResultTests(unittest.TestCase):
+    """What a session's result says of the saves its game asked for over
+    its socket (docs/saves.md): saved only when the card service confirmed
+    the last one asked, however the game ended and whenever the answer
+    came. Why the game ended is kept beside it."""
+
+    SAVE = {"type": "save", "schema": 1, "data": {"a": 1}}
+
+    def setUp(self):
+        self.h, self.sid = SaveGateTests.running(self)
+        self.told = []
+
+    def ask(self):
+        self.h.m.save_request(self.sid, dict(self.SAVE), self.told.append)
+
+    def answer(self, ok=True, code="write_failed", index=-1):
+        self.h.saves[index][1]({"ok": True, "bytes": 9} if ok else {"ok": False, "error": {"code": code}})
+        self.h.pump()
+
+    def end(self, **how):
+        self.h.runner.finish(self.sid, **(how or {"code": 0}))
+        self.h.advance(0.5)
+
+    def notes(self):
+        saves = self.h.result()["saves"]
+        return [note["code"] for note in saves["notes"]], saves["ok"]
+
+    def test_a_game_that_asked_for_none_is_said_to_have_asked_for_none(self):
+        self.end()
+        self.assertEqual((self.notes(), self.h.result()["reason"], self.h.m.state), ((["no_save_asked"], True), "exited", "idle"))
+
+    def test_the_last_one_confirmed_is_saved_with_its_time(self):
+        before = time.time()
+        self.ask(); self.answer()
+        self.end()
+        self.assertEqual(self.notes(), (["saved"], True))
+        self.assertGreaterEqual(self.h.result()["saves"]["notes"][0]["saved_at"], before)
+        self.assertEqual([reply["ok"] for reply in self.told], [True])
+
+    def test_the_last_one_refused_is_not_saved_and_the_earlier_one_is_said_as_earlier(self):
+        self.ask(); self.answer()
+        self.ask(); self.answer(ok=False)
+        self.end()
+        self.assertEqual(self.notes(), (["not_saved", "saved_earlier"], False))
+        self.assertEqual(self.h.result()["saves"]["notes"][0]["error"], "write_failed")
+
+    def test_one_sent_and_never_answered_is_unconfirmed_not_lost(self):
+        # The card service may still write it: neither saved nor not saved.
+        self.ask(); self.answer(ok=False, code="save_timeout")
+        self.assertEqual(self.told[-1]["error"]["code"], "save_timeout")
+        self.end()
+        self.assertEqual(self.notes(), (["save_unconfirmed"], False))
+
+    def test_one_never_answered_after_one_confirmed_names_the_earlier_one(self):
+        self.ask(); self.answer()
+        self.ask(); self.answer(ok=False, code="save_timeout")
+        self.end()
+        self.assertEqual(self.notes(), (["save_unconfirmed", "saved_earlier"], False))
+
+    def test_one_confirmed_after_one_never_answered_is_saved(self):
+        self.ask(); self.answer(ok=False, code="save_timeout")
+        self.ask(); self.answer()
+        self.end()
+        self.assertEqual(self.notes(), (["saved"], True))
+
+    def test_a_crash_with_one_out_that_is_never_answered_stays_unconfirmed(self):
+        self.ask()
+        self.end(signal=9)
+        self.assertEqual((self.notes(), self.h.m.state), ((["save_unconfirmed"], False), "saving"))
+        self.answer(ok=False, code="save_timeout")
+        self.assertEqual((self.notes(), self.h.result()["reason"], self.h.m.state),
+                         ((["save_unconfirmed"], False), "crashed", "idle"))
+
+    def refuse(self):
+        """One the console refuses without sending it on: over the bound."""
+        self.h.m.save_request(self.sid, dict(self.SAVE, data={"later": "x" * (launchd.SAVE_MAX_BYTES + 1)}), self.told.append)
+        self.assertEqual(self.told[-1]["error"]["code"], "save_too_large")
+
+    def test_a_later_one_refused_is_not_saved_whenever_the_earlier_answer_comes(self):
+        # The same two requests, the first one's confirmation before the
+        # second or after it: the last one asked was refused either way.
+        for early in (True, False):
+            with self.subTest(early=early):
+                self.setUp()
+                self.ask()
+                if early:
+                    self.answer()
+                self.refuse()
+                if not early:
+                    self.answer()
+                self.end()
+                self.assertEqual(self.notes(), (["not_saved", "saved_earlier"], False))
+                self.assertEqual((self.h.result()["saves"]["asked"], len(self.h.saves)), (2, 1))
+                self.assertEqual([reply["ok"] for reply in self.told], [True, False] if early else [False, True])
+
+    def test_an_earlier_one_that_fails_late_leaves_the_refusal_of_the_last(self):
+        self.ask(); self.refuse(); self.answer(ok=False, code="no_space")
+        self.end()
+        saves = self.h.result()["saves"]
+        self.assertEqual((self.notes(), saves["notes"][0]["error"]), ((["not_saved"], False), "save_too_large"))
+
+    def test_one_refused_after_one_never_answered_is_not_saved(self):
+        self.ask(); self.answer(ok=False, code="save_timeout")
+        self.refuse()
+        self.end()
+        self.assertEqual(self.notes(), (["not_saved"], False))
+
+    def test_one_confirmed_after_one_refused_is_saved(self):
+        self.refuse()
+        self.ask(); self.answer()
+        self.end()
+        self.assertEqual((self.notes(), self.h.result()["saves"]["asked"]), ((["saved"], True), 2))
+
+    def test_one_refused_with_one_out_at_the_end_still_waits_for_what_is_out(self):
+        # The earlier write may yet be confirmed: said as earlier when it is.
+        self.ask(); self.refuse()
+        self.end(signal=9)
+        self.assertEqual((self.notes(), self.h.m.state), ((["not_saved"], False), "saving"))
+        self.answer()
+        self.assertEqual((self.notes(), self.h.m.state), ((["not_saved", "saved_earlier"], False), "idle"))
+
+    def test_one_that_could_not_be_sent_is_counted_once_and_not_waited_for(self):
+        def broken(request, respond):
+            raise RuntimeError("cannot start worker")
+        forward, self.h.m.saver = self.h.m.saver, broken
+        self.ask()
+        self.assertEqual(self.told[-1]["error"]["code"], "save_failed")
+        self.h.m.saver = forward
+        self.end()
+        saves = self.h.result()["saves"]
+        self.assertEqual((self.h.m.state, self.notes(), saves["asked"], saves["notes"][0]["error"]),
+                         ("idle", (["not_saved"], False), 1, "save_failed"))
+
+    def test_after_one_that_could_not_be_sent_the_next_is_sent_and_saved(self):
+        def broken(request, respond):
+            raise RuntimeError("cannot start worker")
+        forward, self.h.m.saver = self.h.m.saver, broken
+        self.ask()
+        self.h.m.saver = forward
+        self.ask(); self.answer()
+        self.end()
+        self.assertEqual((self.h.m.state, self.notes(), self.h.result()["saves"]["asked"]), ("idle", (["saved"], True), 2))
+
+    def test_an_answer_is_never_taken_for_another_sessions_request(self):
+        # Session one ends with a write out and its wait given up; session
+        # two refuses one of its own. The late confirmation is session
+        # one's alone.
+        self.ask()
+        self.end()
+        self.h.advance(card_link.SAVE_TIMEOUT + 6)
+        first = self.sid
+        self.sid = self.h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+        self.h.pump(); self.h.advance(0.5)
+        self.refuse()
+        self.h.saves[0][1]({"ok": True, "bytes": 9}); self.h.pump()
+        self.end()
+        self.assertNotEqual(first, self.sid)
+        self.assertEqual((self.notes(), self.h.result()["session"]), ((["not_saved"], False), self.sid))
+
+    def test_one_too_large_to_send_is_not_saved_either(self):
+        self.h.m.save_request(self.sid, {"type": "save", "schema": 1, "data": {"a": "x" * (launchd.SAVE_MAX_BYTES + 1)}},
+                              self.told.append)
+        self.assertEqual(self.told[-1]["error"]["code"], "save_too_large")
+        self.end()
+        self.assertEqual(self.notes(), (["not_saved"], False))
+
+    def test_a_request_refused_while_another_is_out_changes_nothing(self):
+        self.ask(); self.ask()
+        self.assertEqual(self.told[-1]["error"]["code"], "save_busy")
+        self.answer(index=0)
+        self.end()
+        self.assertEqual(self.notes(), (["saved"], True))
+
+    def test_a_game_that_exits_with_one_out_is_unconfirmed_until_the_answer(self):
+        self.ask()
+        self.end()
+        self.assertEqual((self.notes(), self.h.m.state), ((["save_unconfirmed"], False), "saving"))
+        self.assertEqual(self.h.shell.log[-1], "stop", "the player is not shown a result that may still change")
+        self.answer()
+        self.assertEqual((self.notes(), self.h.m.state, self.h.result()["reason"]), ((["saved"], True), "idle", "exited"))
+        self.assertEqual(self.told, [], "the game is not there to be told")
+
+    def test_a_crash_with_one_out_that_then_fails_is_not_saved_and_still_a_crash(self):
+        self.ask(); self.answer()
+        self.ask()
+        self.end(code=None, signal=11, result="signal")
+        self.assertEqual(self.notes(), (["save_unconfirmed", "saved_earlier"], False))
+        self.answer(ok=False)
+        result = self.h.result()
+        self.assertEqual((self.notes(), result["reason"], result["signal"]), ((["not_saved", "saved_earlier"], False), "crashed", 11))
+
+    def test_a_crash_with_one_out_that_is_then_written_is_saved(self):
+        self.ask()
+        self.end(code=None, signal=9, result="signal")
+        self.answer()
+        self.assertEqual((self.notes(), self.h.result()["reason"]), ((["saved"], True), "crashed"))
+
+    def test_with_no_answer_by_the_deadline_it_stays_unconfirmed(self):
+        self.ask()
+        self.end()
+        self.h.advance(card_link.SAVE_TIMEOUT + 4)
+        self.assertEqual(self.h.m.state, "saving")
+        self.h.advance(2)
+        self.assertEqual((self.notes(), self.h.m.state), ((["save_unconfirmed"], False), "idle"))
+
+    def test_an_answer_after_the_deadline_is_written_into_that_result(self):
+        self.ask()
+        self.end()
+        self.h.advance(card_link.SAVE_TIMEOUT + 6)
+        self.answer(ok=False)
+        self.assertEqual(self.notes(), (["not_saved"], False))
+        self.assertEqual(self.told, [])
+
+    def test_nor_does_it_reach_the_next_session_or_its_result(self):
+        self.ask()
+        self.end()
+        self.h.advance(card_link.SAVE_TIMEOUT + 6)
+        late = self.h.saves[-1][1]
+        again = self.h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+        self.h.pump(); self.h.advance(0.5)
+        heard = []
+        self.h.m.save_request(again, dict(self.SAVE), heard.append)
+        late({"ok": True, "bytes": 9}); self.h.pump()
+        self.assertEqual(heard, [], "the earlier session's answer is not this game's")
+        self.assertTrue(self.h.m.session["saving"])
+        self.h.saves[-1][1]({"ok": False, "error": {"code": "write_failed"}}); self.h.pump()
+        self.sid = again
+        self.end()
+        self.assertEqual((self.notes(), self.h.result()["session"]), ((["not_saved"], False), again))
+
+    def test_after_a_launcher_restart_what_was_asked_before_is_not_known(self):
+        record = json.loads(json.dumps(self.h.m.session))
+        self.h.m.asked = None
+        self.h.m.adopt(self.sid, record)
+        self.end()
+        self.assertEqual(self.notes(), (["unchecked"], False))
+
+    def test_but_a_save_confirmed_after_it_is_saved(self):
+        record = json.loads(json.dumps(self.h.m.session))
+        self.h.m.adopt(self.sid, record)
+        self.ask(); self.answer()
+        self.end()
+        self.assertEqual(self.notes(), (["saved"], True))
+
+    def test_a_game_that_never_ran_has_no_saves_to_speak_of(self):
+        h = Harness(game_card()); h.stage_ok = False
+        h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"}); h.pump(); h.advance(0.5)
+        self.assertNotIn("saves", h.result())
 
 
 class RuntimeProfileTests(unittest.TestCase):
@@ -1012,7 +1823,7 @@ class CardRecordsCliTests(unittest.TestCase):
         import contextlib, io
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = launchd.card_records(path, timeout=5)
+            code = card_link.card_records(path, timeout=5)
         return code, __import__("json").loads(out.getvalue().strip().splitlines()[-1])
 
     def test_snapshot_becomes_identity_and_state_only(self):
@@ -1039,14 +1850,19 @@ class FakeDRM:
     shell); the calls in order. As the kernel does, whoever opens the card
     while nobody is master becomes master."""
 
-    def __init__(self, mode=None, connected=True, master="shell"):
+    def __init__(self, mode=None, connected=True, master="shell", privileged=False):
         self.mode = mode or self.modeinfo(2560, 1440)
+        # Whether the caller has CAP_SYS_ADMIN: the launcher's unit has not,
+        # and the kernel answers a descriptor that is not the master
+        # differently for it (EACCES, not EINVAL).
+        self.privileged = privileged
         self.connected, self.master, self.calls, self.fail = connected, master, [], set()
         self.crtc_fb, self.next_fd, self.closed = 40, 9, []
+        self.refusal = 22                      # the errno of a call in `fail`
 
     @staticmethod
     def modeinfo(width, height):
-        return launchd.struct.pack("<IHHHHHHHHHHIII32s", 241500, width, width + 48, width + 80, width + 160, 0,
+        return struct.pack("<IHHHHHHHHHHIII32s", 241500, width, width + 48, width + 80, width + 160, 0,
                                    height, height + 3, height + 8, height + 41, 0, 60, 0x9, 0x40, f"{width}x{height}".encode())
 
     def open(self, path, flags):
@@ -1062,24 +1878,24 @@ class FakeDRM:
             self.master = None
 
     def __call__(self, fd, request, buffer=None, mutate=False):
-        name = {v: k for k, v in vars(launchd).items() if k.startswith("DRM_") and isinstance(v, int)}[request]
+        name = {v: k for k, v in vars(display_hold).items() if k.startswith("DRM_") and isinstance(v, int)}[request]
         self.calls.append(name)
         if name in self.fail:
-            raise OSError(22, "Invalid argument")
+            raise OSError(self.refusal, "refused")
         if name == "DRM_DROP_MASTER":
             if self.master != fd:
-                raise OSError(22, "Invalid argument")
+                raise OSError(22, "Invalid argument") if self.privileged else OSError(13, "Permission denied")
             self.master = None
             return 0
-        fmt = {"DRM_GETRESOURCES": launchd.DRM_RES, "DRM_GETCONNECTOR": launchd.DRM_CONNECTOR,
-               "DRM_GETENCODER": launchd.DRM_ENCODER, "DRM_GETCRTC": launchd.DRM_CRTC, "DRM_SETCRTC": launchd.DRM_CRTC,
-               "DRM_CREATE_DUMB": launchd.DRM_DUMB, "DRM_ADDFB": launchd.DRM_FB, "DRM_RMFB": "<I",
+        fmt = {"DRM_GETRESOURCES": display_hold.DRM_RES, "DRM_GETCONNECTOR": display_hold.DRM_CONNECTOR,
+               "DRM_GETENCODER": display_hold.DRM_ENCODER, "DRM_GETCRTC": display_hold.DRM_CRTC, "DRM_SETCRTC": display_hold.DRM_CRTC,
+               "DRM_CREATE_DUMB": display_hold.DRM_DUMB, "DRM_ADDFB": display_hold.DRM_FB, "DRM_RMFB": "<I",
                "DRM_DESTROY_DUMB": "<I"}[name]
-        values = list(launchd.struct.unpack(fmt, bytes(buffer)))
+        values = list(struct.unpack(fmt, bytes(buffer)))
         if name == "DRM_GETRESOURCES":
             values[6] = 1
             if values[2]:
-                launchd.ctypes.c_uint32.from_address(values[2]).value = 37
+                ctypes.c_uint32.from_address(values[2]).value = 37
         elif name == "DRM_GETCONNECTOR":
             values[7], values[11] = 31, 1 if self.connected else 2
         elif name == "DRM_GETENCODER":
@@ -1094,13 +1910,13 @@ class FakeDRM:
             values[4], values[5] = 7, values[1] * 4
         elif name == "DRM_ADDFB":
             values[0] = 50
-        buffer[:] = launchd.struct.pack(fmt, *values)
+        buffer[:] = struct.pack(fmt, *values)
         return 0
 
 
 class DisplayHoldTests(unittest.TestCase):
     def display(self, drm):
-        return launchd.DisplayHold(ioctl=drm, opener=drm.open, closer=drm.close)
+        return display_hold.DisplayHold(ioctl=drm, opener=drm.open, closer=drm.close, log=launchd.log)
 
     def test_the_mode_the_shell_shows_is_put_back_exactly_and_master_given_up(self):
         drm = FakeDRM()
@@ -1129,7 +1945,7 @@ class DisplayHoldTests(unittest.TestCase):
         self.assertIsNone(display.hold(shown))
         self.assertIsNone(drm.master)
         self.assertEqual(drm.calls[-2:], ["DRM_RMFB", "DRM_DESTROY_DUMB"], "the buffer is freed")
-        without = launchd.DisplayHold(opener=lambda path, flags: (_ for _ in ()).throw(OSError(2, "No such file")))
+        without = display_hold.DisplayHold(opener=lambda path, flags: (_ for _ in ()).throw(OSError(2, "No such file")), log=launchd.log)
         self.assertIsNone(without.current())
 
     def test_someone_else_mastering_the_display_is_left_alone(self):
@@ -1143,6 +1959,147 @@ class DisplayHoldTests(unittest.TestCase):
     def test_nothing_is_held_without_a_connected_display(self):
         self.assertIsNone(self.display(FakeDRM(connected=False)).current())
 
+    def test_any_call_refused_leaves_no_master_no_buffer_and_no_descriptor(self):
+        # Whichever call the card refuses, nothing escapes, the launcher is
+        # not left master (the game could not become it) and what was
+        # opened to hold the mode is closed again.
+        names = ["DRM_GETRESOURCES", "DRM_GETCONNECTOR", "DRM_GETENCODER", "DRM_GETCRTC", "DRM_CREATE_DUMB",
+                 "DRM_ADDFB", "DRM_SETCRTC", "DRM_DROP_MASTER", "DRM_RMFB", "DRM_DESTROY_DUMB"]
+        for name in names:
+            with self.subTest(refused=name):
+                drm = FakeDRM()
+                display = self.display(drm)
+                shown = display.current()
+                drm.master = None
+                drm.fail = {name}
+                held = display.hold(shown) if shown is not None else None
+                self.assertNotIn(drm.master, (9, 10), f"{name}: the launcher is master when the game would start")
+                display.release()
+                self.assertNotIn(drm.master, (9, 10), f"{name}: the launcher kept the display")
+                self.assertEqual((display.holder, display.fb, display.handle), (None, None, None))
+                opened = [int(call.split()[1]) for call in drm.calls if call.startswith("open ")]
+                self.assertEqual(sorted(set(opened) - set(drm.closed)), [9] if opened else [], "only the reader stays open")
+                if name in ("DRM_CREATE_DUMB", "DRM_ADDFB", "DRM_SETCRTC"):
+                    self.assertIsNone(held)
+
+    def test_mastership_that_cannot_be_given_up_is_closed_before_the_game_starts(self):
+        # The mode is set and the card then refuses to take mastership back:
+        # the game, opening the card next, could not become master. Looked
+        # at when hold() returns, which is when the game is started, not
+        # after release(), which is the end of the session.
+        for refusal in (13, 22, 5):
+            with self.subTest(errno=refusal):
+                drm = FakeDRM()
+                display = self.display(drm)
+                shown = display.current()
+                drm.master = None
+                drm.fail, drm.refusal = {"DRM_DROP_MASTER"}, refusal
+                self.assertIsNone(display.hold(shown), "nothing is promised to the game")
+                self.assertIsNone(drm.master)
+                self.assertEqual((drm.closed, display.holder, display.fb), ([10], None, None))
+                self.assertIn("DRM_SETCRTC", drm.calls)
+                display.release()
+                self.assertEqual(drm.closed, [10], "released once")
+        # The ordinary hold gives it up and keeps the holder for the buffer.
+        drm = FakeDRM()
+        display = self.display(drm)
+        shown = display.current()
+        drm.master = None
+        self.assertEqual((display.hold(shown), drm.master, drm.closed, display.holder), ("2560x1440", None, [], 10))
+
+    def test_a_reader_that_became_master_gives_it_up_or_is_closed(self):
+        # The launcher's first look at the card with nobody its master (no
+        # shell yet): opening made it master.
+        drm = FakeDRM(master=None)
+        display = self.display(drm)
+        self.assertIsNotNone(display.current())
+        self.assertEqual((drm.master, display.reader, drm.closed), (None, 9, []), "given up, and the reader kept")
+        # Refused for a reason other than "you are not the master" (which
+        # the kernel says as EINVAL or, to a process without CAP_SYS_ADMIN,
+        # as EACCES; it gives neither to a descriptor that is the master).
+        drm = FakeDRM(master=None)
+        drm.fail, drm.refusal = {"DRM_DROP_MASTER"}, 5
+        display = self.display(drm)
+        self.assertIsNone(display.current())
+        self.assertEqual((drm.master, display.reader, drm.closed), (None, None, [9]), "closed: the one way left")
+        drm.fail = set()
+        self.assertIsNotNone(display.current(), "asked again at the next launch, with a new descriptor")
+        self.assertEqual((drm.master, display.reader), (None, 10))
+        # "Not the master" (EINVAL) is the ordinary answer while the shell is: nothing to close.
+        drm = FakeDRM()
+        display = self.display(drm)
+        self.assertIsNotNone(display.current())
+        self.assertEqual((drm.master, display.reader, drm.closed, drm.calls[1]), ("shell", 9, [], "DRM_DROP_MASTER"))
+
+    def test_no_device_when_reading_or_when_holding(self):
+        def refuse(path, flags):
+            raise OSError(2, "No such file or directory")
+        absent = display_hold.DisplayHold(opener=refuse, log=launchd.log)
+        self.assertIsNone(absent.current())
+        self.assertIsNone(absent.current(), "asked again at the next launch, and still nothing kept")
+        self.assertIsNone(absent.reader)
+        absent.release()
+        # There to be read, gone when the mode is to be put back.
+        drm = FakeDRM()
+        display = self.display(drm)
+        shown = display.current()
+        display.opener = refuse
+        self.assertIsNone(display.hold(shown))
+        self.assertEqual((display.holder, drm.closed), (None, []))
+
+    def test_not_being_the_master_is_read_as_the_kernel_says_it_with_or_without_privilege(self):
+        # Linux 6.12, measured: EACCES to a process without CAP_SYS_ADMIN
+        # (the launcher's unit), EINVAL to one with it.
+        for privileged in (False, True):
+            with self.subTest(privileged=privileged):
+                drm = FakeDRM(privileged=privileged)
+                display = self.display(drm)
+                shown = display.current()
+                self.assertIsNotNone(shown, "the shell's mode is read")
+                self.assertIsNotNone(display.reader, "and the reader is kept")
+                self.assertEqual(drm.closed, [])
+                drm.master = None
+                self.assertEqual(display.hold(shown), "2560x1440")
+
+    def test_the_mode_read_is_the_one_put_back_whatever_the_display_shows_since(self):
+        drm = FakeDRM(mode=FakeDRM.modeinfo(1920, 1080))
+        display = self.display(drm)
+        first = display.current()
+        drm.mode = FakeDRM.modeinfo(1280, 720)                    # the player changed the resolution
+        second = display.current()
+        self.assertEqual((display.size(first[2]), display.size(second[2])), ("1920x1080", "1280x720"))
+        self.assertEqual(drm.calls.count("open 9"), 1, "one reader for every read")
+        drm.master = None
+        self.assertEqual(display.hold(second), "1280x720")
+        self.assertEqual(drm.mode, second[2])
+
+    def test_holding_again_frees_what_was_held_and_release_is_safe_twice(self):
+        drm = FakeDRM()
+        display = self.display(drm)
+        shown = display.current()
+        drm.master = None
+        self.assertEqual(display.hold(shown), "2560x1440")
+        self.assertEqual(display.hold(shown), "2560x1440")
+        self.assertEqual(drm.closed, [10], "the first holder went before the second was opened")
+        self.assertEqual(drm.calls.count("DRM_RMFB"), 1)
+        display.release()
+        display.release()
+        self.assertEqual((drm.closed, drm.calls.count("DRM_RMFB"), display.holder), ([10, 11], 2, None))
+
+    def test_a_close_that_fails_still_forgets_the_descriptor(self):
+        drm = FakeDRM()
+        closed = []
+        def close(fd):
+            closed.append(fd)
+            raise OSError(5, "Input/output error")
+        display = display_hold.DisplayHold(ioctl=drm, opener=drm.open, closer=close, log=launchd.log)
+        shown = display.current()
+        drm.master = None
+        display.hold(shown)
+        display.release()
+        display.release()
+        self.assertEqual((closed, display.holder, display.fb), ([10], None, None))
+
 
 class DisplayLaunchTests(unittest.TestCase):
     def launch(self, profile):
@@ -1150,7 +2107,7 @@ class DisplayLaunchTests(unittest.TestCase):
         card["info"]["profile"] = profile
         h = Harness(card)
         h.drm = FakeDRM()
-        h.m.display = launchd.DisplayHold(ioctl=h.drm, opener=h.drm.open, closer=h.drm.close)
+        h.m.display = display_hold.DisplayHold(ioctl=h.drm, opener=h.drm.open, closer=h.drm.close, log=launchd.log)
 
         def stop():
             h.shell.log.append("stop")
@@ -1160,6 +2117,34 @@ class DisplayLaunchTests(unittest.TestCase):
         reply = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})
         h.pump()
         return h, reply["session"]
+
+    def test_whoever_is_master_when_the_game_starts_is_not_the_launcher(self):
+        # Seen at the moment the unit is started, where it matters.
+        for refused in (False, True):
+            with self.subTest(drop_refused=refused):
+                card = game_card()
+                card["info"]["profile"] = launchd.GL_PROFILE
+                h = Harness(card)
+                h.drm = FakeDRM()
+                h.m.display = display_hold.DisplayHold(ioctl=h.drm, opener=h.drm.open, closer=h.drm.close, log=launchd.log)
+                at_start = []
+                start_unit = h.runner.start_unit
+
+                def start(sid, session, at_start=at_start, drm=h.drm, start_unit=start_unit):
+                    at_start.append((drm.master, session.get("display")))
+                    return start_unit(sid, session)
+                h.runner.start_unit = start
+
+                def stop(h=h, refused=refused):
+                    h.shell.log.append("stop")
+                    h.drm.master = None
+                    if refused:
+                        h.drm.fail, h.drm.refusal = {"DRM_DROP_MASTER"}, 13
+                h.shell.stop = stop
+                sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+                h.pump()
+                self.assertEqual(at_start, [(None, None if refused else "2560x1440")])
+                self.assertEqual(h.runner.started, [sid], "the game starts either way")
 
     def test_a_gl_game_finds_the_consoles_mode_and_is_told_it(self):
         h, sid = self.launch(launchd.GL_PROFILE)
@@ -1182,3 +2167,59 @@ class DisplayLaunchTests(unittest.TestCase):
         self.assertNotIn("DRM_SETCRTC", h.drm.calls)
         self.assertNotIn("display", h.m.session)
         self.assertEqual(h.runner.started, [sid])
+
+
+class UnansweredSaveTests(unittest.TestCase):
+    """What the launcher's forwarding says of a save by what happened to
+    the request: one the card service received and did not answer may
+    still be written (`save_timeout`); one that never reached it was not
+    (`save_failed`)."""
+
+    def forward(self, behave, kind="save"):
+        folder = Path(tempfile.mkdtemp(prefix="mun-fw-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        control, replies, received = folder / "c.sock", [], []
+        if behave is not None:
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(server.close)
+            server.bind(str(control))
+            server.listen(1)
+
+            def serve():
+                peer, _ = server.accept()
+                with peer:
+                    received.append(peer.recv(65536))
+                    behave(peer)
+            threading.Thread(target=serve, daemon=True).start()
+        # The wait for an answer, shortened: what is asserted is what a
+        # wait that ran out says, not how long it is.
+        with patch.object(card_link, "CARDD_CONTROL", control), patch.object(card_link, "SAVE_TIMEOUT", 0.3), \
+                patch.object(card_link, "PREPARE_TIMEOUT", 0.3):
+            card_link.stage_via_cardd({"type": kind, "payload": {"a": 1}}, replies.append)
+            deadline = time.monotonic() + 5
+            while not replies and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertEqual(len(replies), 1)
+        return replies[0], received
+
+    def test_a_save_received_and_left_unanswered_is_unanswered_not_failed(self):
+        reply, received = self.forward(lambda peer: time.sleep(1))
+        self.assertTrue(received and received[0].endswith(b"\n"))
+        self.assertEqual((reply["ok"], reply["error"]["code"]), (False, "save_timeout"))
+
+    def test_so_is_one_whose_connection_closed_without_an_answer(self):
+        reply, _ = self.forward(lambda peer: None)
+        self.assertEqual((reply["ok"], reply["error"]["code"]), (False, "save_timeout"))
+
+    def test_a_save_that_never_reached_the_service_failed(self):
+        reply, received = self.forward(None)
+        self.assertEqual((reply["ok"], reply["error"]["code"], received), (False, "save_failed", []))
+
+    def test_an_answer_is_passed_on_as_it_is(self):
+        for answer in ({"ok": True, "bytes": 9}, {"ok": False, "error": {"code": "no_space"}}):
+            reply, _ = self.forward(lambda peer, answer=answer: peer.sendall((json.dumps(answer) + "\n").encode()))
+            self.assertEqual(reply, answer)
+
+    def test_a_preparation_left_unanswered_is_still_a_failed_preparation(self):
+        reply, _ = self.forward(lambda peer: time.sleep(1), kind="stage")
+        self.assertEqual((reply["ok"], reply["error"]["code"]), (False, "prepare_failed"))

@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
 
 import cardd  # noqa: E402
+import card_wire  # noqa: E402
 from mun_card import shapetools  # noqa: E402
 from test_cardd import FakeMounter, game_info  # noqa: E402
 
@@ -113,10 +114,14 @@ class Gate:
 
     def __init__(self):
         self.reached, self.opened = threading.Event(), threading.Event()
+        # True once a held worker went on because nobody opened the gate in
+        # time: what it did after that was not what the test arranged.
+        self.expired = False
 
     def hold(self):
         self.reached.set()
-        self.opened.wait(10)
+        if not self.opened.wait(10):
+            self.expired = True
 
     def wait_reached(self, test):
         test.assertTrue(self.reached.wait(10), "the worker reached the gate")
@@ -466,6 +471,12 @@ class ShapeExportTests(unittest.TestCase):
             h.manager.device_removed("vdc")        # the copy is stuck in a read of the removed card
             self.insert(h, "vdd", "NPT-second")
             h.pump(until=lambda: "preparing" in h.shape_states("c2"))
+            # Each step named, so that a failure says which did not hold:
+            # the wait gave up, the stuck copy went on by itself, or a
+            # second copy ran.
+            self.assertIn("preparing", h.shape_states("c2"), "the new card's copy was announced in time")
+            self.assertFalse(gate.expired, "the first copy is still held by the test")
+            self.assertIsNotNone(h.manager._shape_running, "the stuck copy is still the one running")
             self.assertEqual([t.name for t in threading.enumerate() if t.name.startswith("shape-")],
                              [f"shape-{h.manager._shape_running.insertion}"], "one copy at a time")
             self.assertEqual(h.card("c2")["state"], "valid", "the new card is valid and playable meanwhile")
@@ -539,7 +550,7 @@ class ShapeExportTests(unittest.TestCase):
             view.apply(event)
         self.assertEqual(view.active()["state"], "valid")
         self.assertIsNone(view.apply({"type": "shape", "slot": "c1", "insertion": "x", "shape": {"state": "ready"}}))
-        frame = cardd.encode_frame(h.events[-1])
+        frame = card_wire.encode_frame(h.events[-1], cardd.log)
         self.assertLess(len(frame), 16 * 1024, "a Shape state change never resends the cover")
 
 
@@ -632,6 +643,25 @@ class SaveReadAndEjectTests(unittest.TestCase):
         self.h.pump(until=lambda: self.h.card()["state"] == "released")
         self.assertTrue(self.unmounted())
         self.assertEqual(len(self.releases), 1, "answered once; the card event says released")
+
+    def test_a_second_request_joins_the_wait_and_keeps_its_deadline(self):
+        self.writer.opened.set()
+        self.h.pump(until=lambda: self.saves)
+        self.assertEqual(len(self.h.timers), 1)
+        second = []
+        self.h.manager.release({"type": "release", "serial": "NPT-game"}, second.append)
+        self.assertEqual(len(self.h.timers), 1, "no later deadline for the one who asked first")
+        self.h.timers.pop()()
+        for answers in (self.releases, second):
+            self.assertEqual([r["error"]["code"] for r in answers], ["card_busy"])
+        # Asked again after that answer: a wait of its own, with its own deadline.
+        third = []
+        self.h.manager.release({"type": "release", "serial": "NPT-game"}, third.append)
+        self.assertEqual(len(self.h.timers), 1)
+        self.reader.opened.set()
+        self.h.pump(until=lambda: third)
+        self.assertEqual([r["ok"] for r in third], [True])
+        self.assertEqual((len(self.releases), len(second)), (1, 1))
 
     def test_a_failed_unmount_after_both_is_answered_once_and_the_copy_comes_back(self):
         self.h.mounter.fail_strict_unmount = True

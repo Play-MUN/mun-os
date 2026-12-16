@@ -1,3 +1,6 @@
+pragma ComponentBehavior: Bound
+// Bound: the options' delegate reads `root`, `list` and `window`, ids of this
+// file; it takes its index as a required property.
 import QtQuick
 import MUN.Shell
 
@@ -35,6 +38,9 @@ ProjectedLayer {
     layered: false
     property var content: ({ kicker: "", title: "", text: "", options: [] })
     property int selected: -1
+    // A cover to show when the content names none: the list's row in focus.
+    property string cover: ""
+    readonly property string shownCover: content.cover || cover
     property string note: ""
     property bool dressed: false
     property bool overWorld: false
@@ -110,7 +116,10 @@ ProjectedLayer {
             const at = panel.mapToItem(list, point.x, point.y)
             for (let i = 0; i < rows.count; ++i) {
                 const entry = rows.itemAt(i)
-                if (entry && !entry.head && at.y >= entry.y && at.y < entry.y + entry.height) {
+                // A heading is not an option: the same rule as the delegate's
+                // `head`, read from the model (itemAt() returns a plain Item).
+                const head = (root.options[i] || {}).kind === "head"
+                if (entry && !head && at.y >= entry.y && at.y < entry.y + entry.height) {
                     root.optionClicked(i)
                     return
                 }
@@ -156,6 +165,21 @@ ProjectedLayer {
             y: root.orbital ? 52 : 44
             width: root.width - (root.orbital ? 104 : 96)
 
+            // A game's cover (the library, docs/library.md): a file the card
+            // service exported and checked, decoded off the interface's thread
+            // at the size shown.
+            Image {
+                visible: source != ""
+                source: root.shownCover ? "file://" + root.shownCover : ""
+                width: 148
+                height: visible ? 148 : 0
+                sourceSize: Qt.size(296, 296)
+                fillMode: Image.PreserveAspectFit
+                horizontalAlignment: Image.AlignLeft
+                asynchronous: true
+                cache: true
+            }
+            Item { width: 1; height: root.shownCover ? 22 : 0 }
             Row {
                 spacing: 18
                 MarkText {

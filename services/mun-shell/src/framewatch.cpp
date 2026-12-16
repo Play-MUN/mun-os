@@ -78,6 +78,7 @@ void FrameWatch::setJudging(bool judging)
     m_judging = judging;
     m_intervals.clear();
     m_keys.clear();
+    m_shown.clear();
     emit judgingChanged();
 }
 
@@ -93,6 +94,19 @@ void FrameWatch::keyPressed()
 {
     SceneClock::instance()->demand(this, SceneClock::kBaseRate);
     m_hold.start();
+    noteKey();
+}
+
+void FrameWatch::keyObserved()
+{
+    // Nothing is asked of the screen: it runs as it does unwatched, with
+    // a log or without one.
+    m_observing = true;
+    noteKey();
+}
+
+void FrameWatch::noteKey()
+{
     const qint64 now = m_clock.elapsed();
     if (m_keyAt < 0)
         m_keyAt = now;
@@ -149,7 +163,10 @@ void FrameWatch::onFrame(qint64 now, qint64 syncNs)
         m_padAt = -1;
     }
     if (m_shownKeyNs >= 0 && syncNs >= m_shownKeyNs) {
-        log(QStringLiteral("shown %1").arg(qreal(now) - m_shownKeyNs / 1e6, 0, 'f', 1));
+        const qreal shown = qreal(now) - m_shownKeyNs / 1e6;
+        if (!m_animating)
+            m_shown.push_back(shown);
+        log(QStringLiteral("shown %1").arg(shown, 0, 'f', 1));
         if (m_shownPad >= 0)
             log(QStringLiteral("pad shown %1").arg(qreal(now - m_shownPad), 0, 'f', 1));
         m_shownKeyNs = -1;
@@ -183,10 +200,15 @@ void FrameWatch::judge()
     const qint64 now = m_clock.elapsed();
     if (m_judging && now >= m_calmUntil) {
         QString why;
-        if (m_intervals.size() >= size_t(kMinFrames) && p95 > kFrameLimitMs)
+        const qreal shown = percentile(m_shown, 0.5);
+        if (m_observing) {
+            if (!m_shown.empty() && shown > kKeyLimitMs)
+                why = QStringLiteral("key to its frame %1 ms").arg(shown, 0, 'f', 1);
+        } else if (m_intervals.size() >= size_t(kMinFrames) && p95 > kFrameLimitMs) {
             why = QStringLiteral("frames p95 %1 ms").arg(p95, 0, 'f', 1);
-        else if (!m_keys.empty() && keys > kKeyLimitMs)
+        } else if (!m_keys.empty() && keys > kKeyLimitMs) {
             why = QStringLiteral("key to frame %1 ms").arg(keys, 0, 'f', 1);
+        }
         m_strained = why.isEmpty() ? 0 : m_strained + 1;
         if (!why.isEmpty())
             log(QStringLiteral("strain %1 (%2 in a row)").arg(why).arg(m_strained));
@@ -199,6 +221,7 @@ void FrameWatch::judge()
     }
     m_intervals.clear();
     m_keys.clear();
+    m_shown.clear();
 }
 
 void FrameWatch::log(const QString &line)

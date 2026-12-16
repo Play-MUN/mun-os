@@ -6,8 +6,8 @@ MUN™ OS's own work is Copyright 2026 Iván Moreno Mendoza, who develops MUN as
 Play MUN, and is licensed under the [Apache License 2.0](../LICENSE): the
 services, the card tools, the image build configuration, the laboratory, the
 example games, the MUN Shape samples and the reef's studio, the interface
-sounds (the start-up sound among them), the tests and the documentation;
-not the MUN and Play MUN logos (below). The
+sounds, the tests and the documentation; not the MUN and Play MUN logos
+nor MUN's start-up (below). The
 licence lets anyone use, modify and redistribute it
 under its conditions; it does not transfer its ownership. Whoever
 redistributes it keeps its attribution notices, those in [NOTICE](../NOTICE)
@@ -24,8 +24,9 @@ under the same terms (section 5) and certifies with a sign-off that they may
 Each keeps its own copyright and terms:
 
 - **Typefaces.** MUN Shell compiles in Archivo (Copyright 2020 The Archivo
-  Project Authors) and Michroma (Copyright 2011 The Michroma Project
-  Authors), both under the SIL Open Font License 1.1. The font files and
+  Project Authors), Michroma (Copyright 2011 The Michroma Project
+  Authors) and Outfit (Copyright 2021 The Outfit Project Authors), all
+  under the SIL Open Font License 1.1. The font files and
   their licence texts are in `services/mun-shell/fonts/`; the image carries
   the texts in `/usr/share/doc/mun-shell/`, and every download beside it.
 - **The image's packages.** An image is composed of Debian packages, each
@@ -61,7 +62,7 @@ and fetches those sources, checked against their digests, from
 archive with its SHA-256, never in Git
 ([releasing](releasing.md#4-the-corresponding-source)).
 
-The Game Cards of a release carry MUN Collect, and that program is linked
+The cards of a release carry MUN Collect, and that program is linked
 statically with the GNU C Library (LGPL-2.1-or-later), of the same Debian
 version as the image's own `libc6`, so its source is in that same archive.
 MUN Collect's own source is in this repository (`examples/mun-collect`,
@@ -75,11 +76,22 @@ guidance on distributing derived images:
 The Apache License grants no rights to the MUN and Play MUN names or to the
 MUN and Play MUN logos (section 6); they are Iván Moreno Mendoza's, and MUN™
 is his trademark. The logos' drawings, the paths in
-`services/mun-shell/qml/Logo.js` and `services/mun-shell/src/bootintroshapes.h`
-and the start-up's images `services/mun-shell/images/boot-silhouette.png`
-and `boot-engraving.png` (the MUN logo engraved on the console), are not
-covered by the licence. Their terms are in [NAME-AND-LOGO.txt](../NAME-AND-LOGO.txt), which goes with
+`services/mun-shell/qml/Logo.js`, are not covered by the licence. Their
+terms are in [NAME-AND-LOGO.txt](../NAME-AND-LOGO.txt), which goes with
 every image and every download: official images may be redistributed
 unchanged, the logos go with MUN OS and its modified versions where their
 interface shows them, and a fork distributed to others takes its own name
 and logo; saying truthfully that a work is based on MUN OS is fine.
+
+## MUN's start-up
+
+MUN's start-up, the short intro MUN Shell plays as the console turns on, is
+not covered by the licence either: its source
+(`services/mun-shell/src/shortintro.*`, `shortintromark.h`, the logo it
+draws, and `shortintroitem.*`) and its sound. The sound is not part of this
+repository: an image carries it, as `/usr/share/mun-shell/startup.wav`,
+and an image built without it starts with no intro. Their terms are in the
+same [NAME-AND-LOGO.txt](../NAME-AND-LOGO.txt): the start-up goes with
+MUN OS and its modified versions, unmodified, where their interface shows
+it; its sound only within an official image, never on its own; and a fork
+presented as its own product replaces it.

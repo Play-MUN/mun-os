@@ -24,7 +24,7 @@ reconozca.
 
 Lo que MUN OS se compromete a proteger:
 
-- **Las Game Cards como entrada no fiable**: la validación del servicio de
+- **Las tarjetas como entrada no fiable**: la validación del servicio de
   tarjetas, las reglas del manifiesto y de las rutas, las portadas, las
   partidas y la herramienta de tarjetas que las lee (`services/mun-cardd`,
   `tools/mun-card`).
@@ -35,7 +35,7 @@ Lo que MUN OS se compromete a proteger:
 - **La separación de privilegios**: el shell sin privilegios y los pocos
   ayudantes que puede llamar (`services/mun-shell`).
 - **Las descargas**: la verificación de una versión que hace `./mun get`
-  contra su `release.json`, y cómo trata las Game Cards que ya existen
+  contra su `release.json`, y cómo trata las tarjetas que ya existen
   (`vm/bundle.py`).
 
 Fuera: la seguridad de QEMU y del propio ordenador anfitrión, el acceso de

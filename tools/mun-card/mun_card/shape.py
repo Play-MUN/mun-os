@@ -278,7 +278,11 @@ class _StrictDecoder(json.JSONDecoder):
 
         def parse_object(s_and_end, strict, scan_once, object_hook, object_pairs_hook, memo=None, *rest):
             text, start = s_and_end
-            pairs, end = json.decoder.JSONObject(s_and_end, strict, scan_once, None, list, memo)
+            # The decoder's own object parser, handed a hook that keeps the
+            # pairs. It and py_make_scanner are CPython's pure-Python decoder,
+            # which the type stubs do not describe.
+            pairs, end = json.decoder.JSONObject(  # type: ignore[attr-defined]
+                s_and_end, strict, scan_once, None, list, memo)
             seen = set()
             for key, _ in pairs:
                 if key in seen:
@@ -287,7 +291,7 @@ class _StrictDecoder(json.JSONDecoder):
             return dict(pairs), end
 
         self.parse_object = parse_object
-        self.scan_once = json.scanner.py_make_scanner(self)
+        self.scan_once = json.scanner.py_make_scanner(self)  # type: ignore[attr-defined]
 
 
 def _long_string(value, where: str = "") -> Optional[str]:
@@ -650,7 +654,8 @@ def wav_header(data: bytes) -> Dict[str, Any]:
 # ------------------------------------------------------------------ contrast
 
 def _rgb(colour: str) -> Tuple[float, float, float]:
-    return tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    red, green, blue = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    return red, green, blue
 
 
 def _linear(channel: float) -> float:
@@ -740,7 +745,12 @@ def _bar_holds(colours: Dict[str, str]) -> bool:
 def neutral_opacity() -> float:
     """MUN's own plate for dressed surfaces: its colour, plain, at the least
     opacity that keeps MUN's text and focus over any world."""
-    return minimum_opacity(NEUTRAL, "plain")
+    opacity = minimum_opacity(NEUTRAL, "plain")
+    if opacity is None:
+        # NEUTRAL is MUN's own palette, not a package's: one that no opacity
+        # can carry is a defect of this module.
+        raise ValueError("MUN's plain plate does not hold its own text")
+    return opacity
 
 
 def colour_set(palette: Optional[Dict[str, str]]) -> Dict[str, str]:
@@ -894,7 +904,8 @@ def _stat_file(package: _Scoped, reference: _Reference, stats: Dict[str, Any]) -
     return found
 
 
-def _read_file(package: _Scoped, reference: _Reference, size: int, cache: Dict[str, Any]) -> Dict[str, Any]:
+def _read_file(package: _Scoped, reference: _Reference, size: int,
+               cache: Dict[Tuple[str, str], Any]) -> Dict[str, Any]:
     """Read one named file (bounded by its limit) and check its header and
     its role's dimensions, duration and peak. Raises _Invalid."""
     kind = _ROLE_KIND[reference.role]
@@ -945,7 +956,7 @@ def _decodable(details: Dict[str, Any], reference: _Reference, motion) -> None:
                        f"({details['depth']} bits por canal: guárdala a 8 bits o más pequeña)", reference.where)
 
 
-def export_bytes(document: Dict[str, Any], insertion: str, version: str) -> bytes:
+def export_bytes(document: Dict[str, Any], insertion: str, version: Optional[str]) -> bytes:
     """The exported shape.json, byte for byte, as the card service writes
     it for an insertion of a card of `version` (services/mun-cardd/cardd.py)
     and as the shell measures it."""
@@ -1013,7 +1024,7 @@ def check_package(source, base: str = "", version: Optional[str] = None) -> Shap
     # for its sizes costs no read, which matters when the source is a card.
     files: Dict[str, Dict[str, Any]] = {}
     stats: Dict[str, Any] = {}
-    cache: Dict[str, Any] = {}
+    cache: Dict[Tuple[str, str], Any] = {}
     total = 0
     for name in FILE_BLOCKS:
         if name not in blocks:
@@ -1042,7 +1053,8 @@ def check_package(source, base: str = "", version: Optional[str] = None) -> Shap
 
     # The motion, after the v1 blocks: one aspect, dropped as a whole on any
     # defect, its images within a budget of their own.
-    moving, moving_files = None, {}
+    moving = None
+    moving_files: Dict[str, Dict[str, Any]] = {}
     if minor >= 1 and any(name in document for name in motion.BLOCKS):
         try:
             moving, moving_files, findings = motion.check(document, package, stats, cache, files)

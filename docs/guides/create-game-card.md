@@ -1,16 +1,16 @@
-# Create a Game Card
+# Create a card
 
 **English** · [Español](../es/guides/create-game-card.md)
 
-Make your own Game Card with MUN Collect, the example game: give it an
+Make your own card with MUN Collect, the example game: give it an
 identity and a cover, check it, play it in the console, save on it, eject
 it, and continue from it after the console restarts. Twenty minutes, no
 compiler required.
 
-A Game Card is an ext4 disk image here; on the console it will be a physical
-card. It carries a manifest (`mun.toml`), the game under `content/`, an
+A card is an ext4 disk image here; on MUN Dev it is written whole to a
+microSD card. It carries a manifest (`mun.toml`), the game under `content/`, an
 optional cover and a `saves/` directory the console writes the player's
-progress to. The rules are in [Game Cards](../game-cards.md) and
+progress to. The rules are in [card format](../game-cards.md) and
 [saves](../saves.md).
 
 ## Before you start
@@ -20,7 +20,7 @@ progress to. The rules are in [Game Cards](../game-cards.md) and
 - e2fsprogs 1.47 or later, which the card tool uses to write and read card
   images without mounting them: `brew install e2fsprogs` on macOS, the
   `e2fsprogs` package on Linux. Windows: use WSL 2
-  ([compatibility](../compatibility.md#making-game-cards)).
+  ([compatibility](../compatibility.md#making-cards)).
 
 ## 1. The game: an ARM64 Linux program
 
@@ -102,20 +102,20 @@ SHA-256.
 ./mun play --card mycollect
 ```
 
-The console starts in a window and the card goes in: the MUN Disk entry says
+The console starts in a window and the card goes in: the card's entry says
 "My Collect", in your accent colour. **Enter, Enter** plays. Move the square
-with the arrows and collect a disc or two, then press **S**: "GUARDADO EN LA
-GAME CARD". The console has written your progress to the card's `saves/`,
+with the arrows and collect a disc or two, then press **S**: "PARTIDA
+GUARDADA". The console has written your progress to the card's `saves/`,
 atomically, keeping the previous copy. **Esc** ends the game; **Enter** for
 OK on "Session ended".
 
 ## 6. Eject, restart, continue
 
 On the card's panel choose **Eject safely**: the console finishes with the
-card, unmounts it and the card leaves the slot ("You can remove the Game
-Card"). Then **Turn off** (Up from MUN Disk, Home's entry for the card,
-Enter, Enter): the console
-shuts down and the window closes.
+card, unmounts it and the card leaves the slot ("You can remove the
+card"). Then **Power off** on the arc at the foot of the screen, Enter,
+and Enter again on "Turn off MUN?": the console shuts down and the window
+closes.
 
 Start it again, with the card:
 
@@ -132,7 +132,7 @@ before you played: the game and its content never change, only `saves/`.
 
 ## Packaging is not porting
 
-A Game Card holds a program the console can run: an AArch64 Linux executable
+A card holds a program the console can run: an AArch64 Linux executable
 for one of the console's runtime profiles, with the libraries that profile
 provides. Putting a Windows or macOS program, or an x86_64 Linux one, on a
 card does not make it a MUN game: the card is valid, and the game fails to
@@ -149,6 +149,6 @@ console's libraries, and making it save where the console keeps saves:
   `./mun card variants`, then `./mun card create broken --variant bad-arch`.
 - Two consoles, one card: a card is only ever in one running console at a
   time; the laboratory's commands insert and remove cards from a script
-  ([laboratory](../../vm/README.md#game-cards)).
-- The contracts: [Game Cards](../game-cards.md), [saves](../saves.md),
+  ([laboratory](../../vm/README.md#cards)).
+- The contracts: [card format](../game-cards.md), [saves](../saves.md),
   [running a game](../runtime.md).

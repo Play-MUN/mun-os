@@ -105,7 +105,8 @@ function startUp(spec, { loadedAt = 1.0, systemSounds = true } = {}) {
     const time = () => ms / 1000;
     const result = { begunAt: null, sound: false, journal: [] };
     const layer = {
-        t: -1, shown: true, running: false, waiting: false, warming: false, before: true, leaving: false, late: false,
+        t: -1, shown: true, running: false, waiting: false, warming: false, leaving: false, late: false,
+        hasIntro: true,
         kWarm: constant(source, "kWarm"), kWarmLimit: constant(source, "kWarmLimit"),
         warmFrom: constant(source, "warmFrom"),
         ready_: { restart() {}, stop() {} },
@@ -295,12 +296,12 @@ function awakeChecks() {
 function i18n(spanish) {
     const source = qml("I18n.qml");
     const object = { spanish: spanish, notAvailable: spanish ? "No disponible todavía" : "Not available yet" };
-    for (const name of ["t", "serviceText", "launchError", "savesText"])
+    for (const name of ["t", "clock", "errorTexts", "errorText", "cardError", "packageError", "launchError", "sessionTitle", "sessionText", "saveNote", "savesText", "platformText"])
         object[name] = bind(object, functionText(source, name, 4));
     return object;
 }
 
-// Panels.qml's own card() and games() for a valid Game Card with a game,
+// Panels.qml's own card() and games() for a valid card with a game,
 // against a launcher that answers (idle or busy) or does not.
 function panels({ spanish = false, launcher = "idle", orbital = true }) {
     const source = qml("Panels.qml");
@@ -352,55 +353,395 @@ function panelChecks() {
     }
 
     // The shell's own refusal when the launcher is lost during a safe
-    // release (src/launchclient.cpp): its words in Spanish, its meaning in
-    // English, never Spanish words in the English interface.
+    // release (src/launchclient.cpp) is a code the interface words.
     const lost = /emit releaseFinished\(false, QStringLiteral\("([a-z_]+)"\), QStringLiteral\("([^"]+)"\)\)/
         .exec(fs.readFileSync(path.join(__dirname, "..", "src", "launchclient.cpp"), "utf8"));
     const error = { code: lost[1], message: lost[2] };
     check("English: the launcher lost during a safe release is said in English",
           /^The console lost contact with its launcher\./.test(i18n(false).launchError(error)), i18n(false).launchError(error));
-    check("Spanish: and in the shell's own words", i18n(true).launchError(error) === lost[2], i18n(true).launchError(error));
-    check("English: a refusal the interface knows keeps its text",
-          i18n(false).launchError({ code: "busy", message: "Ya hay un juego en marcha" }) === "A game is already running.");
+    check("Spanish: and in Spanish", /^La consola perdió el contacto con su lanzador\./.test(i18n(true).launchError(error)),
+          i18n(true).launchError(error));
 }
 
-// A session's result says what became of the save. The launcher words it in
-// Spanish (services/mun-launchd/launchd.py); in English the interface says
-// what it knows, and the one figure in those words, the time of the last save
-// the card holds when it left during play, must not be lost on the way.
-function savesChecks() {
-    const launcher = fs.readFileSync(path.join(__dirname, "..", "..", "mun-launchd", "launchd.py"), "utf8");
-    const lostAfter = /f"(Se perdieron los cambios de la partida [^"{]*)\{held_at\}"/.exec(launcher);
-    check("the launcher still words the lost changes with the time they date from", lostAfter !== null);
-    if (lostAfter === null)
-        return;
-    const lost = { ok: false, message: lostAfter[1] + "15:52", synced_at: null };
-    check("Spanish: the launcher's own words, with the time", i18n(true).savesText(lost) === lostAfter[1] + "15:52",
-          i18n(true).savesText(lost));
-    check("English: the changes lost after a time are said with that time",
-          i18n(false).savesText(lost) === "Progress after 15:52 was not saved on the Game Card.", i18n(false).savesText(lost));
-    const recovered = { ok: false, message: "Partida recuperada de la copia anterior\n" + lostAfter[1] + "09:05" };
-    check("English: the time is found among the launcher's other lines",
-          i18n(false).savesText(recovered) === "Progress after 09:05 was not saved on the Game Card.", i18n(false).savesText(recovered));
+// A service's error is worded from its code, in the interface's language;
+// the sentence the service sends with it is for the journal and is never
+// shown, whatever the language and whether the code is known or not.
+function errorChecks() {
+    const words = "Frase del servicio que no debe verse";
+    for (const spanish of [false, true]) {
+        const language = spanish ? "Spanish" : "English", say = i18n(spanish), column = spanish ? 1 : 0;
+        const table = say.errorTexts();
+        check(language + ": every code has a sentence of its own language, ended, and one for a game package where it has two",
+              Object.values(table).every((text) => (text.length === 2 || text.length === 4)
+                                                   && text.every((said, i) => i % 2 !== column || /[.]$/.test(said))));
+        // What holds the game is named as it is: the card only for a whole
+        // card. An entry that names the card carries what a game package of
+        // the library is told, and that names no card.
+        const card = spanish ? /tarjeta/i : /\bcard\b/i;
+        const unpaired = Object.keys(table).filter((code) => card.test(table[code][column]) && table[code].length !== 4);
+        check(language + ": every entry that names the card says what a game package is told", unpaired.length === 0, unpaired.join(", "));
+        const carded = Object.keys(table).filter((code) => table[code].length === 4 && card.test(table[code][2 + column]));
+        check(language + ": what a game package is told names no card", carded.length === 0, carded.join(", "));
+        check(language + ": a game package's refusal reads as the package's words; a whole card's as the card's",
+              say.packageError({ code: "manifest_missing", message: words }) === table.manifest_missing[2 + column]
+              && say.cardError({ code: "manifest_missing", message: words }) === table.manifest_missing[column]
+              && say.launchError({ code: "card_mismatch" }, true) === table.card_mismatch[2 + column]
+              && say.launchError({ code: "card_mismatch" }, false) === table.card_mismatch[column]
+              && say.packageError({ code: "edition_changed" }) === table.edition_changed[column]);
+        check(language + ": an unknown code of a game package reads as the game's generic line",
+              say.packageError({ code: "a_code_of_tomorrow", message: words }) === (spanish ? "El juego no se puede usar." : "The game could not be used."));
+        const removed = { reason: "card_removed", message: words, title: "Reef" };
+        check(language + ": a session of the library names no card; one of a whole card does",
+              !card.test(say.sessionText(Object.assign({ where: "console" }, removed))) && !card.test(say.sessionTitle("card_removed", true))
+              && card.test(say.sessionText(Object.assign({ where: "card" }, removed))) && card.test(say.sessionTitle("card_removed", false)),
+              say.sessionTitle("card_removed", true) + " | " + say.sessionText(Object.assign({ where: "console" }, removed)));
+        check(language + ": a known code reads as its entry, not as the service's words",
+              say.launchError({ code: "busy", message: words }) === table.busy[column]
+              && say.cardError({ code: "manifest_missing", message: words }) === table.manifest_missing[column]);
+        const generic = spanish ? ["La tarjeta no se puede usar.", "La consola no pudo hacerlo."]
+                                : ["The card could not be used.", "The console could not do that."];
+        for (const unknown of [{ code: "a_code_of_tomorrow", message: words }, { message: words }, { code: "toString", message: words },
+                               { code: "__proto__", message: words }, null, undefined])
+            check(language + ": an unknown code reads as the generic line: " + JSON.stringify(unknown),
+                  say.cardError(unknown) === generic[0] && say.launchError(unknown) === generic[1],
+                  say.cardError(unknown) + " | " + say.launchError(unknown));
+        const ended = { reason: "a_reason_of_tomorrow", message: words, title: "Reef" };
+        check(language + ": a session ended for an unknown reason: a generic line, with its title",
+              say.sessionText(ended) === "Reef · " + (spanish ? "La sesión terminó." : "The session ended."), say.sessionText(ended));
+        // A preparation the card service refused ends the session with the
+        // refusal's code: worded as that error, under the preparation's title.
+        const busy = { reason: "card_busy", message: words, title: "Reef" };
+        check(language + ": a preparation refused by the card service is worded by its code",
+              say.sessionText(busy) === "Reef · " + (spanish ? "La tarjeta sigue en uso. No la retires." : "The card is still in use. Do not remove it.")
+              && say.sessionTitle("card_busy") === (spanish ? "No se pudo preparar el juego" : "The game could not be prepared"),
+              say.sessionTitle("card_busy") + " | " + say.sessionText(busy));
+        // Why something is busy is said by what it is: only a medium that
+        // can be taken out carries the warning not to.
+        const waits = { save_pending: ["The last save is still being written. Try again in a moment.",
+                                       "La última partida aún se está guardando. Inténtalo de nuevo en un momento."],
+                        stage_pending: ["A game is still being prepared. Try again in a moment.",
+                                        "Aún se está preparando un juego. Inténtalo de nuevo en un momento."],
+                        release_pending: ["It is already being ejected.", "Ya se está retirando."],
+                        game_busy: ["The game is still in use.", "El juego sigue en uso."] };
+        for (const code of Object.keys(waits))
+            check(language + ": " + code + " has its own words and no warning about removal",
+                  say.cardError({ code: code, message: words }) === waits[code][spanish ? 1 : 0]
+                  && say.sessionText({ reason: code, title: "Reef" }) === "Reef · " + waits[code][spanish ? 1 : 0]
+                  && !/remove|retires/.test(say.cardError({ code: code })), say.cardError({ code: code }));
+        for (const reason of ["a_reason_of_tomorrow", "toString", "__proto__"])
+            check(language + ": a reason that is no code of the table keeps the plain title and line: " + reason,
+                  say.sessionTitle(reason) === (spanish ? "Sesión finalizada" : "Session finished")
+                  && say.sessionText({ reason: reason }) === (spanish ? "La sesión terminó." : "The session ended."),
+                  say.sessionTitle(reason) + " | " + say.sessionText({ reason: reason }));
+        check(language + ": a card not shown to be the session's edition is not told as a card taken out",
+              say.sessionTitle("edition_unverified") !== say.sessionTitle("card_removed")
+              && !/removed|left the slot|retiró|salió/.test(say.sessionTitle("edition_unverified") + say.sessionText({ reason: "edition_unverified" })),
+              say.sessionTitle("edition_unverified") + " | " + say.sessionText({ reason: "edition_unverified" }));
+        for (const reason of ["exited", "crashed", "failed", "card_removed", "reader_lost", "edition_unverified", "interrupted", "start_failed", "closed_by_player", "cancelled", "no_image",
+                              "entry_not_executable", "prepare_failed", "entry_not_file", "entry_too_large"]) {
+            const text = say.sessionText({ reason: reason, message: words, code: 3, signal: 9 });
+            check(language + ": a session ended as " + reason + " is worded by the interface",
+                  !text.includes(words) && text !== say.sessionText({ reason: "a_reason_of_tomorrow" }), text);
+        }
+        const pending = { ok: false, code: "cleanup_pending", message: words };
+        const explanation = spanish ? "La consola no pudo borrar los archivos temporales del último juego. Vuelve a intentarlo."
+                                    : "The console could not clear the last game’s temporary files. Try again.";
+        check(language + ": temporary files could not be released",
+              say.platformText(pending) === explanation && say.launchError(pending) === explanation);
+        check(language + ": what the platform reports is the interface's line",
+              say.platformText({ ok: false, code: "timeout", message: words }) === (spanish ? "La consola no cerró la sesión con normalidad."
+                                                                                     : "The console did not close the session normally.")
+              && say.platformText(null) === "");
+    }
+    check("the two languages differ for every code",
+          Object.values(i18n(false).errorTexts()).every((pair) => pair[0] !== pair[1]));
+}
 
-    // Every other outcome reads as before.
-    const noTime = { ok: false, message: "Los cambios de la partida de esta sesión no llegaron a la Game Card" };
-    check("English: lost without a time: the plain line",
-          i18n(false).savesText(noTime) === "The latest progress was not saved on the Game Card.", i18n(false).savesText(noTime));
-    const failed = { ok: false, message: "La última partida no se guardó: El lector no respondió a tiempo", synced_at: 1794700000 };
-    check("English: a save that failed for another reason: the plain line, no time made up",
-          i18n(false).savesText(failed) === "The latest progress was not saved on the Game Card.", i18n(false).savesText(failed));
-    const saved = { ok: true, message: "Partida guardada en la Game Card (15:52)", synced_at: 1794700000 };
-    check("English: a save that reached the card", i18n(false).savesText(saved) === "Progress saved on the Game Card.");
-    check("Spanish: a save that reached the card, in the launcher's words", i18n(true).savesText(saved) === saved.message);
-    check("no save to speak of: nothing said", i18n(false).savesText(undefined) === "" && i18n(true).savesText(null) === ""
-          && i18n(false).savesText({ ok: true, message: "", synced_at: null }) === "");
+// A session's result says what became of the save: the launcher sends notes
+// with stable codes (services/mun-launchd: launchd.py, and directory_saves.py
+// for the save directory of a session) and the interface
+// words them. The one figure, the time of the last save the card holds
+// when it left during play, comes as seconds and is shown as a clock time.
+function savesChecks() {
+    const launcher = ["launchd.py", "directory_saves.py"].map((name) =>
+        fs.readFileSync(path.join(__dirname, "..", "..", "mun-launchd", name), "utf8")).join("\n");
+    const sent = new Set(launcher.split("\n").filter((line) => /notes(\.append\(|": \[|(: List\[dict\])? = \[|, lines = \[)/.test(line)).flatMap((line) =>
+        Array.from(line.matchAll(/\{"code": (?:"([a-z_]+)"|SAVE_UNVERIFIED\["code"\])/g),
+                   (found) => found[1] || /SAVE_UNVERIFIED = \{"code": "([a-z_]+)"/.exec(launcher)[1])));
+    check("the launcher's notes are found in its source",
+          sent.size >= 13 && sent.has("lost_after") && sent.has("not_delivered") && sent.has("save_unverified")
+          && sent.has("save_unconfirmed") && sent.has("saved_earlier") && sent.has("no_save_asked"),
+          Array.from(sent).join());
+    const words = "Frase del lanzador que no debe verse";
+    // 15:52 local time on some day: the interface shows the local clock.
+    const held = new Date(2026, 11, 6, 15, 52, 0).getTime() / 1000;
+    for (const spanish of [false, true]) {
+        const language = spanish ? "Spanish" : "English", say = i18n(spanish);
+        const unknown = say.savesText({ ok: false, message: words, notes: [{ code: "a_note_of_tomorrow" }] });
+        // A game that asked for no save: the one note with nothing to say.
+        check(language + ": no save asked for: nothing is said of one",
+              say.savesText({ ok: true, message: "", where: "card", notes: [{ code: "no_save_asked" }] }) === "");
+        for (const code of sent) {
+            if (code === "no_save_asked")
+                continue;
+            const text = say.savesText({ ok: false, message: words, notes: [{ code: code, held_at: held, saved_at: held }] });
+            check(language + ": the note " + code + " has words of its own", text !== "" && text !== unknown && !text.includes(words), text);
+        }
+        // A result that does not say where names no place.
+        check(language + ": an unknown note: the plain line, never the launcher's words",
+              unknown === (spanish ? "Puede que la última partida no se haya guardado."
+                                   : "The latest progress may not have been saved."), unknown);
+        const lost = say.savesText({ ok: false, message: words, where: "card", notes: [{ code: "restored_previous" }, { code: "lost_after", held_at: held }] });
+        check(language + ": the changes lost after a time are said with that time, after the other lines",
+              lost === (spanish ? "Partida recuperada de la copia anterior.\nLos cambios posteriores a las 15:52 no se guardaron en la tarjeta."
+                                : "The save was recovered from its previous copy.\nProgress after 15:52 was not saved on the card."), lost);
+        const onConsole = say.savesText({ ok: true, where: "console", synced_at: held, notes: [{ code: "saved", saved_at: held }] });
+        check(language + ": a save of a game of the library names the console",
+              onConsole === (spanish ? "Partida guardada en la consola (15:52)." : "Progress saved on this console (15:52)."), onConsole);
+        const failed = say.savesText({ ok: false, synced_at: held, notes: [{ code: "not_saved", error: "save_timeout" }] });
+        check(language + ": a save that failed: no time made up",
+              failed === (spanish ? "La última partida no se guardó." : "The latest progress was not saved."), failed);
+        // A game's own saves: saved only when the last one asked was
+        // confirmed; an earlier one is said as earlier, with its time.
+        const out = say.savesText({ ok: false, where: "console", notes: [{ code: "save_unconfirmed" }, { code: "saved_earlier", saved_at: held }] });
+        check(language + ": a save still unanswered is unconfirmed, and the earlier one is earlier",
+              out === (spanish ? "No se pudo confirmar el último guardado en la consola.\nAntes se confirmó una partida guardada a las 15:52."
+                               : "The console could not confirm the last save on this console.\nAn earlier save was confirmed at 15:52."), out);
+        const refused = say.savesText({ ok: false, where: "card", notes: [{ code: "not_saved", error: "write_failed" }, { code: "saved_earlier", saved_at: held }] });
+        check(language + ": a last save refused is not saved, whatever was saved before",
+              refused === (spanish ? "La última partida no se guardó en la tarjeta.\nAntes se confirmó una partida guardada a las 15:52."
+                                   : "The latest progress was not saved on the card.\nAn earlier save was confirmed at 15:52."), refused);
+        // Newer progress refused while an earlier write went unanswered:
+        // the one is not saved, the other is not known. Two lines.
+        const both = say.savesText({ ok: false, where: "card", notes: [{ code: "not_saved", error: "no_space" }, { code: "earlier_unconfirmed" }] });
+        check(language + ": the last save refused and an earlier one unanswered are said apart",
+              both === (spanish ? "La última partida no se guardó en la tarjeta.\nNo se pudo confirmar un guardado anterior de esta sesión."
+                                : "The latest progress was not saved on the card.\nThe console could not confirm an earlier save of this session."), both);
+        // A result recorded by a launcher that sent no notes.
+        check(language + ": no notes, saved: the plain line",
+              say.savesText({ ok: true, message: words, synced_at: held }) === (spanish ? "Partida guardada." : "Progress saved."));
+        check(language + ": no notes, saved on the card: the plain line names it",
+              say.savesText({ ok: true, where: "card", synced_at: held }) === (spanish ? "Partida guardada en la tarjeta." : "Progress saved on the card."));
+        check(language + ": no notes, not saved: the plain line", say.savesText({ ok: false, message: words }) === unknown);
+        check(language + ": no save to speak of: nothing said", say.savesText(undefined) === "" && say.savesText(null) === ""
+              && say.savesText({ ok: true, message: "", synced_at: null }) === "" && say.savesText({ ok: true, notes: [], synced_at: null }) === "");
+    }
+}
+
+// Panels.qml's frontDisplay(): Settings' row for the front display, from
+// what its service holds (src/frontdisplay.h), against a stand-in that
+// records what the row asks for.
+function frontDisplayRow(spanish, state) {
+    const source = qml("Panels.qml");
+    const asked = [];
+    const FrontDisplay = Object.assign({ available: true, off: false, level: 12, known: true, kept: "",
+                                         turnOff() { asked.push("off"); }, choose(level) { asked.push(level); } }, state);
+    const object = { I18n: i18n(spanish), FrontDisplay: FrontDisplay };
+    for (const name of ["t", "info", "choice", "frontDisplay"])
+        object[name] = bind(object, functionText(source, name, 4));
+    return { row: object.frontDisplay(), asked: asked };
+}
+
+function frontDisplayChecks() {
+    for (const spanish of [false, true]) {
+        const language = spanish ? "Spanish" : "English";
+        let { row, asked } = frontDisplayRow(spanish, { available: false });
+        check(language + ": no display service: the row says it is not found and offers nothing",
+              row.kind === "info" && row.value === (spanish ? "No encontrada" : "Not found"), JSON.stringify(row));
+
+        ({ row, asked } = frontDisplayRow(spanish, {}));
+        check(language + ": the four choices, in order",
+              JSON.stringify(row.values) === JSON.stringify(spanish ? ["Desactivada", "Noche", "Normal", "Alta"]
+                                                                    : ["Off", "Night", "Normal", "High"]), JSON.stringify(row.values));
+        check(language + ": level 12 reads as Normal", row.index === 2, row.index);
+        row.choose(3);
+        row.choose(1);
+        row.choose(0);
+        check(language + ": High, Night and Off ask for 20, 6 and the Off", JSON.stringify(asked) === JSON.stringify([20, 6, "off"]),
+              JSON.stringify(asked));
+
+        check(language + ": the player's Off reads as Off", frontDisplayRow(spanish, { off: true, level: 20 }).row.index === 0);
+        check(language + ": a level between two reads as the nearer one (8 as Night)",
+              frontDisplayRow(spanish, { level: 8 }).row.index === 1);
+
+        const unread = frontDisplayRow(spanish, { known: false }).row;
+        check(language + ": preferences that could not be read: Off, and the note says why",
+              unread.index === 0 && (spanish ? /No se pudo leer tu elección anterior/ : /could not be read/).test(unread.note), unread.note);
+        const boot = frontDisplayRow(spanish, { kept: "this_boot" }).row.note;
+        check(language + ": a change kept until the console is turned off says so",
+              (spanish ? /dura hasta que apagues la consola/ : /lasts until the console is turned off/).test(boot), boot);
+        const lost = frontDisplayRow(spanish, { kept: "not_kept" }).row.note;
+        check(language + ": a change not kept says it may not last", (spanish ? /puede que no dure/ : /may not last/).test(lost), lost);
+        const kept = frontDisplayRow(spanish, { kept: "kept" }).row.note;
+        check(language + ": a kept change says nothing about saving", !/sav|guard/i.test(kept), kept);
+    }
+}
+
+// ---------------------------------------------------------------- one game, several copies
+
+// The keys of the games shown, from the library's rows as the service sends
+// them (services/mun-cardd/library.py: key "LOCATION/FILE"), by the games
+// screen (GamesScreen.qml's all and games) under a place's filter...
+function stageCopies(rows, place) {
+    const source = qml("stage/GamesScreen.qml");
+    const filters = [{ key: "all" }, { key: "console" }, { key: "removable" }];
+    const screen = { cardMode: "absent", fromLibrary: false, CardClient: { library: rows }, query: "",
+                     filters: filters, filterIndex: filters.findIndex((f) => f.key === place), all: null };
+    screen.root = screen;
+    for (const name of ["placeOf", "copyOrder"])
+        screen[name] = bind(screen, functionText(source, name, 4));
+    screen.all = bind(screen, handlerText(source, "readonly property var all", 4))();
+    return bind(screen, handlerText(source, "readonly property var games", 4))().map((g) => g.key);
+}
+
+// ... and by the earlier designs' panel (Panels.qml's library()).
+function panelCopies(rows) {
+    const source = qml("Panels.qml");
+    const object = { I18n: i18n(false), CardClient: { library: rows },
+                     shell: { fromLibrary: false, cardMode: "absent", selectGame() {} } };
+    for (const name of ["t", "action", "placeName", "copyOrder", "library"])
+        object[name] = bind(object, functionText(source, name, 4));
+    return object.library().options.map((option) => option.key);
+}
+
+// One edition kept more than once is one game, shown and played from one
+// copy, chosen by the rule for it: the console's before removable storage's;
+// in one place, a package named NAME.mun before one named otherwise (NAME.mundisk,
+// the earlier name, is still read); then the earlier file in the library's
+// order. A place's filter keeps that place's copy. Every case runs with the
+// rows in the service's order and reversed: the order they arrive in never
+// decides.
+function copiesChecks() {
+    const edition = "e".repeat(64);
+    const row = (key, state = "valid") => ({ key: key, location: key.split("/")[0], file: key.split("/")[1], state: state,
+                                             kind: "game", edition: edition, title: "Tower", version: "1.0",
+                                             trust: "official", cover: "" });
+    // What, the rows (a key, or a key and its state), the filter, the copy.
+    const cases = [
+        ["both names on the console: NAME.mun", ["console/tower.mun", "console/tower.mundisk"], "all", "console/tower.mun"],
+        ["the same under the console's filter", ["console/tower.mun", "console/tower.mundisk"], "console", "console/tower.mun"],
+        ["both names on removable storage: NAME.mun", ["microsd/tower.mun", "microsd/tower.mundisk"], "all", "microsd/tower.mun"],
+        ["the same under removable storage's filter", ["microsd/tower.mun", "microsd/tower.mundisk"], "removable", "microsd/tower.mun"],
+        ["two files of the earlier name in one place: the earlier file", ["console/a.mundisk", "console/b.mundisk"], "all",
+         "console/a.mundisk"],
+        ["a NAME.mun that is not valid: the copy that is", [["console/tower.mun", "invalid"], "console/tower.mundisk"], "all",
+         "console/tower.mundisk"],
+        ["the console's copy before removable storage's, whatever their names", ["console/tower.mundisk", "microsd/tower.mun"],
+         "all", "console/tower.mundisk"],
+        ["removable storage's filter keeps its own copy, NAME.mun first",
+         ["console/tower.mun", "microsd/tower.mun", "microsd/tower.mundisk"], "removable", "microsd/tower.mun"],
+    ];
+    for (const [what, keys, place, wanted] of cases) {
+        const rows = keys.map((key) => Array.isArray(key) ? row(...key) : row(key));
+        for (const order of [rows, rows.slice().reverse()]) {
+            const told = what + (order === rows ? "" : ", the rows reversed");
+            const shown = stageCopies(order, place);
+            check("games screen: " + told, JSON.stringify(shown) === JSON.stringify([wanted]), JSON.stringify(shown));
+            if (place === "all") {
+                const listed = panelCopies(order);
+                check("earlier designs: " + told, JSON.stringify(listed) === JSON.stringify([wanted]), JSON.stringify(listed));
+            }
+        }
+    }
 }
 
 startUpChecks();
 awakeChecks();
 panelChecks();
+frontDisplayChecks();
+errorChecks();
 savesChecks();
+copiesChecks();
+
+// Home's game (stage/HomeScreen.qml): the edition remembered, where it
+// saves (`where`, as the launcher said of the session). A game of the
+// library saves on the console; a whole card saves on itself. With both
+// at hand Home takes the one that saves where the game did, whatever
+// their order; with only the other, none: the player chooses in Games,
+// and Home never moves a game to another save.
+function homeChecks() {
+    const source = qml("stage/HomeScreen.qml");
+    const edition = "e".repeat(64);
+    const card = { card: true, key: "card:7", edition: edition, title: "Tower", places: ["removable"] };
+    const packaged = { key: "console/tower.mun", edition: edition, title: "Tower", places: ["console"] };
+    const renamed = { key: "removable/TOWER.mun", edition: edition, title: "Tower", places: ["removable"] };
+    const another = { key: "console/fir.mun", edition: "f".repeat(64), title: "Tower", places: ["console"] };
+    const pick = (last, all) => bind({ last: last, remembered: !!last.title, library: { all: all } },
+                                     handlerText(source, "readonly property var game", 4))();
+    const fromLibrary = { title: "Tower", edition: edition, where: "console" };
+    const fromCard = { title: "Tower", edition: edition, where: "card" };
+    for (const all of [[card, packaged], [packaged, card]]) {
+        check("Home: a game of the library is taken from the library, the card at hand too", pick(fromLibrary, all) === packaged);
+        check("Home: a whole card is taken from the card, the library's copy at hand too", pick(fromCard, all) === card);
+    }
+    check("Home: a game of the library is not taken from a whole card", pick(fromLibrary, [card]) === null);
+    check("Home: a whole card is not taken from the library", pick(fromCard, [packaged]) === null);
+    check("Home: the library's file elsewhere or renamed saves on the console all the same", pick(fromLibrary, [renamed]) === renamed);
+    // A card is remembered by its edition, not as one physical card: another
+    // card of the same edition is the same game, and its saves are its own.
+    const otherCard = { card: true, key: "card:9", edition: edition, title: "Tower", places: ["removable"] };
+    check("Home: another whole card of the same edition is taken for it", pick(fromCard, [otherCard]) === otherCard);
+    check("Home: the same title of another edition is another game", pick(fromLibrary, [another]) === null);
+    check("Home: a game remembered without its edition is asked for", pick({ title: "Tower", edition: "", where: "console" }, [card, packaged]) === null);
+    check("Home: a game remembered without its place is asked for", pick({ title: "Tower", edition: edition, where: "" }, [card, packaged]) === null);
+    check("Home: nothing remembered, nothing taken", pick({}, [card, packaged]) === null);
+}
+homeChecks();
+
+// What a session leaves for Home and for the return to a world
+// (stage/GamesScreen.qml): the place and the edition the launcher says of
+// the session, never what the console holds when its result is read. The
+// stand-ins for noteSession() hold nothing of the medium: one it read would
+// be an error. A and B are two editions of one game and version.
+function sessionChecks() {
+    const source = qml("stage/GamesScreen.qml");
+    const a = "a".repeat(64);
+    const b = "b".repeat(64);
+    const ended = (more) => Object.assign({ session: "s1", reason: "exited", title: "Tower", version: "1.0.0",
+                                            card_id: "studio.tower" }, more);
+    const note = (result, noted) => {
+        const kept = [];
+        const scope = { LaunchClient: { lastResult: result }, notedSession: "",
+                        ShellSettings: { sessionNoted: (s) => s === noted, rememberGame: (...args) => kept.push(args) } };
+        try {
+            bind(scope, functionText(source, "noteSession", 4))();
+        } catch (error) {
+            return "error: " + error.message;
+        }
+        return JSON.stringify(kept);
+    };
+    const kept = (edition, where) => JSON.stringify([["Tower", "1.0.0", edition, where, "s1"]]);
+    let told = note(ended({ where: "console", edition: a }));
+    check("noteSession: a game of the library is kept as the launcher says: the console, its edition", told === kept(a, "console"), told);
+    told = note(ended({ where: "card", edition: b }));
+    check("noteSession: a whole card is kept as the launcher says: the card, its edition", told === kept(b, "card"), told);
+    told = note(ended({ edition: a }));
+    check("noteSession: a result that does not say where keeps the title and no edition", told === kept("", ""), told);
+    told = note(ended({ where: "elsewhere", edition: a }));
+    check("noteSession: a place it does not know is no place", told === kept("", ""), told);
+    told = note(ended({ where: "card", edition: a }), "s1");
+    check("noteSession: a session already noted, by this shell or one before, is not kept again", told === "[]", told);
+    told = note(ended({ reason: "card_removed", where: "card", edition: a }));
+    check("noteSession: a session that may never have started is not kept", told === "[]", told);
+
+    const back = (result, held) => {
+        const scope = { LaunchClient: { lastResult: result, hasUnacknowledgedResult: true }, returnedSession: "",
+                        cardMode: "valid", cardIsGame: true, cardWorld: false,
+                        CardClient: { info: { id: held.id, version: held.version }, card: { edition: held.edition } } };
+        bind(scope, functionText(source, "returnToWorld", 4))();
+        return scope.cardWorld;
+    };
+    const cardA = { id: "studio.tower", version: "1.0.0", edition: a };
+    check("returnToWorld: back from a whole card, that card held: its world", back(ended({ where: "card", edition: a }), cardA) === true);
+    check("returnToWorld: back from the library, a whole card of the same edition held: not its world",
+          back(ended({ where: "console", edition: a }), cardA) === false);
+    check("returnToWorld: back from a whole card, another edition of its version held: not its world",
+          back(ended({ where: "card", edition: b }), cardA) === false);
+    check("returnToWorld: a result that does not say its edition: no world is taken for it",
+          back(ended({ where: "card" }), cardA) === false);
+    check("returnToWorld: a result that does not say where: no world", back(ended({ edition: a }), cardA) === false);
+}
+sessionChecks();
 
 console.log("interface logic: " + passed + " passed, " + failed + " failed");
 process.exit(failed === 0 ? 0 : 1);

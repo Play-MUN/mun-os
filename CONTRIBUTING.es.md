@@ -57,7 +57,7 @@ Tres que necesitamos hoy:
    se ha probado fuera de la CI. Cuenta lo que viste en cada paso con la
    plantilla de informe de errores; un informe de que funciona cuenta tanto
    como uno de que no.
-2. **Lleva un juego de código abierto a un MUN Disk.** Sigue
+2. **Lleva un juego de código abierto a MUN.** Sigue
    [traer un juego a MUN](docs/es/guides/port-a-game.md) con un juego SDL u
    OpenGL que puedas redistribuir, y convierte en una corrección cada paso
    que la guía no explicaba. MUN Collect es, por ahora, el único juego de
@@ -115,11 +115,37 @@ comprobaciones ejecutaste y cuáles no pudiste.
 si está instalado en el checkout (`lefthook install`); `lefthook-local.yml`
 está ignorado y puede ampliarlo en tu copia.
 
+### Revisar un cambio de Python
+
+Desde la raíz, prepara el entorno una vez con Python 3.12. Solo la
+instalación descarga paquetes. La consola y `make check` siguen sin
+necesitar estas herramientas.
+
+```sh
+python3.12 -m venv .local/quality
+. .local/quality/bin/activate
+python3 -m pip install --require-hashes --only-binary=:all: -r scripts/quality-requirements.txt
+make quality
+```
+
+En otra terminal, activa el entorno y ejecuta `make quality`. Ruff busca
+errores frecuentes en el código y las pruebas. mypy comprueba el lanzador,
+el servicio de tarjetas con su biblioteca y la detección de exFAT, los
+módulos de la herramienta de tarjetas que ese servicio ejecuta en la consola
+y los servicios de Bluetooth, red y restablecimiento. Sus opciones están en
+`mypy.ini`. El Makefile enumera los módulos donde se exige tipado estricto y
+los archivos donde se comprueba el formato.
+
+Cuando una llamada tiene varios valores del mismo tipo, nómbralos en la
+llamada. Agrupa los que comparten una responsabilidad. Por ejemplo,
+`SaveDirectory` identifica la carpeta de la sesión y su propietario.
+El reloj que mide el tiempo de espera se configura aparte.
+
 ## Cambios
 
 - Cada cambio, con un solo propósito, y sin romper el camino de juego
   (insertar, jugar, guardar, retirar, continuar).
-- **No rompas nunca las Game Cards existentes, sus partidas ni los juegos que
+- **No rompas nunca las tarjetas existentes, sus partidas ni los juegos que
   llevan.** Un nombre o un comportamiento del que dependen tarjetas, partidas
   o juegos solo cambia con una versión nueva de su contrato, respetando la
   anterior.

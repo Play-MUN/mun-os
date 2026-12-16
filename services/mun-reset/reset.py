@@ -56,6 +56,16 @@ PLAN: Tuple[Tuple[str, str], ...] = (
     ("var/lib/mun-shell/settings.ini.*", "file"),
     # The shell's font cache; fontconfig makes it again.
     ("var/cache/mun-shell", "contents"),
+    # The Wi-Fi networks the player chose, their passphrases, and Wi-Fi off
+    # if it was turned off (services/mun-network): Wi-Fi is on again and
+    # knows no network.
+    ("var/lib/mun-wifi", "contents"),
+    # The player's leave for the console to connect at all (services/
+    # mun-network): the console is offline again until it is given anew.
+    ("var/lib/mun-internet", "contents"),
+    # The controllers paired over Bluetooth (BlueZ, services/mun-bluetooth):
+    # each has to be paired again.
+    ("var/lib/bluetooth", "contents"),
     # The system's history: which cards and games were used, errors.
     ("var/log/journal", "contents"),
     # The record of boots and sessions.

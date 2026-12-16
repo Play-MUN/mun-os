@@ -17,6 +17,8 @@ sys.path.insert(0, str(ROOT / "services" / "mun-cardd"))
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
 
 import cardd  # noqa: E402
+import card_saves  # noqa: E402
+import card_wire  # noqa: E402
 from test_cardd import FakeMounter, Harness, RealDirMounter, game_info  # noqa: E402
 
 DEEP = b"[" * 70000                      # valid JSON so far, nested deeper than any parser goes
@@ -51,7 +53,7 @@ class HostileSaveFileTests(unittest.TestCase):
         target = self.tmp / "work" / "save.json"
         if target.exists():
             target.unlink()
-        return cardd._copy_save_out(self.tmp, info or game_info(), target), target
+        return card_saves._copy_save_out(self.tmp, info or game_info(), target, log=cardd.log), target
 
     def test_a_deeply_nested_save_is_handed_to_a_single_object_game_as_any_damaged_file(self):
         (self.game_dir / "save.json").write_bytes(DEEP)
@@ -101,7 +103,7 @@ class HostileSaveFileTests(unittest.TestCase):
         info = game_info()
         card = cardd.Card(slot="c1", device="vdc", serial="NPT-game", state="valid", active=True, info=info, mount=str(self.tmp))
         mounter = FakeMounter()
-        outcome = cardd._write_save(mounter, card, info, GOOD, 0, lambda: 0)
+        outcome = card_saves._write_save(mounter, card, info, GOOD, 0, lambda: 0, log=cardd.log)
         self.assertTrue(outcome["ok"], outcome)
         names = sorted(p.name for p in self.game_dir.iterdir())
         aside = [n for n in names if n.startswith("save.json.damaged-")]
@@ -143,7 +145,7 @@ class StagedCopyTests(unittest.TestCase):
         self.victim = self.tmp / "victim"; self.victim.write_bytes(b"a file the service must not touch")
 
     def copy(self):
-        return cardd._copy_save_out(self.tmp, game_info(), self.work / "save.json")
+        return card_saves._copy_save_out(self.tmp, game_info(), self.work / "save.json", log=cardd.log)
 
     def assert_copied(self):
         import os, stat
@@ -223,7 +225,7 @@ class SaveSizeTests(unittest.TestCase):
     def next_launch(self):
         """What the next launch hands the game as its save file."""
         work = Path(tempfile.mkdtemp(dir=self.tmp))
-        out = cardd._copy_save_out(self.tmp / "c1", game_info(), work / "save.json")
+        out = card_saves._copy_save_out(self.tmp / "c1", game_info(), work / "save.json", log=cardd.log)
         return out, (work / "save.json").read_bytes() if out.get("copied") else None
 
     def names(self):
@@ -328,7 +330,7 @@ class SaveSizeTests(unittest.TestCase):
         request = {"type": "save", "slot": "c1", "insertion": self.card["insertion"], "serial": "NPT-game",
                    "version": "0.1.0", "game": "mun.collect", "session": "s1", "schema": 1, "payload": self.LARGEST}
         line = (json.dumps(request) + "\n").encode("utf-8")
-        control = cardd.ControlServer(self.tmp / "unused.sock", self.h.manager)
+        control = card_wire.ControlServer(self.tmp / "unused.sock", self.h.manager, log=cardd.log)
         ours, theirs = socket.socketpair()
         self.addCleanup(ours.close); self.addCleanup(theirs.close)
         for sock in (ours, theirs):

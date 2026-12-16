@@ -12,16 +12,41 @@ check it. [CONTRIBUTING](../CONTRIBUTING.md) says how changes are proposed;
 | --- | --- | --- |
 | What a panel or dialog says, its options, the menus | `services/mun-shell/qml/Panels.qml` (texts and options), `qml/Main.qml` (navigation, keys, dialogs), `qml/I18n.qml` (the two languages) | the image build, which runs the shell's behaviour regressions; screenshots in a laboratory console |
 | A setting | `services/mun-shell/src/shellsettings.*` (values, file), `qml/Panels.qml` (its section), the settings table in the [shell's README](../services/mun-shell/README.md#settings) | the `settings` and `home` behaviour cases |
-| What Home draws (the network of light, the objects, the start-up) | `services/mun-shell/src/` (`backdrop.*`, `heroicon.*`, `bootintro.*`) | behaviour regressions; frames and timings in a laboratory console |
-| The Game Card format, `mun-card` | `tools/mun-card/mun_card/`, [Game Cards](game-cards.md) | `tests/test_card.py` |
-| Reading cards, saves | `services/mun-cardd/cardd.py`, [saves](saves.md) | `tests/test_cardd.py`, `tests/test_directory_saves.py` |
-| Starting and ending a game | `services/mun-launchd/launchd.py`, [runtime](runtime.md) | `tests/test_launchd.py`, `tests/test_launch_cleanup.py` |
+| What Home draws (the network of light, the objects, the start-up) | `services/mun-shell/src/` (`backdrop.*`, `heroicon.*`, `shortintro.*`) | behaviour regressions; frames and timings in a laboratory console |
+| The experimental interface | `services/mun-shell/qml/stage/` and [its walkthrough](#experimental-interface) | `make shell-check` in the shell build environment, case `stage` |
+| The card format, `mun-card` | `tools/mun-card/mun_card/`, [card format](game-cards.md) | `tests/test_card.py` |
+| Reading cards and packages | `services/mun-cardd/` with `cardd.py` (mounts), `card_saves.py` (the files of a save), `card_wire.py` (its two sockets), `exfat.py` (detection) and `library.py` (editions) | `tests/test_cardd.py`, `tests/test_cardd_library.py`, `tests/test_frame_limits.py` |
+| Starting and ending a game | `services/mun-launchd/launchd.py`, with `card_link.py` (its requests to the card service), `display_hold.py` (the display's mode from the shell to a game), `preflight.py` (what refuses a launch before the dashboard stops), `launch_record.py` (the stages of each launch, kept through a loss of power) and `system_button.py` (the button that cancels a launch or closes a game), [runtime](runtime.md) | `tests/test_launchd.py`, `tests/test_launch_record.py`, `tests/test_first_image.py`, `tests/test_preflight.py`, `tests/test_system_button.py`, `tests/test_launchd_loop.py`, `tests/test_launch_cleanup.py` |
+| Saving a game | `services/mun-launchd/` with `save_gate.py` (game connections), `directory_saves.py` (the save directory of a session), `save_units.py` (what a saved file may be) and `launch_frames.py` (message limits), [saves](saves.md) | `tests/test_save_gate.py`, `tests/test_directory_saves.py`, `tests/test_launchd_input.py` |
 | MUN Shape | [MUN Shape](shape.md), `tools/mun-card/mun_card/shape*.py`, `services/mun-shell/src/shape*`, `examples/shape/` | `tests/test_shape.py`, `tests/test_cardd_shape.py`, the `world` and `memory` behaviour cases |
 | Resetting the console | `services/mun-reset/` | `tests/test_reset.py` |
+| Joining a network | `services/mun-network/network.py`, the shell's `src/networkcontrol.*` | `tests/test_network.py` |
+| Pairing and connecting controllers | `services/mun-bluetooth/` with `bluetooth.py` (what Settings asks for) and `links.py` (the link policy at boot), the shell's `src/bluetoothcontrol.*` and `qml/stage/Pairing.qml` | `tests/test_bluetooth.py`, `tests/test_bluetooth_links.py`, the `stage-pairing` scenes of `services/mun-shell/tests/behaviour.py` |
 | What the image contains | `os/mkosi/` (packages, files, profiles), `os/inputs.json` (pinned inputs) | `tests/test_os.py`, `tests/test_deploy.py`, then `./mun dev build` |
 | The laboratory (`./mun dev`, `./mun vm`) | `vm/`, `mun` | `tests/test_vm.py`, `tests/test_mundev.py` |
 | The example games | `examples/` | their own tests (`examples/mun-collect/tests`), a card made with `mun-card` |
 | Documentation and its translations | `docs/`, `docs/es/`, the `*.es.md` beside an original, `docs/translations.json` | `make check` |
+
+## Experimental interface
+
+On this branch the shell starts the stage, the interface in
+`services/mun-shell/qml/stage/`. `MUN_SHELL_DESIGN=orbital` brings back the
+interface before it. The published dev.5 release does not include the
+stage. In the shell build environment, `make shell-check` runs the `stage`
+case with the compiled shell and simulated services. Use a guest with live
+services to check the full journey.
+
+For a first package, follow [Try MUN Collect](library.md#try-mun-collect).
+A copy in `MUN/` on an exFAT microSD saves progress on the console.
+A whole card keeps its own save. If the same edition is in the
+console library and on the microSD, choose **Removable** to test the
+microSD copy.
+
+In Games, select the second cover. A opens the game's world and Play starts
+a session. Leaving the game returns to that world. B should bring focus
+back to the same cover. If changing the safe area moves the landscape,
+check `Stage.qml`. If focus moves to another game, start with
+`GamesScreen.qml`. See [the stage design](../services/mun-shell/README.md#the-stage).
 
 ## The checks
 

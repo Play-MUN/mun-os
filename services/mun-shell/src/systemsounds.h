@@ -5,9 +5,12 @@
 // connected or disconnected) and the start-up ("startup", qml/BootLayer.qml,
 // which draws in step with it: started() says when its first samples went to
 // the device, heard() how much of it has been heard, the samples written
-// less what the device still holds). They are compiled in (sounds/*.wav:
-// PCM, 16-bit, 48 kHz, stereo), the menus' and the events' mixed at 3/4 of
-// their level and the start-up at its own, and played through ALSA's default
+// less what the device still holds). They are PCM, 16-bit, 48 kHz, stereo:
+// the menus' and the events' compiled in (sounds/*.wav), mixed at 3/4 of
+// their level; the start-up's read from a file the image carries (it is not
+// part of MUN OS's source: NAME-AND-LOGO.txt), MUN_SHELL_STARTUP_SOUND or
+// /usr/share/mun-shell/startup.wav, at its own level, and without it there
+// is no start-up sound (has()); all played through ALSA's default
 // device, the one the games use, which converts them if the device runs at
 // another rate or format; the shell has it only while it runs, and the
 // launcher stops the shell before a game starts.
@@ -48,7 +51,8 @@
 // or going back, and able to say what it holds).
 //
 // Where the sound card comes up after the shell starts (a board's audio
-// DSP), expectDevice() says one is coming: until then a device that is not
+// DSP), or for a moment after a change of the display's mode (the link
+// retrains and the device fails once), expectDevice() says one is coming: until then a device that is not
 // there is tried every kExpectRetry instead of kRetry, those attempts stay
 // out of the journal (ALSA's own messages included; the kinds of failure
 // are said once each), and openAfter() may name a file whose existence says
@@ -121,6 +125,11 @@ class SystemSounds : public QObject {
     QML_SINGLETON
     // Milliseconds between a sample's write and its being heard.
     Q_PROPERTY(int latency READ latency CONSTANT)
+    // The format the console's own sounds are mixed and played in (kRate,
+    // kChannels), which Settings › Sound › Format shows. A game plays in the
+    // format it chooses.
+    Q_PROPERTY(int rate READ rate CONSTANT)
+    Q_PROPERTY(int channels READ channels CONSTANT)
     // Whether the menus play the game's sounds when it has some (the
     // player's "Game sounds on the menus" and MUN Shape in its full mode).
     Q_PROPERTY(bool gameSounds READ gameSounds WRITE setGameSounds NOTIFY gameSoundsChanged)
@@ -146,6 +155,11 @@ public:
     Q_INVOKABLE void play(const QString &name);
     // Fades out the named sound wherever it is playing.
     Q_INVOKABLE void stop(const QString &name);
+    // Fades out everything playing over `fade`, as the shell is asked to
+    // stop (a game is starting): a sound cut off mid-way clicks. Returns how
+    // long the caller should wait for the fade to have been heard (the fade
+    // and what the device buffers ahead), or zero when nothing is playing.
+    std::chrono::milliseconds fadeAll(std::chrono::milliseconds fade);
     // The game's sounds: name -> file of the card service's export ("move",
     // "enter", "back", optionally "insert"). An empty map, or a set with any
     // file out of the format or its duration, leaves MUN's.
@@ -160,6 +174,9 @@ public:
     // playing (not yet started, played out, or dropped). A device that stalls
     // leaves it where it was until it plays again or the sound is dropped.
     Q_INVOKABLE double heard(const QString &name) const;
+    // Whether a sound of that name is there to be played (the start-up's
+    // may not be: the image carries it, or not).
+    Q_INVOKABLE bool has(const QString &name) const;
     // Seconds the device has been open and fed without a break; below zero
     // while it is closed.
     // Seconds the device has been playing well (see above); below zero when
@@ -181,6 +198,8 @@ public:
     // system says the device is ready). Empty: no such wait.
     void openAfter(const QString &path);
     int latency() const { return int(kLatencyMicroseconds / 1000); }
+    int rate() const { return kRate; }
+    int channels() const { return kChannels; }
     bool gameSounds() const { return m_gameSounds; }
     void setGameSounds(bool on);
     QStringList gameSet() const;
@@ -212,6 +231,7 @@ private:
         SoundPtr sound;  // held while it plays, whatever set replaces it
         size_t sample;   // next sample to mix
         size_t fade;     // frames left of a fade-out; 0 while not fading
+        size_t fadeLength = kFadeFrames;  // the fade-out's whole length, in frames
     };
 
     // What ALSA may buffer ahead: short enough that a sound follows its key.
@@ -229,6 +249,7 @@ private:
 
     static SoundPtr parse(const QByteArray &wav, const QString &name, int gain, double maxSeconds);
     void load(const QString &name, int gain);
+    void loadFile(const QString &name, const QString &path, int gain, qint64 maxBytes);
     void queue(const SoundPtr &sound);
     void run();
 
@@ -247,6 +268,8 @@ private:
     std::condition_variable m_wake;
     std::deque<SoundPtr> m_requests;  // guarded by m_mutex
     std::deque<SoundPtr> m_stops;     // guarded by m_mutex
+    size_t m_fadeAll = 0;             // guarded by m_mutex: a fadeAll() to apply, in frames
+    bool m_sounding = false;          // guarded by m_mutex: the worker mixes at least one sound
     bool m_stop = false;              // guarded by m_mutex
     bool m_awake = false;             // the GUI thread's copy
     bool m_keepOpen = false;          // guarded by m_mutex: the worker's

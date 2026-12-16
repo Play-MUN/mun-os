@@ -23,11 +23,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gitenv  # noqa: E402
 
 from mun_card import shapeexport  # noqa: E402
 from mun_card.errors import CardError  # noqa: E402
 
-HAVE_GIT = shutil.which("git") is not None
 
 
 def git(repo, *args):
@@ -35,19 +36,14 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout
 
 
-@unittest.skipUnless(HAVE_GIT, "Git is not installed")
+@gitenv.needs_git
 class ExportTests(unittest.TestCase):
     def setUp(self):
-        # Git runs hooks with the repository being committed in the
-        # environment (GIT_DIR, GIT_INDEX_FILE, ...), and the pre-commit
-        # hook runs these tests: the repositories they make must not inherit
-        # it (tests/test_hook_safety.py).
-        environment = patch.dict(os.environ, {key: value for key, value in os.environ.items()
-                                              if not key.startswith("GIT_")}, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
         self.tmp = Path(tempfile.mkdtemp(prefix="shape-export-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        # The repositories these tests make run none of the contributor's Git
+        # nor the hook's GIT_DIR (tests/gitenv.py, tests/test_hook_safety.py).
+        gitenv.isolate(self, self.tmp)
         self.repo = self.tmp / "repo"
         shutil.copytree(ROOT / "examples" / "shape" / "sea", self.repo / "shapes" / "sea")
         (self.repo / "studio").mkdir()
@@ -424,7 +420,13 @@ class ExportTests(unittest.TestCase):
 
     def test_the_reef_example_and_its_studio_are_tracked_whole(self):
         # What the export of the official example takes from this repository.
-        tracked = git(ROOT, "ls-files", "examples/shape/reef", "examples/shape/reef-studio").split()
+        # In a checkout, what Git tracks; an exported tree has no
+        # repository to ask and holds exactly what was tracked.
+        if (ROOT / ".git").exists():
+            tracked = git(ROOT, "ls-files", "examples/shape/reef", "examples/shape/reef-studio").split()
+        else:
+            tracked = [path.relative_to(ROOT).as_posix() for name in ("reef", "reef-studio")
+                       for path in (ROOT / "examples" / "shape" / name).rglob("*") if path.is_file()]
         self.assertIn("examples/shape/reef/shape.json", tracked)
         self.assertIn("examples/shape/reef-studio/sea.js", tracked)
         self.assertFalse(any("/render/" in path or "node_modules" in path for path in tracked))

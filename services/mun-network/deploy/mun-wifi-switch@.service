@@ -1,0 +1,13 @@
+# Wi-Fi on or off, as the player chose it in Settings › Network: keeps the
+# choice in /var/lib/mun-wifi and starts or stops mun-wifi.service. Started
+# by `mun-network wifi on|off`, which runs inside the shell's sandbox and so
+# cannot write the choice itself.
+[Unit]
+Description=MUN OS Wi-Fi %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/mun-network switch %i
+StateDirectory=mun-wifi
+StateDirectoryMode=0700
+UMask=0077

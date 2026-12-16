@@ -2,18 +2,17 @@
 
 [English](../../guides/see-shape-in-action.md) · **Español**
 
-Cómo se organiza una Game Card que lleva MUN Shape, sea cual sea el juego, y
+Cómo se organiza una tarjeta que lleva MUN Shape, sea cual sea el juego, y
 cómo ver a una consola tomar la identidad de ese juego: arrancar una consola
-sin tarjeta, meter la tarjeta, jugar, volver, retirarla y apagar. Para hacer
+sin tarjeta, meter la tarjeta, abrir su prepantalla, jugar, volver,
+retirarla y apagar. Para hacer
 un paquete propio, sigue [vestir la consola con tu juego](shape-your-game.md);
 las reglas están en [MUN Shape](../../shape.md), en inglés.
 
-| MUN Collect, sin paquete | La misma tarjeta con el ejemplo `sea` |
-| --- | --- |
-| ![La pantalla principal con la Game Card de MUN Collect, con el aspecto propio de MUN](../../images/home-collect.es.jpg) | ![La misma pantalla con MUN Collect llevando el ejemplo sea: un mundo bajo el agua, los menús con sus colores y el objeto de la tarjeta mostrando el mar](../../images/home-sea.es.jpg) |
+![La prepantalla de MUN Collect vestida con el ejemplo sea: un mundo bajo el agua detrás de la hora, el título del juego y su fila](../../images/opening.es.jpg)
 
-Esta guía cita los menús de la consola en español; arranca en inglés y se
-cambia en *Settings* › *Language and time* › *Language*
+Esta guía cita los menús de la consola en español; la consola pide su idioma
+la primera vez y se cambia después en *Configuración* › *Idioma y hora*
 ([glosario](../glossary.md#las-palabras-de-la-consola)).
 
 ## Qué lleva una tarjeta vestida
@@ -35,8 +34,8 @@ content/
   README.txt, assets/ …   los archivos del propio juego
   mun-shape/              MUN Shape: lo que la consola lee para vestirse
     shape.json            formato "mun-shape/1": paleta, tarjeta, mundo, superficies, transición, sonidos
-    card/window.png       la pantalla del objeto de la tarjeta
-    world/backdrop.png    el mundo detrás de la pantalla principal…
+    card/window.png       la ventana de la tarjeta
+    world/backdrop.png    el mundo detrás de la prepantalla…
     world/…               … sus capas, sprites y texturas de luz
     sfx/move.wav          los sonidos de los menús…
     sfx/enter.wav
@@ -80,13 +79,13 @@ muestran MUN Shape. Mira lo que tienes:
 ./mun dev list        # cada build e invitado: "shape mun-shape/1" o "shape not recorded"
 ```
 
-La v0.1.0-dev.5, y una build de este código, dicen además que su shell
+La v0.1.0-dev.5 y posteriores, y una build de este código, dicen además que su shell
 reproduce el borrador del movimiento de Shape (`shape mun-shape/1 with
 motion (draft 1)`); las versiones preliminares hasta la v0.1.0-dev.4 no
 reproducen ninguno y muestran un paquete con movimiento con su aspecto v1
 ([MUN Shape motion](../../shape-motion.md#trying-it), en inglés).
 
-Si ninguna lo registra, descarga la v0.1.0-dev.5
+Si ninguna lo registra, descarga la v0.1.0-dev.6
 ([primeros pasos](../getting-started.md#3-la-imagen)) o construye una con
 `./mun dev build`
 ([construir la imagen tú mismo](../getting-started.md#construir-la-imagen-tú-mismo)).
@@ -103,38 +102,38 @@ Si ninguna lo registra, descarga la v0.1.0-dev.5
    muestra MUN Shape, crea un invitado nuevo: `./mun play --guest NAME` (y el
    mismo nombre en las órdenes de abajo).
 
-2. **Mete la tarjeta** cuando se vea la pantalla principal, desde otro
-   terminal:
+2. **Mete la tarjeta** cuando se vea Inicio, desde otro terminal:
 
    ```sh
    ./mun dev vm play card-attach mygame       # .local/gamecards/mygame.img
    ```
 
-   La tarjeta se lee, el objeto de la tarjeta toma la ventana del paquete, la
-   transición trae la identidad desde el objeto hacia fuera y el aviso suena
-   una vez. `./mun play --card mygame`, en cambio, mete la tarjeta al arrancar
-   la consola: la consola la encuentra ahí y se viste enseguida, sin llegada
-   ni aviso, como una consola que se enciende con su tarjeta dentro.
+   La tarjeta se lee y **Juegos** la muestra. Una tarjeta en la ranura no
+   viste la consola por sí sola: su identidad entra cuando se entra en su
+   juego. `./mun play --card mygame`, en cambio, mete la tarjeta al arrancar
+   la consola.
 
-3. **Jugar** (*MUN Disk* › *Jugar*; MUN Disk es la entrada de la tarjeta en la
-   pantalla principal). El juego arranca enseguida; nada espera
-   a una animación.
+3. **Abre su prepantalla** (elígelo en *Juegos*). El juego tiene la
+   pantalla: su mundo entra con la transición del paquete, y su fila queda
+   abajo (*Jugar*, las opciones que declare el juego, *Retirar con
+   seguridad*).
 
-4. **Volver.** Cuando el juego termina, la identidad ya está puesta: un
-   fundido breve, sin llegada ni aviso, incluso bajo el diálogo *Sesión
-   terminada*.
+4. **Jugar** (*Jugar* en su fila). El juego arranca enseguida; nada espera a
+   una animación.
 
-5. **Retirar con seguridad** (*MUN Disk* › *Retirar con seguridad*). La
-   identidad se queda hasta que la consola ha liberado la tarjeta; después se
-   va con su transición de salida y aparece «Puedes retirar la Game Card»;
-   entonces la ventana saca la tarjeta, como lo haría una mano, y la ranura
-   queda vacía. Para sacar la tarjeta sin retirarla con seguridad:
+5. **Volver.** Cuando el juego termina, el mundo ya está puesto: un fundido
+   breve, sin llegada, incluso bajo el diálogo *Sesión terminada*.
+
+6. **Retirar con seguridad** (*Retirar con seguridad* en su fila). El mundo
+   se va con su transición de salida cuando la consola ha liberado la
+   tarjeta; entonces la ventana saca la tarjeta, como lo haría una mano, y la
+   ranura queda vacía. Para sacar la tarjeta sin retirarla con seguridad:
    `./mun dev vm play card-detach mygame --abrupt` (la ranura virtual lo
    indica unos segundos después).
 
-6. **Apagar** (*Apagar* › *Apagar*).
+7. **Apagar** (*Apagar* en el arco).
 
-Por el camino, prueba *Configuración* › *Apariencia y accesibilidad*:
+Por el camino, prueba *Configuración* › *Apariencia*:
 *MUN Shape* (Completo, Solo colores, Desactivado) y *Reducir movimiento*
 (todas las transiciones son fundidos y el mundo se queda quieto); y
 *Configuración* › *Sonido*: *Sonidos del sistema*, *Sonidos del juego en los

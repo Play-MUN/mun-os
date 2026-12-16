@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español**
 
-Un pequeño juego de prueba que vive en una Game Card: mueve el cuadrado de
+Un pequeño juego de prueba que vive en una tarjeta: mueve el cuadrado de
 tinta con las flechas, recoge los cinco discos de cobre, pulsa S para guardar
 tu progreso en la tarjeta y Esc para volver a la consola. Su objetivo es
 demostrar el camino de arranque y el de las partidas, no divertir.
@@ -40,8 +40,8 @@ demostrar el camino de arranque y el de las partidas, no divertir.
     sobrescribe, salvo que el jugador guarde a propósito.
 
   **S** pide guardar por `MUN_SAVE_SOCKET`: el marcador muestra
-  «GUARDANDO...» mientras la consola escribe y solo entonces «GUARDADO EN LA
-  GAME CARD», o «ERROR AL GUARDAR: <causa>» (`NO_SPACE`, `CARD_REMOVED`,
+  «GUARDANDO...» mientras la consola escribe y solo entonces «PARTIDA
+  GUARDADA», o «ERROR AL GUARDAR: <causa>» (`NO_SPACE`, `CARD_REMOVED`,
   `SAVE_BUSY`, …). Sin ninguna de las dos variables, el juego se juega pero
   no puede guardar.
 - La partida (esquema 1, `save.c`): `{"seed","x","y","elapsed","collected",

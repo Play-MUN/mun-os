@@ -22,7 +22,7 @@
 //
 // The signal is set here too, before Qt opens the display: the board's cap
 // on bits per channel (MUN_DISPLAY_MAX_BPC) and the player's colour range
-// (Settings › Display › Colour range: automatic, full or limited), as
+// (Settings › Display › Color range: automatic, full or limited), as
 // displaydevice.h describes. A change of range restarts the shell, as a
 // change of resolution does, without a trial: every range shows a picture.
 //
@@ -54,6 +54,10 @@ struct Plan {
     QString preferred;    // the display's own mode, "1920x1080"; empty when unknown
     QStringList offered;  // the modes of kModes this display takes
     QString active = QStringLiteral("auto");  // what this start asked for: "auto" or a mode
+    QString rate;         // the player's rate at `active`, in millihertz ("50000"); empty: the board's or the display's
+    QString currentSize;  // the size in use, the player's or Automatic's ("1920x1080"); empty when unknown
+    QString currentRate;  // the rate this start asked for or the display took, in millihertz; empty when unknown
+    QStringList rates;    // the rates offered at currentSize, in millihertz, highest first (ratesAt())
     bool trial = false;   // `active` is on trial: kept only if the player confirms it
     QString range = QStringLiteral("auto");   // the colour range this start set: "auto", "full" or "limited"
     QString resume;       // where the previous start asked this one to return: "resolution", "range", "reset" or ""
@@ -70,8 +74,10 @@ struct Plan {
 int capLink();
 
 // Waits up to MUN_DISPLAY_WAIT_SECONDS (30 by default) for a usable display
-// on card0, when Qt will draw through the framebuffer platform on DRM; true
-// at once for any other platform. Logs what it found, or what there is when
+// on card0, when Qt will draw through the framebuffer platform on DRM or
+// through eglfs on a board's GPU (it cannot start without a display); true
+// at once for any other platform. The console's services start as ever:
+// only the interface waits, and its start-up plays once a display comes. Logs what it found, or what there is when
 // nothing is usable: the caller then exits with kNoDisplayStatus. Call
 // before prepare().
 bool awaitDisplay();

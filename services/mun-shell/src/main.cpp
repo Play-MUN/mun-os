@@ -10,16 +10,24 @@
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSocketNotifier>
+#include <QTimer>
 
+#include "cardclient.h"
 #include "displaymode.h"
 #include "framewatch.h"
+#include "frontdisplay.h"
+#include "controllers.h"
 #include "gamepads.h"
 #include "shellsettings.h"
 #include "systemsounds.h"
+#include "stageimages.h"
+#include "systeminfo.h"
 
 #include <algorithm>
 #include <chrono>
 
+#include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -90,6 +98,57 @@ std::chrono::milliseconds expectedSoundWait()
     return std::chrono::seconds(ok ? std::clamp(seconds, 0, 60) : 0);
 }
 
+// SIGTERM, which the launcher sends as a game starts (systemctl stop), ends
+// the shell once what it is playing has faded: cut off mid-way, Play's own
+// sound clicked as the game came up. The handler only writes to a pipe; the
+// event loop does the rest. A second SIGTERM ends it at once.
+int g_termPipe[2] = {-1, -1};
+volatile std::sig_atomic_t g_terms = 0;
+
+void onTerm(int)
+{
+    if (g_terms != 0)
+        _exit(0);
+    g_terms = 1;
+    const char byte = 't';
+    const ssize_t written = write(g_termPipe[1], &byte, 1);
+    (void)written;
+}
+
+// After a change of the display's mode (a resolution, a rate, a colour range,
+// or a reset that undid one), for this long a sound device that fails is
+// tried again every kExpectRetry instead of every kRetry: the display's link
+// retrains, and the device that played a moment before fails once as it
+// does (on a board, about 0.6 s after it opened), which cost five seconds of
+// silence. Past the window, a device that still fails goes back to kRetry.
+constexpr std::chrono::seconds kAfterModeChange{10};
+
+// How long the fade takes: short enough that the game still starts at once.
+constexpr std::chrono::milliseconds kStopFade{300};
+
+void fadeOnTerm(SystemSounds &sounds)
+{
+    if (pipe2(g_termPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+        qWarning("mun-shell: no pipe for SIGTERM; it ends the shell at once");
+        return;
+    }
+    auto *notifier = new QSocketNotifier(g_termPipe[0], QSocketNotifier::Read, qApp);
+    QObject::connect(notifier, &QSocketNotifier::activated, qApp, [notifier, &sounds] {
+        char byte;
+        while (read(g_termPipe[0], &byte, 1) > 0) {
+        }
+        notifier->setEnabled(false);
+        const std::chrono::milliseconds wait = sounds.fadeAll(kStopFade);
+        qInfo("mun-shell: asked to stop; %s", wait.count() ? "fading what plays first" : "nothing plays");
+        QTimer::singleShot(wait, qApp, [] { QCoreApplication::exit(0); });
+    });
+    struct sigaction action {};
+    action.sa_handler = onTerm;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    sigaction(SIGTERM, &action, nullptr);
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
@@ -120,17 +179,34 @@ int main(int argc, char *argv[])
     // (systemsounds.h). QML gets this instance; it outlives the engine.
     SystemSounds sounds(nullptr);
     SystemSounds::provide(&sounds);
-    if (firstStart && soundsOn) {
-        sounds.expectDevice(expectedSoundWait());
-        // MUN_SHELL_SOUND_READY: a file the system writes once the expected
-        // device is ready (a board's route to HDMI set); until then, within
-        // the wait, the device is not opened. Unset: opened as soon as it is
-        // there.
-        sounds.openAfter(qEnvironmentVariable("MUN_SHELL_SOUND_READY"));
+    if (soundsOn) {
+        if (firstStart) {
+            sounds.expectDevice(expectedSoundWait());
+            // MUN_SHELL_SOUND_READY: a file the system writes once the
+            // expected device is ready (a board's route to HDMI set); until
+            // then, within the wait, the device is not opened. Unset: opened
+            // as soon as it is there.
+            sounds.openAfter(qEnvironmentVariable("MUN_SHELL_SOUND_READY"));
+        }
+        // A start that follows a change of mode (display::Plan::resume).
+        const QString resume = display::plan().resume;
+        if (!firstStart && (resume == QLatin1String("resolution") || resume == QLatin1String("range")
+                            || resume == QLatin1String("reset")))
+            sounds.expectDevice(kAfterModeChange);
+        // At every start, not only the first of a boot: the launcher starts
+        // the shell again after each game, and the first sound then (the
+        // game's result) began a new stream as the interface came up, which
+        // an HDMI display took about a second to let through (heard on a
+        // board, 2026-11-27). Opened here, the device plays its silence while the
+        // interface loads; QML's binding on `awake` keeps it from there.
         sounds.setAwake(true);
     }
     QGuiApplication app(argc, argv);
     app.setApplicationVersion(QStringLiteral(MUN_SHELL_VERSION));
+    // After the application: its platform may install a handler of its own,
+    // which this one replaces; the platform still restores the console as
+    // the application ends.
+    fadeOnTerm(sounds);
     // Qt has set the display's mode by now.
     display::reportApplied();
 
@@ -139,7 +215,9 @@ int main(int argc, char *argv[])
     // the same wherever it runs. Characters they lack fall back to the
     // system's fonts (the image's fonts-inter).
     for (const QString &font : {QStringLiteral(":/qt/qml/MUN/Shell/fonts/Archivo-Variable.ttf"),
-                                QStringLiteral(":/qt/qml/MUN/Shell/fonts/Michroma-Regular.ttf")}) {
+                                QStringLiteral(":/qt/qml/MUN/Shell/fonts/Michroma-Regular.ttf"),
+                                // The stage's typeface (qml/stage/Tokens.qml).
+                                QStringLiteral(":/qt/qml/MUN/Shell/fonts/Outfit-Variable.ttf")}) {
         if (QFontDatabase::addApplicationFont(font) < 0)
             qWarning("mun-shell: could not load %s", qPrintable(font));
     }
@@ -150,15 +228,28 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(kInterfaceFailedStatus); }, Qt::QueuedConnection);
-    engine.rootContext()->setContextProperty(QStringLiteral("shellFirstStart"), firstStart);
-    // Home's design is the orbital one, on a graphics API and on Qt Quick's
-    // software renderer alike (there, as in the virtual console, its
-    // background is drawn once and stays still). MUN_SHELL_DESIGN=previous
-    // brings back the previous design, kept as the reference the checks
-    // compare with; "orbital" asks for the default.
-    const bool orbital = qEnvironmentVariable("MUN_SHELL_DESIGN") != QLatin1String("previous");
-    engine.rootContext()->setContextProperty(QStringLiteral("shellOrbital"), orbital);
-    qInfo("mun-shell: design: %s", orbital ? "orbital" : "previous");
+    // The interface is the stage (qml/stage/Stage.qml): the night sky and the
+    // horizon, the navigation arc and its screens, Home, Games and Settings.
+    // MUN_SHELL_DESIGN=orbital brings back the interface before it, Home's
+    // orbital design (qml/Main.qml), and MUN_SHELL_DESIGN=previous that
+    // interface's previous design; both are kept as the references the
+    // checks compare with. "stage" asks for the default.
+    const QString design = qEnvironmentVariable("MUN_SHELL_DESIGN");
+    const bool stage = design != QLatin1String("orbital") && design != QLatin1String("previous");
+    const bool orbital = design != QLatin1String("previous");
+    SystemInfo::setStart(firstStart, orbital);
+    qInfo("mun-shell: design: %s", stage ? "stage" : orbital ? "orbital" : "previous");
+    // The engine owns the provider.
+    auto *stageImages = new StageImages;
+    engine.addImageProvider(QStringLiteral("stage"), stageImages);
+
+    // The stage draws the cover of the medium in the reader through its
+    // image provider, which is handed the picture before the interface
+    // hears that the card changed (CardClient::setCoverSink). Whatever the
+    // design: a scene that shows the stage's screens is given it as well.
+    CardClient::setCoverSink([stageImages](const QByteArray &png) { stageImages->setCardCover(png); });
+    // Let go before the engine, declared above, takes the provider with it.
+    const struct CoverSinkEnd { ~CoverSinkEnd() { CardClient::setCoverSink({}); } } coverSinkEnd;
 
     // Optional UI iteration path: load QML from a directory instead of the
     // compiled resources. Production deployments leave this unset.
@@ -166,6 +257,8 @@ int main(int argc, char *argv[])
     if (!qmlDir.isEmpty() && QDir(qmlDir).exists()) {
         engine.addImportPath(QDir(qmlDir).absolutePath() + QStringLiteral("/.."));
         engine.load(QUrl::fromLocalFile(QDir(qmlDir).absoluteFilePath(QStringLiteral("Main.qml"))));
+    } else if (stage) {
+        engine.loadFromModule("MUN.Shell", "Stage");
     } else {
         engine.loadFromModule("MUN.Shell", "Main");
     }
@@ -178,9 +271,14 @@ int main(int argc, char *argv[])
             QObject::connect(window, &QQuickWindow::frameSwapped, &app, &clearStandbyPicture,
                              Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     }
+    // Every key the shell receives, the controllers' included, is the
+    // player's activity for the front display (src/frontdisplay.h).
+    app.installEventFilter(engine.singletonInstance<FrontDisplay *>("MUN.Shell", "FrontDisplay"));
     // Gamepads drive the menus as the keyboard does (src/gamepads.h); one
-    // that comes or goes sounds, with the interface sounds on.
-    Gamepads gamepads(engine.singletonInstance<FrameWatch *>("MUN.Shell", "FrameWatch"));
+    // that comes or goes sounds, with the interface sounds on. What can drive
+    // the console is counted for the stage (src/controllers.h).
+    Gamepads gamepads(engine.singletonInstance<FrameWatch *>("MUN.Shell", "FrameWatch"),
+                      engine.singletonInstance<Controllers *>("MUN.Shell", "Controllers"));
     auto *settings = engine.singletonInstance<ShellSettings *>("MUN.Shell", "ShellSettings");
     QObject::connect(&gamepads, &Gamepads::connected, [settings, &sounds] {
         if (settings && settings->systemSounds())

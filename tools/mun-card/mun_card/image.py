@@ -228,6 +228,30 @@ cover = "cover.png"
 location = "saves"     # reserved for future save data; empty in v0
 """
 
+
+def _rewrite(manifest: str, pattern: str, replacement: str, what: str) -> str:
+    """Replace the one match of `pattern` with `replacement`, taken literally.
+
+    The variants are written by rewriting the template above. Its text is
+    not a contract: if an edit to it (a comment, spacing, a removed line)
+    left a variant's key unmatched, the template's own value would stay
+    without a word, and a game variant would come out as a valid test card.
+    So the key must be there exactly once, or nothing is written."""
+    found = len(re.findall(pattern, manifest))
+    if found != 1:
+        raise CardError("template_drift",
+                        "La plantilla del manifiesto no tiene, una sola vez, la línea que la variante reescribe",
+                        f"{what}: {found}")
+    return re.sub(pattern, lambda _match: replacement, manifest, count=1)
+
+
+def _set_line(manifest: str, line: str, *lines: str) -> str:
+    """Replace the template's line `line`, with whatever spacing and comment
+    follow it, by `lines` (none deletes it). The comment is never part of
+    the match, nor of what replaces it."""
+    pattern = r"(?m)^" + re.escape(line) + r"[ \t]*(?:#[^\n]*)?\n"
+    return _rewrite(manifest, pattern, "".join(text + "\n" for text in lines), line)
+
 # Each variant is a deliberate defect for tests and demos. Keys are stable CLI names.
 VARIANTS = {
     "valid": "Tarjeta válida: MUN Test Card con portada y contenido de ejemplo",
@@ -336,7 +360,7 @@ def stage_card(staging: Path, spec: CardSpec, game: GameFiles = GameFiles(),
     if variant not in VARIANTS:
         raise CardError("variant_unknown", f"Variante desconocida: {variant}", ", ".join(VARIANTS))
     staging = Path(staging)
-    manifest = VALID_MANIFEST.replace('title = "MUN Test Card"', f'title = "{title}"')
+    manifest = _set_line(VALID_MANIFEST, 'title = "MUN Test Card"', f'title = "{title}"')
     content = staging / "content"
     content.mkdir(parents=True)
     (staging / "saves").mkdir()
@@ -391,21 +415,21 @@ def _apply_variant(staging: Path, manifest: str, spec: CardSpec, game: GameFiles
     content = staging / "content"
     variant, title, game_binary = spec.variant, spec.title, game.binary
     if variant == "bad-toml":
-        manifest = manifest.replace('title = "', 'title = "MUN Test Card\n[broken')
+        manifest = _rewrite(manifest, r'(?m)^title = "', 'title = "MUN Test Card\n[broken', "title")
     elif variant == "missing-fields":
-        manifest = manifest.replace('version = "0.1.0"\n', "").replace('root = "content"\n', "")
+        manifest = _set_line(_set_line(manifest, 'version = "0.1.0"'), 'root = "content"')
     elif variant == "bad-schema":
-        manifest = manifest.replace("schema = 1", "schema = 99")
+        manifest = _set_line(manifest, "schema = 1", "schema = 99")
     elif variant == "bad-arch":
-        manifest = manifest.replace('arch = "aarch64"', 'arch = "x86_64"')
+        manifest = _set_line(manifest, 'arch = "aarch64"', 'arch = "x86_64"')
     elif variant == "bad-profile":
-        manifest = manifest.replace('profile = "linux-arm64-v0"', 'profile = "windows-v9"')
+        manifest = _set_line(manifest, 'profile = "linux-arm64-v0"', 'profile = "windows-v9"')
     elif variant == "unsafe-path":
-        manifest = manifest.replace('root = "content"', 'root = "../../etc"')
+        manifest = _set_line(manifest, 'root = "content"', 'root = "../../etc"')
     elif variant == "absolute-path":
-        manifest = manifest.replace('cover = "cover.png"', 'cover = "/etc/passwd"')
+        manifest = _set_line(manifest, 'cover = "cover.png"', 'cover = "/etc/passwd"')
     elif variant == "missing-file":
-        manifest = manifest.replace('cover = "cover.png"', 'cover = "art/cover.png"')
+        manifest = _set_line(manifest, 'cover = "cover.png"', 'cover = "art/cover.png"')
     elif variant == "symlink":
         shutil.rmtree(content)
         os.symlink("/etc", content)
@@ -414,40 +438,43 @@ def _apply_variant(staging: Path, manifest: str, spec: CardSpec, game: GameFiles
     elif variant == "cover-near-limit":
         write_noise_cover(staging / "cover.png", 590)   # ~1,045,000 bytes: incompressible, under COVER_MAX_BYTES
     elif variant == "full":
-        manifest = _full_card(content, manifest, game_binary)
+        manifest = _full_card(content, manifest, game_binary, title)
     elif variant == "cover-not-png":
         (staging / "cover.png").write_bytes(b"GIF89a not a png")
     elif variant == "game-without-entry":
-        manifest = manifest.replace('kind = "test"', 'kind = "game"')
+        # Only the value: the line keeps its comment, as this variant always wrote it.
+        manifest = _rewrite(manifest, r'(?m)^kind = "test"(?=[ \t]*(?:#[^\n]*)?$)', 'kind = "game"', "kind")
     elif variant == "game":
         if game_binary is None or not Path(game_binary).is_file():
             raise CardError("game_binary_missing", "La variante game necesita --game <ejecutable>")
         shutil.copyfile(game_binary, content / "mun-collect")
         os.chmod(content / "mun-collect", 0o755)
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     'kind = "game"\nentry = "content/mun-collect"')
-                            .replace('id = "mun.testcard"', 'id = "mun.collect"')
-                            .replace(f'title = "{title}"', f'title = "{title if title != "MUN Test Card" else "MUN Collect"}"'))
+        manifest = _as_game(manifest, "content/mun-collect", "mun.collect",
+                            title, title if title != "MUN Test Card" else "MUN Collect")
     elif variant == "game-gl":
         manifest = _gl_card(content, manifest, title, game)
     elif variant == "game-bad-entry":
         (content / "not-a-binary").write_text("this is text, not an ELF executable\n", encoding="utf-8")
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     'kind = "game"\nentry = "content/not-a-binary"')
-                            .replace('id = "mun.testcard"', 'id = "mun.badentry"'))
+        manifest = _as_game(manifest, "content/not-a-binary", "mun.badentry", title, title)
     return manifest
 
 
-def _full_card(content: Path, manifest: str, game_binary: Optional[Path]) -> str:
+def _as_game(manifest: str, entry: str, card_id: str, title: str, new_title: str, *more: str) -> str:
+    """The test card's manifest made a game's: its kind, entry (and `more`
+    lines after it), identifier and title."""
+    manifest = _set_line(manifest, 'kind = "test"', 'kind = "game"', f'entry = "{entry}"', *more)
+    manifest = _set_line(manifest, 'id = "mun.testcard"', f'id = "{card_id}"')
+    return _set_line(manifest, f'title = "{title}"', f'title = "{new_title}"')
+
+
+def _full_card(content: Path, manifest: str, game_binary: Optional[Path], title: str) -> str:
     remaining = FULL_FILLER_BYTES
     if game_binary is not None:
         # A full *game* card: the save path meets ENOSPC on the first write.
         shutil.copyfile(game_binary, content / "mun-collect")
         os.chmod(content / "mun-collect", 0o755)
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     'kind = "game"\nentry = "content/mun-collect"')
-                            .replace('id = "mun.testcard"', 'id = "mun.collect"')
-                            .replace('title = "MUN Test Card"', 'title = "MUN Collect"'))
+        manifest = _as_game(manifest, "content/mun-collect", "mun.collect",
+                            title, title if title != "MUN Test Card" else "MUN Collect")
         remaining -= (content / "mun-collect").stat().st_size
     # Non-zero data keeps mke2fs -d from creating holes. The 64 MiB
     # fixture must leave less than 16 KiB, even for the card service.
@@ -481,13 +508,9 @@ def _gl_card(content: Path, manifest: str, title: str, game: GameFiles) -> str:
     os.chmod(content / name, 0o755)
     if sha256_file(content / name) != sha256_file(Path(game_binary)):
         raise CardError("entry_mismatch", "La entrada empaquetada no coincide con el ejecutable elegido", name)
-    access_line = f'\naccess = "{access}"' if access else ""
-    manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                 f'kind = "game"\nentry = "content/{name}"{access_line}')
-                        .replace('profile = "linux-arm64-v0"', 'profile = "linux-arm64-gl-v0"')
-                        .replace('id = "mun.testcard"', f'id = "mun.{name.replace("-", "").lower()}"')
-                        .replace(f'title = "{title}"', f'title = "{title if title != "MUN Test Card" else name}"'))
-    return manifest
+    manifest = _as_game(manifest, f"content/{name}", f'mun.{name.replace("-", "").lower()}',
+                        title, title if title != "MUN Test Card" else name, *([f'access = "{access}"'] if access else []))
+    return _set_line(manifest, 'profile = "linux-arm64-v0"', 'profile = "linux-arm64-gl-v0"')
 
 
 def _with_saves(manifest: str, saves: Dict[str, object]) -> str:
@@ -497,10 +520,7 @@ def _with_saves(manifest: str, saves: Dict[str, object]) -> str:
              f'units = {toml_list(saves["units"])}\n'
              f'checks = {toml_list(saves["checks"])}\n'
              f'max_bytes = {int(saves["max_bytes"])}\n')
-    old_saves = 'location = "saves"     # reserved for future save data; empty in v0\n'
-    assert old_saves in manifest
-    manifest = manifest.replace(old_saves, 'location = "saves"\n' + extra, 1)
-    return manifest
+    return _set_line(manifest, 'location = "saves"', 'location = "saves"', extra.rstrip("\n"))
 
 
 def _with_identity(manifest: str, spec: CardSpec) -> str:
@@ -509,10 +529,10 @@ def _with_identity(manifest: str, spec: CardSpec) -> str:
         if not validate.ID_PATTERN.fullmatch(card_id):
             raise CardError("id_invalid", "El identificador de la tarjeta no es válido",
                             "3-64 caracteres: minúsculas, dígitos, punto, guion o guion bajo")
-        manifest = re.sub(r'(?m)^id = "[^"]*"$', f'id = "{card_id}"', manifest, count=1)
+        manifest = _rewrite(manifest, r'(?m)^id = "[^"\n]*"$', f'id = "{card_id}"', "id")
     if version is not None:
         validate.check_version(version)
-        manifest = re.sub(r'(?m)^version = "[^"]*"$', f'version = "{version}"', manifest, count=1)
+        manifest = _rewrite(manifest, r'(?m)^version = "[^"\n]*"$', f'version = "{version}"', "version")
     return manifest
 
 

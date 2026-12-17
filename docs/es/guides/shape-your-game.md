@@ -248,8 +248,9 @@ juego.
 Un paquete nunca invalida una tarjeta, y la tarjeta se puede jugar mientras
 la consola todavía lo prepara. *Retirar con seguridad* cancela esa
 preparación y puede esperar a que cierre los archivos de la tarjeta: como
-mucho 3 s; después la consola dice que la tarjeta sigue en uso, que no la
-retires todavía, y la retirada queda pendiente hasta que puede terminar
+mucho 3 s; después la consola dice que sigue leyendo la tarjeta y que
+esperes a que te avise antes de retirarla, y la retirada queda pendiente
+hasta que puede terminar
 ([MUN Shape](../../shape.md#how-the-console-uses-a-package), en inglés). Un
 bloque se usa entero o se descarta entero:
 

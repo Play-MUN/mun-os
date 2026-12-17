@@ -163,13 +163,22 @@ def guarded(what: str, work: Callable[[], object]) -> bool:
 
 # ------------------------------------------------------------------ state model
 
-def in_use(card: "Card") -> dict:
+def in_use(card: "Card", cause: str, pending: bool) -> dict:
     """The refusal of a release for what the console still has open. Only
     a medium in a reader can be taken out, so only of one is the player
-    warned not to: a package of the library is a file of the console."""
+    warned not to: a package of the library is a file of the console.
+
+    `cause` says why, so that the interface can tell the player what to do
+    without reading the sentence, and `pending` whether the release goes
+    on: "reading", the console has not closed the files it reads on the
+    card, and the release, pending, ends by itself once it has (the card
+    is then published as released); "close_failed", the card could not be
+    returned to read-only to be let go of, and the release is called off:
+    it may be asked again. A refusal without a `cause` is one this service
+    gives no reason for."""
     if card.package is not None:
-        return {"code": "game_busy", "message": "El juego sigue en uso"}
-    return {"code": "card_busy", "message": "La tarjeta sigue en uso; no la retires"}
+        return {"code": "game_busy", "message": "El juego sigue en uso", "cause": cause, "pending": pending}
+    return {"code": "card_busy", "message": "La tarjeta sigue en uso; no la retires", "cause": cause, "pending": pending}
 
 
 @dataclass
@@ -213,6 +222,12 @@ class Card:
     release_replies: List[Callable[[dict], None]] = field(default_factory=list)
     release_timer: int = 0       # bumps per release; a deadline for an earlier one does nothing
     release_armed: bool = False  # this release's deadline for the Shape copy is set
+    # A release whose requests had all been answered that it went on by
+    # itself (`pending`, _release_overdue) and that then ended without
+    # releasing the card: `{"attempt": release_timer, "error": ...}`. No
+    # request is left to answer, so it is published with the card. Ending
+    # in a release needs no such field: the card is then `released`.
+    release_failed: Optional[dict] = None
     # Mounted read-write: set by a save for its write and cleared by the
     # remount to read-only that ends it. Still set once the save is over, that
     # remount was refused and is owed (CardManager._close_card).
@@ -254,7 +269,9 @@ class Card:
                 "error": package_library.published_error(self.error),
                 "shape": self.shape, "edition": self.edition, "trust": self.trust,
                 "library": None if self.package is None else
-                {"key": self.package.key, "location": self.package.location, "saves": "console"}}
+                {"key": self.package.key, "location": self.package.location, "saves": "console"},
+                "release_failed": None if self.release_failed is None else
+                {**self.release_failed, "error": package_library.published_error(self.release_failed["error"])}}
 
 
 class CardManager:
@@ -1058,8 +1075,13 @@ class CardManager:
         what = "la copia de MUN Shape" if self._shape_reading(card) else "la lectura de la edición"
         log(f"release of {card.slot} ({card.serial}): the console has not closed the files it reads after "
             f"{SHAPE_RELEASE_WAIT:g} s; still in use, release pending")
+        # The release goes on, unless it is the console's own, to set the
+        # card aside: whoever waits for that one gives it up on hearing
+        # this (_set_aside), and no request of the player's waits with it
+        # (`release` makes any release the player's).
         self._answer_release(card, {"ok": False, "error": {
-            **in_use(card), "detail": f"{what} no ha cerrado sus archivos; la expulsión sigue pendiente"}})
+            **in_use(card, "reading", not card.aside),
+            "detail": f"{what} no ha cerrado sus archivos; la expulsión sigue pendiente"}})
 
     def _being_read(self, card: Card) -> bool:
         """Whether the console itself still holds files open on the card."""
@@ -1073,23 +1095,37 @@ class CardManager:
         waiting, card.release_replies = card.release_replies, []
         for reply in waiting:
             guarded("an answer to a release", partial(reply, {
-                "type": "released", "slot": card.slot, "serial": card.serial, "insertion": card.insertion, **outcome}))
+                "type": "released", "slot": card.slot, "serial": card.serial, "insertion": card.insertion,
+                "attempt": card.release_timer, **outcome}))
 
     def _release_now(self, card: Card) -> None:
+        refused: Optional[dict] = None
         try:
-            if not self._close_card(card):
+            if self._close_card(card):
+                self.mounter.unmount(card, strict=True)
+            else:
                 # Unmounting here would detach this service's mount and leave
                 # the filesystem writable under whoever holds it: not a card
                 # that is safe to pull.
-                raise CardError(in_use(card)["code"], in_use(card)["message"],
-                                "sigue montada para escritura: un programa mantiene abierta una partida anterior")
-            self.mounter.unmount(card, strict=True)
+                refused = {**in_use(card, "close_failed", False),
+                           "detail": "sigue montada para escritura: un programa mantiene abierta una partida anterior"}
         except CardError as exc:
+            refused = exc.to_dict()
+        if refused is not None:
             # Not released: the card keeps its state and mount, writes are
             # allowed again, and the caller must not unplug. It may retry.
             card.releasing, card.release_armed, card.aside = False, False, False
-            log(f"release of {card.slot} ({card.serial}) failed: {exc.detail or exc.message}; card still in use")
-            self._answer_release(card, {"ok": False, "error": exc.to_dict()})
+            log(f"release of {card.slot} ({card.serial}) failed: {refused.get('detail') or refused.get('message')}; "
+                "card still in use")
+            if card.release_replies:
+                self._answer_release(card, {"ok": False, "error": refused})
+            else:
+                # Whoever asked was told at the deadline that the release
+                # goes on by itself, or has gone: what it came to is told
+                # with the card, for the attempt it ends, never left to be
+                # guessed from time or from the card being taken out.
+                card.release_failed = {"attempt": card.release_timer, "error": refused}
+                self._emit(card)
             self._in_use_again(card)
             return
         if card.package is not None:

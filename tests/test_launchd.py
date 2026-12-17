@@ -1339,8 +1339,35 @@ class RuntimeProfileTests(unittest.TestCase):
         earlier = launchd.unit_environment("linux-arm64-v0", "s1", dict(session, naming="earlier"), Path("/x/s1"))
         self.assertEqual(earlier["NEPTUNE_SAVE_FILE"], earlier["MUN_SAVE_FILE"])
 
+    def test_a_naming_generation_the_launcher_does_not_know_is_refused_before_anything_is_staged(self):
+        # The card service describes a card with "mun" or "earlier" (validate_card), or with nothing when it is
+        # from before the generations. Anything else would make the launcher guess the format of the saves.
+        directory_saves = {"saves_directory": ".Sample/save", "saves_units": ["*.sav"], "saves_checks": ["zlib-xml"],
+                           "saves_max_bytes": 65536}
+        for naming in ("bogus", "", "MUN", [], ["mun"], {}, {"mun": 1}, 1, True, None):
+            for extra in ({}, directory_saves):
+                with self.subTest(naming=naming, directory_saves=bool(extra)):
+                    card = game_card()
+                    card["info"].update(extra, naming=naming)
+                    h = Harness(card)
+                    reply = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})
+                    self.assertFalse(reply["accepted"])
+                    self.assertEqual(reply["error"]["code"], "not_runnable")
+                    self.assertTrue(reply["error"]["detail"].startswith("naming "), reply["error"])
+                    self.assertEqual((h.stage_requests, h.runner.dirs, h.shell.log, h.m.session), ([], set(), [], None))
+        # The same card, described as the card service does, is launched.
+        card = game_card()
+        card["info"].update(directory_saves, naming="mun")
+        self.assertTrue(Harness(card).m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["accepted"])
+
+    def test_a_record_naming_no_generation_it_knows_is_read_as_earlier_without_failing(self):
+        # A record is read to close the session it describes: it is never refused.
+        for naming in ("bogus", "", [], ["mun"], {}, 1, None):
+            with self.subTest(naming=naming):
+                self.assertEqual(launchd.card_naming({"naming": naming}), "earlier")
+
     def test_the_card_naming_travels_in_the_session_and_its_record(self):
-        for naming, expected in (("mun", "mun"), ("earlier", "earlier"), (None, "earlier"), ("bogus", "earlier")):
+        for naming, expected in (("mun", "mun"), ("earlier", "earlier"), (None, "earlier")):
             with self.subTest(naming=naming):
                 card = game_card()
                 if naming is not None:

@@ -1,17 +1,26 @@
 // The sound worker and the shell's exit (src/systemsounds.*), with ALSA
-// replaced by the stand-ins below, linked instead of libasound. A write the
-// test holds stands for a device that takes samples and never drains: the
-// shell leaves without the worker (~SystemSounds waits a moment, then lets
-// it go), and the object is destroyed. The test then lets that write
-// return. Built with AddressSanitizer: a worker that went on to touch the
-// destroyed object stops the test with a use after free; and any ALSA call
-// after that write returned is counted, sanitizer or not.
+// replaced by the stand-ins below, linked instead of libasound. A call the
+// test holds stands for a device that keeps the worker in it: a write to a
+// device that takes samples and never drains, an open of a device another
+// program has, a recovery that waits for a suspended device, and each other
+// call the worker makes into the device. The shell leaves without the worker
+// (~SystemSounds waits a moment, then lets it go), and the object is
+// destroyed. The test then lets that call return. Built with
+// AddressSanitizer: a worker that went on to touch the destroyed object
+// stops the test with a use after free; and any ALSA call after that call
+// returned is counted, sanitizer or not.
+//
+// A process leaves one worker behind at most (it ends then, as the shell
+// does), so each held call runs in a process of its own: this program run
+// again with `--held CALL`; run without arguments it runs the other cases
+// and then every held call that way.
 #include "systemsounds.h"
 
 #include <QCoreApplication>
 #include <alsa/asoundlib.h>
 
 #include <QFile>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QVariantMap>
 
@@ -19,6 +28,8 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
+#include <string>
 #include <vector>
 #include <chrono>
 #include <condition_variable>
@@ -29,14 +40,18 @@
 using namespace std::chrono_literals;
 
 namespace fake {
+// The worker's calls into the device, each of which the test may hold.
+enum class Call { None, Open, SetParams, Write, Recover, Delay, Drop, Close };
+
 std::mutex lock;
 std::condition_variable changed;
-bool holdNext = false;   // the next write waits for `release`
-bool held = false;       // a write is held
+Call holdNext = Call::None;  // the next such call waits for `release`
+bool held = false;           // a call is held
 bool release = false;
-std::atomic<bool> returned{false};     // the held write has returned
+std::atomic<bool> returned{false};     // the held call has returned
 std::atomic<int> callsAfterReturn{0};  // ALSA calls made after that
 std::atomic<int> writes{0};
+std::atomic<int> closes{0};
 // A device that fails: the next `failWrites` writes, or every open while
 // `failOpens` is set. `opens` counts the attempts and `lastWriteOk` dates
 // the last write that went through.
@@ -47,12 +62,54 @@ std::atomic<std::chrono::steady_clock::rep> lastWriteOk{0};
 // The loudest sample of each write since `listen` was set: what a fade does.
 bool listen = false;
 std::vector<int> peaks;
+// The worker's own code, held between two calls into the device: the
+// journal's line about the next failed write waits until `stallUntil` (set
+// by the test, once `stalled` says the worker is there).
+bool stallOnFailure = false;
+bool stalled = false;
+std::chrono::steady_clock::time_point stallUntil{};
+// The shell's lines that say it left without the worker.
+std::atomic<int> leftWarnings{0};
 char device;
 
 void note()
 {
     if (returned)
         ++callsAfterReturn;
+}
+
+// Holds `call` if it is the one asked for, until the test releases it.
+bool hold(Call call)
+{
+    std::unique_lock guard(lock);
+    if (holdNext != call)
+        return false;
+    holdNext = Call::None;
+    held = true;
+    changed.notify_all();
+    changed.wait(guard, [] { return release; });
+    returned = true;
+    return true;
+}
+
+// The shell's messages, kept out of the output: the sounds are compiled
+// into the shell, not into this test, and their absence is said for each.
+void message(QtMsgType, const QMessageLogContext &, const QString &text)
+{
+    if (text.contains(QLatin1String("leaves without it")))
+        ++leftWarnings;
+    if (!text.contains(QLatin1String("a write failed")))
+        return;
+    std::unique_lock guard(lock);
+    if (!stallOnFailure)
+        return;
+    stallOnFailure = false;
+    stalled = true;
+    changed.notify_all();
+    changed.wait(guard, [] { return stallUntil != std::chrono::steady_clock::time_point{}; });
+    const auto until = stallUntil;
+    guard.unlock();
+    std::this_thread::sleep_until(until);
 }
 } // namespace fake
 
@@ -61,6 +118,7 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *, snd_pcm_stream_t, int)
 {
     fake::note();
     ++fake::opens;
+    fake::hold(fake::Call::Open);
     if (fake::failOpens)
         return -ENODEV;
     *pcm = reinterpret_cast<snd_pcm_t *>(&fake::device);
@@ -70,6 +128,7 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *, snd_pcm_stream_t, int)
 int snd_pcm_set_params(snd_pcm_t *, snd_pcm_format_t, snd_pcm_access_t, unsigned int, unsigned int, int, unsigned int)
 {
     fake::note();
+    fake::hold(fake::Call::SetParams);
     return 0;
 }
 
@@ -80,17 +139,11 @@ snd_pcm_sframes_t snd_pcm_writei(snd_pcm_t *, const void *buffer, snd_pcm_uframe
         --fake::failWrites;
         return -EIO;
     }
+    if (fake::hold(fake::Call::Write))
+        return snd_pcm_sframes_t(size);
     std::unique_lock guard(fake::lock);
     ++fake::writes;
     fake::lastWriteOk = std::chrono::steady_clock::now().time_since_epoch().count();
-    if (fake::holdNext) {
-        fake::holdNext = false;
-        fake::held = true;
-        fake::changed.notify_all();
-        fake::changed.wait(guard, [] { return fake::release; });
-        fake::returned = true;
-        return snd_pcm_sframes_t(size);
-    }
     if (fake::listen) {
         const auto *samples = static_cast<const qint16 *>(buffer);
         int peak = 0;
@@ -106,18 +159,21 @@ snd_pcm_sframes_t snd_pcm_writei(snd_pcm_t *, const void *buffer, snd_pcm_uframe
 int snd_pcm_recover(snd_pcm_t *, int error, int)
 {
     fake::note();
+    fake::hold(fake::Call::Recover);
     return error;
 }
 
 int snd_pcm_drop(snd_pcm_t *)
 {
     fake::note();
+    fake::hold(fake::Call::Drop);
     return 0;
 }
 
 int snd_pcm_delay(snd_pcm_t *, snd_pcm_sframes_t *held)
 {
     fake::note();
+    fake::hold(fake::Call::Delay);
     *held = 0;
     return 0;
 }
@@ -125,6 +181,8 @@ int snd_pcm_delay(snd_pcm_t *, snd_pcm_sframes_t *held)
 int snd_pcm_close(snd_pcm_t *)
 {
     fake::note();
+    ++fake::closes;
+    fake::hold(fake::Call::Close);
     return 0;
 }
 
@@ -143,9 +201,9 @@ namespace {
 int passed = 0;
 int failed = 0;
 
-void expect(bool ok, const char *what)
+void expect(bool ok, const std::string &what)
 {
-    std::printf("%s: %s\n", ok ? "ok" : "FAILED", what);
+    std::printf("%s: %s\n", ok ? "ok" : "FAILED", what.c_str());
     ok ? ++passed : ++failed;
 }
 
@@ -182,31 +240,169 @@ double secondsSince(std::chrono::steady_clock::time_point start)
 {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
+
+void arm(fake::Call call)
+{
+    std::lock_guard guard(fake::lock);
+    fake::holdNext = call;
+}
+
+bool isHeld()
+{
+    std::lock_guard guard(fake::lock);
+    return fake::held;
+}
+
+// Awake: the device opened and written to.
+bool playing(SystemSounds *sounds)
+{
+    sounds->setAwake(true);
+    return waitFor([] { return fake::writes >= 1; }, 5s);
+}
+
+// Where the shell, leaving, finds its worker held, and how the worker is
+// brought there, each the way the shell meets it.
+struct Held {
+    const char *name;   // the word after --held
+    const char *where;  // the call the worker is held in
+    bool atExit;        // held only once the shell stops
+    void (*bring)(SystemSounds *sounds);
+};
+
+const Held kHeld[] = {
+    {"open", "snd_pcm_open", false, [](SystemSounds *sounds) {
+         // Awake, the device is opened at once (one another program has).
+         arm(fake::Call::Open);
+         sounds->setAwake(true);
+     }},
+    {"set_params", "snd_pcm_set_params", false, [](SystemSounds *sounds) {
+         arm(fake::Call::SetParams);
+         sounds->setAwake(true);
+     }},
+    {"write", "snd_pcm_writei", false, [](SystemSounds *sounds) {
+         // A device that takes samples and never drains.
+         playing(sounds);
+         arm(fake::Call::Write);
+     }},
+    {"recover", "snd_pcm_recover", false, [](SystemSounds *sounds) {
+         // A write fails, and its recovery waits (a suspended device).
+         playing(sounds);
+         arm(fake::Call::Recover);
+         fake::failWrites = 1;
+     }},
+    {"delay", "snd_pcm_delay", false, [](SystemSounds *sounds) {
+         // Asked what it holds after the first period written.
+         arm(fake::Call::Delay);
+         sounds->setAwake(true);
+     }},
+    {"drop", "snd_pcm_drop", false, [](SystemSounds *sounds) {
+         // No longer awake: let go after kIdle (3 s) of silence.
+         playing(sounds);
+         arm(fake::Call::Drop);
+         sounds->setAwake(false);
+     }},
+    {"close", "snd_pcm_close", true, [](SystemSounds *sounds) {
+         // The device let go as the worker ends, the stop asked.
+         playing(sounds);
+         arm(fake::Call::Close);
+     }},
+    {"between", "snd_pcm_close, entered past the shell's two seconds", true, [](SystemSounds *sounds) {
+         // Between two calls into the device as the moment passes: a write
+         // fails, and the worker, out of the device and on its way to close
+         // it, is held in its own code (its line in the journal) until half
+         // a second past ~SystemSounds' two seconds; the close then holds it.
+         playing(sounds);
+         arm(fake::Call::Close);
+         {
+             std::lock_guard guard(fake::lock);
+             fake::stallOnFailure = true;
+         }
+         fake::failWrites = 1;
+         const bool there = waitFor([] { std::lock_guard guard(fake::lock); return fake::stalled; }, 5s);
+         expect(there, "a write fails, and the worker is held in its own code before it closes the device");
+         {
+             std::lock_guard guard(fake::lock);
+             fake::stallUntil = std::chrono::steady_clock::now() + 2500ms;
+         }
+         fake::changed.notify_all();
+     }},
+};
+
+// The shell leaves while a call into the device holds its worker: it waits
+// a moment, then goes without it (~SystemSounds gives it 2 s; up to 4 s
+// allows for a loaded machine), and the worker, let go once the object is
+// destroyed, returns and ends touching nothing of it.
+int heldCase(const Held &held)
+{
+    const std::string where = std::string(" in ") + held.where;
+    auto *sounds = new SystemSounds(nullptr);
+    held.bring(sounds);
+    if (!held.atExit)
+        expect(waitFor(isHeld, 10s), "the worker is held" + where);
+    // A shell that would wait for ever fails here, at once.
+    std::atomic<bool> left{false};
+    std::thread watchdog([&left] {
+        const auto until = std::chrono::steady_clock::now() + 10s;
+        while (!left && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(10ms);
+        if (!left) {
+            std::printf("FAILED: the shell still waits for its worker after 10 s\n");
+            std::fflush(stdout);
+            std::_Exit(1);
+        }
+    });
+    const auto start = std::chrono::steady_clock::now();
+    delete sounds;
+    const double waited = secondsSince(start);
+    left = true;
+    watchdog.join();
+    if (held.atExit)
+        expect(isHeld(), "the worker is held" + where + ", the stop asked");
+    expect(waited > 1.5 && waited < 4.0, "the shell waits a moment for the worker, then leaves without it");
+    expect(fake::leftWarnings == 1, "and says so, once");
+    {
+        std::lock_guard guard(fake::lock);
+        fake::release = true;
+    }
+    fake::changed.notify_all();
+    expect(waitFor([] { return fake::returned.load(); }, 2s), "the held call returns after the object is gone");
+    std::this_thread::sleep_for(500ms);  // time for a worker that went on to show it
+    expect(fake::callsAfterReturn == 0, "after that call the worker calls nothing more and touches nothing");
+    std::printf("held%s: %d passed, %d failed\n", where.c_str(), passed, failed);
+    return failed ? 1 : 0;
+}
 } // namespace
 
 int main(int argc, char **argv)
 {
-    // The sounds are compiled into the shell, not into this test: their
-    // absence is said for each, and is not what is checked here.
-    qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &) {});
+    qInstallMessageHandler(fake::message);
     QCoreApplication app(argc, argv);
+    const QStringList arguments = app.arguments();
+    if (arguments.size() == 3 && arguments[1] == QLatin1String("--held")) {
+        for (const Held &held : kHeld)
+            if (arguments[2] == QLatin1String(held.name))
+                return heldCase(held);
+        std::fprintf(stderr, "no held call named %s\n", qPrintable(arguments[2]));
+        return 2;
+    }
 
     {
         // An exit with a device that plays: the worker ends and is waited for.
         auto *sounds = new SystemSounds(nullptr);
         sounds->setAwake(true);
         expect(waitFor([] { return fake::writes >= 3; }, 5s), "awake, the worker writes to the device");
+        const int closes = fake::closes;
         const auto start = std::chrono::steady_clock::now();
         delete sounds;
         expect(secondsSince(start) < 1.0, "the shell leaves at once, with its worker");
+        expect(fake::closes == closes + 1 && fake::leftWarnings == 0,
+               "the worker lets the device go as it ends, and the shell leaves nothing behind");
     }
 
     {
         // Asked to stop while a sound plays (the shell, as a game starts):
         // everything fades to silence over the length asked for instead of
         // being cut, and the caller is told how long to wait.
-        // Before the case below, which leaves a worker behind for good: the
-        // shell's process ends then, and so does any later object's worker.
         fake::writes = 0;
         QTemporaryDir dir;
         QVariantMap files;
@@ -293,31 +489,21 @@ int main(int argc, char **argv)
         delete sounds;
     }
 
-    {
-        // A write that does not return while the shell is there, and
-        // returns once its object is gone.
-        fake::writes = 0;
-        auto *sounds = new SystemSounds(nullptr);
-        sounds->setAwake(true);
-        expect(waitFor([] { return fake::writes >= 1; }, 5s), "awake again, the worker writes");
-        {
-            std::lock_guard guard(fake::lock);
-            fake::holdNext = true;
+    // Each call into the device that may hold the worker, in a process of
+    // its own (see above), whose lines come before its verdict here.
+    for (const Held &held : kHeld) {
+        std::fflush(stdout);
+        QProcess child;
+        child.setProcessChannelMode(QProcess::ForwardedChannels);
+        const QStringList arguments{QStringLiteral("--held"), QString::fromLatin1(held.name)};
+        child.start(QCoreApplication::applicationFilePath(), arguments);
+        const bool ended = child.waitForFinished(30000);
+        if (!ended) {
+            child.kill();
+            child.waitForFinished();
         }
-        expect(waitFor([] { std::lock_guard guard(fake::lock); return fake::held; }, 5s),
-               "a write is held, as a device that never drains holds it");
-        const auto start = std::chrono::steady_clock::now();
-        delete sounds;
-        const double waited = secondsSince(start);
-        expect(waited > 1.5 && waited < 4.0, "the shell waits a moment for the worker, then leaves without it");
-        {
-            std::lock_guard guard(fake::lock);
-            fake::release = true;
-        }
-        fake::changed.notify_all();
-        expect(waitFor([] { return fake::returned.load(); }, 2s), "the held write returns after the object is gone");
-        std::this_thread::sleep_for(500ms);  // time for a worker that went on to show it
-        expect(fake::callsAfterReturn == 0, "after that write the worker calls nothing more and touches nothing");
+        expect(ended && child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
+               std::string("held in ") + held.where + ": the shell leaves, and the worker ends without touching it");
     }
 
     std::printf("sound worker's exit: %d passed, %d failed\n", passed, failed);

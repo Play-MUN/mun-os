@@ -21,7 +21,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 import types
 import unittest
 from pathlib import Path
@@ -30,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / "services" / "mun-displayd"
 sys.path.insert(0, str(SERVICE))
 
+from display_fixture import connect_control  # noqa: E402
 import journal  # noqa: E402
 import panel  # noqa: E402
 from panel import H, PIXELS, W, Care, DeviceError, Panel, frame_of, levels, pack  # noqa: E402
@@ -680,14 +680,10 @@ class Service(unittest.TestCase):
                                  "--run", str(self.dir / "run"), "--fake", str(self.log)],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(proc.kill)
-        deadline = time.monotonic() + 10
-        while not os.path.exists(self.sock):
-            self.assertLess(time.monotonic(), deadline, "the socket appeared")
-            time.sleep(0.05)
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.connect(self.sock)
-        conn.settimeout(5)
+        conn = connect_control(proc, self.sock)
+        self.addCleanup(conn.close)
         replies = conn.makefile("r")
+        self.addCleanup(replies.close)
 
         def ask(request):
             conn.sendall((request if isinstance(request, str) else json.dumps(request)).encode() + b"\n")
@@ -720,14 +716,10 @@ class Service(unittest.TestCase):
                                  "--run", str(run), "--fake", str(self.log)],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(proc.kill)
-        deadline = time.monotonic() + 10
-        while not os.path.exists(self.sock):
-            self.assertLess(time.monotonic(), deadline, "the socket appeared")
-            time.sleep(0.05)
-        control = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        control.connect(self.sock)
-        control.settimeout(5)
+        control = connect_control(proc, self.sock)
+        self.addCleanup(control.close)
         replies = control.makefile("r")
+        self.addCleanup(replies.close)
 
         def ask(request):
             control.sendall(json.dumps(request).encode() + b"\n")
@@ -735,6 +727,7 @@ class Service(unittest.TestCase):
 
         def game(path):
             conn = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            self.addCleanup(conn.close)
             conn.settimeout(5)
             conn.connect(path)
             return conn

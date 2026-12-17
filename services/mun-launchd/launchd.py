@@ -43,7 +43,7 @@ import preflight
 from front_display import FrontDisplay
 from system_button import SystemButton
 from save_gate import SaveGate, SAVE_CLIENTS_MAX as SAVE_CLIENTS_MAX
-from save_units import card_naming, directory_saves_spec
+from save_units import card_naming, directory_saves_spec, launch_naming
 
 PROTOCOL = 1
 SOCKET_PATH = Path(os.environ.get("MUN_LAUNCHD_SOCKET", "/run/mun/launchd.sock"))
@@ -369,6 +369,10 @@ class SessionManager:
         info = card.get("info") or {}
         entry = request.get("entry") or ""
         try:
+            naming = launch_naming(info)
+        except ValueError as exc:
+            return {"accepted": False, "error": {"code": "not_runnable", "message": "La tarjeta no dice en qué formato guarda sus partidas", "detail": str(exc)}}
+        try:
             saves = directory_saves_spec(info)
         except ValueError as exc:
             return {"accepted": False, "error": {"code": "not_runnable", "message": "La declaración de partidas de la tarjeta no es válida", "detail": str(exc)}}
@@ -400,7 +404,7 @@ class SessionManager:
                         # read it (_learn_edition: it may come after the launch).
                         "edition": _edition_of(card),
                         "profile": info.get("profile"), "started_at": self.clock(), "saves": saves,
-                        "naming": card_naming(info), "where": where, "entry": entry,
+                        "naming": naming, "where": where, "entry": entry,
                         "front_display": info.get("front_display")}
         try:
             dest = self.runner.prepare_dir(sid)

@@ -56,6 +56,11 @@ class Reader(lib.LibraryHarness):
         saved = []
         self.manager.save(dict(SAVE, slot=self.disc.slot, insertion=self.disc.insertion, payload={"n": n}), saved.append)
         self.settle()
+        # The reply comes from the card service's writer thread: on a loaded
+        # host it can come after settle's fixed pumps. Wait for it, bounded.
+        deadline = time.monotonic() + 5
+        while not saved and time.monotonic() < deadline:
+            self.h.pump(0.1)
         self.assertEqual([reply["ok"] for reply in saved], [True], saved)
 
     def disc_save(self):

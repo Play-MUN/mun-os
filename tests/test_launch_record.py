@@ -307,6 +307,200 @@ class WhatALaterLauncherFinds(Recorded):
         self.assertIsNone(after.result())
 
 
+# The two refusals preflight.refusal() answers with (docs/runtime.md, Before
+# the dashboard stops): one without detail, one with.
+NO_DISPLAY = {"code": "no_display", "message": "No hay ninguna pantalla conectada a la consola"}
+TOO_HOT = {"code": "too_hot", "message": "La consola está demasiado caliente para arrancar un juego",
+           "detail": "cpu0-thermal: 104.0 °C, límite 100.0 °C"}
+# A record an earlier launcher left: one session brought back to the shell,
+# one cut short at `running`, and a last line cut short by a loss of power.
+EARLIER = [
+    '{"v":1,"boot":"boot-1","up":10.5,"at":1797214700.5,"session":"s1","stage":"accepted","card_id":"mun.collect",'
+    '"title":"MUN Collect","version":"0.1.0","where":"card"}',
+    '{"v":1,"boot":"boot-1","up":11.5,"at":1797214701.5,"session":"s1","stage":"result","reason":"exited","code":0}',
+    '{"v":1,"boot":"boot-1","up":12.5,"at":1797214702.5,"session":"s1","stage":"shell_restored"}',
+    '{"v":1,"boot":"boot-1","up":20.5,"at":1797214710.5,"session":"s2","stage":"accepted","card_id":"mun.collect",'
+    '"title":"MUN Collect","version":"0.1.0","where":"card"}',
+    '{"v":1,"boot":"boot-1","up":21.5,"at":1797214711.5,"session":"s2","stage":"running"}',
+]
+EARLIER_TORN = '{"v":1,"boot":"boot-1","up":22.5,"session":"s2","stage":"res'
+
+
+class RefusedLaunches(Recorded):
+    """A launch refused before the dashboard stops is kept as an attempt,
+    apart from the sessions, and changes nothing else."""
+
+    def refuse(self, refusal, boot="boot-1", card=None):
+        h = Harness(card or game_card())
+        h.m.record = self.record(boot)
+        h.m.preflight = lambda: dict(refusal)
+        return h, h.m.launch(REQUEST)
+
+    def lines(self):
+        return [json.loads(line) for line in self.path.read_text().split("\n") if line]
+
+    def test_a_refusal_is_kept_with_its_cause_and_time_and_no_session(self):
+        info = game_card()["info"]
+        for refusal in (NO_DISPLAY, TOO_HOT):
+            with self.subTest(refusal["code"]):
+                if self.path.exists():
+                    self.path.unlink()
+                h = Harness(game_card())
+                h.m.record = self.record("boot-3")
+                h.m.record.uptime, h.m.record.wall = (lambda: 41.25), (lambda: 1797214790.5)
+                h.m.preflight = lambda refusal=refusal: dict(refusal)
+                self.assertEqual(h.m.launch(REQUEST), {"accepted": False, "error": refusal})
+                expected = {"code": refusal["code"]}
+                if "detail" in refusal:
+                    expected["detail"] = refusal["detail"]
+                expected = {"v": launch_record.VERSION, "boot": "boot-3", "up": 41.25, "at": 1797214790.5,
+                            "event": "refused", "refusal": expected,
+                            # What the `accepted` stage would have said of the game; the
+                            # fixture holds no profile and its edition is not known yet.
+                            "attempt": {"card_id": info["id"], "title": info["title"], "version": info["version"],
+                                        "where": "card"}}
+                self.assertEqual(self.lines(), [expected])
+                self.assertEqual(h.m.record.refusals(), [expected])
+                self.assertEqual(launch_record.read(self.path), [], "no stage, no session")
+
+    def test_a_refusal_names_the_place_and_edition_when_they_are_known(self):
+        card = dict(game_card(), edition="e" * 64, library={"location": "console", "key": "console/collect.mun"})
+        self.refuse(TOO_HOT, card=card)
+        attempt, = [entry["attempt"] for entry in self.record().refusals()]
+        self.assertEqual((attempt["where"], attempt["edition"]), ("console", "e" * 64))
+
+    def test_a_refusal_makes_no_session_result_or_event(self):
+        for refusal in (NO_DISPLAY, TOO_HOT):
+            with self.subTest(refusal["code"]):
+                h, answer = self.refuse(refusal)
+                h.pump()
+                self.assertFalse(answer["accepted"])
+                self.assertEqual((h.m.state, h.m.session, h.result()), ("idle", None, None))
+                self.assertEqual((h.events, h.stage_requests, h.shell.log, h.runner.dirs), ([], [], [], set()))
+
+    def test_a_launcher_restart_after_a_refusal_closes_nothing_and_tells_nothing(self):
+        self.after_a_refusal_the_next_start_finds_nothing("boot-1")
+
+    def test_a_console_restart_after_a_refusal_closes_nothing_and_tells_nothing(self):
+        self.after_a_refusal_the_next_start_finds_nothing("boot-2")
+
+    def after_a_refusal_the_next_start_finds_nothing(self, next_boot):
+        for refusal in (NO_DISPLAY, TOO_HOT):
+            with self.subTest(refusal["code"]):
+                self.refuse(refusal, boot="boot-1")
+                kept = self.lines()
+                after = Harness(game_card())
+                after.m.record = self.record(next_boot)
+                self.assertEqual(after.m.record.unfinished(), {})
+                launchd.close_lost_launches(after.m.record, after.m)
+                self.assertIsNone(after.result(), "nothing was interrupted")
+                self.assertEqual(self.lines(), kept, "no not_finished, nothing written")
+        self.assertEqual([entry["refusal"]["code"] for entry in self.record().refusals()], ["no_display", "too_hot"])
+
+    def test_a_later_launch_is_recorded_as_before(self):
+        h, _ = self.refuse(TOO_HOT)
+        h.m.preflight = lambda: None
+        sid = h.m.launch(REQUEST)["session"]
+        h.pump()
+        h.advance(0.5)
+        h.runner.finish(sid)
+        h.advance(0.5)
+        self.assertEqual(h.m.state, "idle")
+        self.assertEqual(self.stages(), WHOLE_SESSION, "the refusal is no stage of it")
+        self.assertEqual(self.record("boot-2").close_unfinished(), {})
+        self.assertEqual(len(self.record().refusals()), 1)
+
+    def test_a_later_launch_the_console_cut_short_is_told_as_before(self):
+        h, _ = self.refuse(NO_DISPLAY)
+        h.m.preflight = lambda: None
+        sid = h.m.launch(REQUEST)["session"]
+        h.pump()
+        h.advance(0.5)
+        after = Harness(game_card())
+        after.m.record = self.record("boot-2")
+        launchd.close_lost_launches(after.m.record, after.m)
+        result = after.result()
+        self.assertEqual((result["session"], result["reason"], result["card_id"]), (sid, "interrupted", CARD_ID))
+        self.assertEqual(list(self.record("boot-3").unfinished()), [])
+
+    def test_a_record_that_cannot_be_written_changes_nothing_of_the_refusal(self):
+        def missing(h):
+            h.m.record.path = self.path.parent / "missing" / "launches.jsonl"
+
+        def refused_by_storage(h):
+            write = patch.object(launch_record, "_append", side_effect=OSError(30, "Read-only file system"))
+            write.start()
+            self.addCleanup(write.stop)
+
+        for name, unwritable in (("missing directory", missing), ("read-only storage", refused_by_storage)):
+            with self.subTest(name):
+                self.messages.clear()
+                h = Harness(game_card())
+                h.m.record = self.record()
+                unwritable(h)
+                h.m.preflight = lambda: dict(TOO_HOT)
+                self.assertEqual(h.m.launch(REQUEST), {"accepted": False, "error": TOO_HOT})
+                h.pump()
+                self.assertEqual((h.m.state, h.m.session, h.result(), h.events, h.shell.log),
+                                 ("idle", None, None, [], []))
+                self.assertEqual(len(self.messages), 1, self.messages)
+                self.assertIn("could not be written", self.messages[0])
+                self.assertFalse(self.path.exists())
+                h.m.preflight = lambda: None
+                sid = h.m.launch(REQUEST)["session"]
+                h.pump()
+                h.advance(0.5)
+                self.assertEqual(h.runner.started, [sid], "and the next launch starts all the same")
+
+    def test_a_refusal_cut_short_by_a_loss_of_power_leaves_the_next_line_whole(self):
+        self.refuse(NO_DISPLAY)
+        torn = self.path.read_bytes()
+        self.path.write_bytes(torn[:len(torn) // 2])
+        h = Harness(game_card())
+        h.m.record = self.record()
+        sid = h.m.launch(REQUEST)["session"]
+        self.assertEqual(self.stages(sid), ["accepted"])
+        self.assertEqual(self.record().refusals(), [])
+
+    def test_refusals_are_bounded_with_the_stages(self):
+        limit = 2000
+        record = self.record(max_bytes=limit)
+        for number in range(200):
+            record.refused({"card_id": f"game.{number}", "title": "x" * 40}, "too_hot", "cpu0-thermal")
+            record.stage(f"s{number}", "accepted", title="x" * 40)
+        files = sorted(p.name for p in self.path.parent.iterdir())
+        self.assertEqual(files, ["launches.jsonl", "launches.jsonl.1"])
+        longest = max(len(line.encode()) for line in self.path.read_text().split("\n")) + 1
+        for name in files:
+            self.assertLess((self.path.parent / name).stat().st_size, limit + longest)
+        self.assertEqual(record.refusals()[-1]["attempt"]["card_id"], "game.199", "the newest is always kept")
+        self.assertEqual(record.entries()[-1]["session"], "s199")
+
+    def test_a_record_written_before_reads_as_it_did(self):
+        self.path.write_text("\n".join(EARLIER + [EARLIER_TORN]))
+        record = self.record("boot-2")
+        written = [json.loads(line) for line in EARLIER]
+        self.assertEqual(record.entries(), written)
+        self.assertEqual(record.unfinished(), {"s2": written[-1]})
+        self.assertEqual(record.refusals(), [])
+
+    def test_a_record_holding_refusals_reads_its_sessions_as_one_without_them(self):
+        refusal = ('{"v":1,"boot":"boot-1","up":%s,"at":1797214705.5,"event":"refused",'
+                   '"attempt":{"card_id":"mun.collect","version":"0.1.0","where":"card"},"refusal":{"code":"no_display"}}')
+        mixed = [refusal % 5.5] + EARLIER[:3] + [refusal % 15.5] + EARLIER[3:] + [EARLIER_TORN]
+        without = self.path.parent / "without.jsonl"
+        without.write_text("\n".join(EARLIER + [EARLIER_TORN]))
+        self.path.write_text("\n".join(mixed))
+        self.assertEqual(launch_record.read(self.path), launch_record.read(without))
+        self.assertEqual(self.record("boot-2").unfinished(), launch_record.LaunchRecord(without, boot="boot-2").unfinished())
+        self.assertEqual([entry["up"] for entry in self.record().refusals()], [5.5, 15.5])
+        after = Harness(game_card())
+        after.m.record = self.record("boot-2")
+        launchd.close_lost_launches(after.m.record, after.m)
+        self.assertEqual((after.result()["session"], after.result()["reason"]), ("s2", "interrupted"))
+        self.assertEqual(after.m.record.unfinished(), {})
+
+
 class Installed(unittest.TestCase):
     def test_the_unit_may_write_where_the_record_is_kept_and_it_is_permanent(self):
         service = dict(unit_file("mun-launchd.service")["Service"])

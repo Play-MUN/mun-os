@@ -372,10 +372,20 @@ class SessionManager:
             saves = directory_saves_spec(info)
         except ValueError as exc:
             return {"accepted": False, "error": {"code": "not_runnable", "message": "La declaración de partidas de la tarjeta no es válida", "detail": str(exc)}}
+        # Where this game's saves are kept (docs/library.md): on the console
+        # for a game of the library, on its card otherwise. What the player
+        # is told names that place.
+        where = "console" if card.get("library") else "card"
         refused = self.preflight() if self.preflight is not None else None
         if refused is not None:
             # Nothing was prepared and the shell was never stopped.
             log(f"launch of {info.get('id')} refused: {refused['code']}" + (f" ({refused['detail']})" if refused.get("detail") else ""))
+            # Kept as an attempt, never as a session: the next launcher would
+            # close a session that has no last stage as one cut short, and
+            # tell the player a game was interrupted that never started.
+            self.record.refused({"card_id": info.get("id"), "title": info.get("title"), "version": info.get("version"),
+                                 "profile": info.get("profile"), "where": where, "edition": _edition_of(card)},
+                                refused["code"], refused.get("detail"))
             return {"accepted": False, "error": refused}
         # Retry only completed sessions, once per new launch request. Never
         # stage more data on a mount we could not reclaim.
@@ -390,11 +400,7 @@ class SessionManager:
                         # read it (_learn_edition: it may come after the launch).
                         "edition": _edition_of(card),
                         "profile": info.get("profile"), "started_at": self.clock(), "saves": saves,
-                        "naming": card_naming(info),
-                        # Where this game's saves are kept (docs/library.md): on
-                        # the console for a game of the library, on its card
-                        # otherwise. What the player is told names that place.
-                        "where": "console" if card.get("library") else "card", "entry": entry,
+                        "naming": card_naming(info), "where": where, "entry": entry,
                         "front_display": info.get("front_display")}
         try:
             dest = self.runner.prepare_dir(sid)

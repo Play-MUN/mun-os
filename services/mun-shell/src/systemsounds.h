@@ -95,7 +95,9 @@
 // setAwake() also on the thread that makes the instance before the
 // application exists. The worker owns the
 // ALSA handle and is joined by the destructor, before any member it reads is
-// destroyed.
+// destroyed; one that a call into the device still holds a moment after the
+// destructor began is left behind instead, and ends without touching the
+// object when that call returns (~SystemSounds).
 #pragma once
 
 #include <QByteArray>
@@ -251,7 +253,10 @@ private:
     void load(const QString &name, int gain);
     void loadFile(const QString &name, const QString &path, int gain, qint64 maxBytes);
     void queue(const SoundPtr &sound);
+    // The worker: serve() until the stop, run() around it for a worker left
+    // behind (systemsounds.cpp, inDevice()).
     void run();
+    void serve();
 
     // How far a sound playing has gone, for heard().
     struct Progress {

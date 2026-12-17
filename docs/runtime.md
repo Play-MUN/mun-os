@@ -12,7 +12,11 @@ internals (states, recovery, adoption after a restart) are in
    serial and content version, and the option of the game's menu when one
    was chosen. The launcher checks, at that moment, that the card is exactly
    that one, valid, of kind `game` with an entry, and that the option is one
-   the card declares (`entry_unknown`); otherwise nothing changes.
+   the card declares (`entry_unknown`). The card's naming generation, which
+   decides its saves' format, must be one of the two the card service
+   reports, or absent (a description from before the generations, read as
+   the earlier one); any other value is refused (`not_runnable`), never
+   guessed. Otherwise nothing changes.
 2. The card service copies `content.entry` into a session directory on an
    executable RAM file system (`/run/mun/launch/<session>/game`, 128 MiB in
    all). The entry must be a regular file of at most 64 MiB whose header is a

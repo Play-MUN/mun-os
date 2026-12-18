@@ -1,6 +1,7 @@
 """A card's edition (mun_card.edition): one name for one game content,
 whatever holds it and whatever progress it carries."""
 
+import resource
 import shutil
 import sys
 import tempfile
@@ -130,6 +131,26 @@ class EditionTests(unittest.TestCase):
         (staging / "content" / "out").unlink()
         (staging / "content" / "out").symlink_to("/usr")
         self.assertNotEqual(self.of(staging), first)
+
+    def test_a_tree_of_more_directories_than_open_files_allowed_is_walked(self):
+        # The card service runs with the default limit of 1,024 open files. The walk holds one directory at a
+        # time, so a content of more directories than the limit reads as it does without one.
+        staging = self.staged()
+        directories = 1100
+        for n in range(directories):
+            part = staging / "content" / f"d{n:04}"
+            part.mkdir()
+            (part / "f").write_bytes(b"%d" % n)
+        unbounded = self.of(staging)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        low = 256   # under the directories' number, well over what the test process holds open
+        self.assertLess(low, directories)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (low, hard))
+        try:
+            bounded = self.of(staging)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        self.assertEqual(bounded, unbounded)
 
     def test_the_walk_can_be_stopped(self):
         staging = self.staged()

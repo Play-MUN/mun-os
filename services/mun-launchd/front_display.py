@@ -11,9 +11,12 @@ While a game starts, the front display shows the loading scene under the
 session's scope; the launcher clears it when the game's first picture is
 up, when it cannot tell that picture, and when the session ends, whatever
 its reason. A clear names its session, so it never ends a later launch's
-scene. When a session ends, whatever its result, the farewell scene plays
-once under its own scope, unless the console is shutting down (systemd says
-"stopping"): a console going down says nothing more on the panel.
+scene. When a session ends, whatever its result, a farewell plays once
+under its own scope: GOOD_GAME after a game that ended well (it exited, or
+the player closed it with the system button; GOOD_ENDS), FAREWELL after any
+other end (a game that failed or crashed, a launch cancelled or refused);
+unless the console is shutting down (systemd says "stopping"): a console
+going down says nothing more on the panel.
 
 A game that declares `mun-display/1` ([front_display] in its manifest)
 gets an endpoint of its session's own: the launcher asks the service for
@@ -47,6 +50,8 @@ SESSIONS = "/run/mun-display/sessions"   # the service's runtime directory (mun-
 LOADING = "loading"
 LOOPS_UNTIL_PICTURE = 100  # the service's limit; its idle deadline bounds the scene anyway
 FAREWELL, FAREWELL_SCOPE = "seeYou", "farewell"
+GOOD_GAME = "goodGame"
+GOOD_ENDS = ("exited", "closed_by_player")   # the session results after which the farewell is GOOD_GAME
 TIMEOUT = 0.1
 STATE_TIMEOUT = 1.0        # for systemd's answer on whether the system is shutting down
 
@@ -80,12 +85,14 @@ class FrontDisplay:
     def done(self, sid: str) -> None:
         self._send({"op": "clear", "scope": sid})
 
-    def farewell(self, sid: str) -> None:
-        """Session `sid` is over: the farewell scene once, then the panel's own idle; nothing at a shutdown."""
+    def farewell(self, sid: str, reason: Optional[str] = None) -> None:
+        """Session `sid` is over, with the result `reason` (launchd's): GOOD_GAME once when it is one of
+        GOOD_ENDS, FAREWELL once otherwise, then the panel's own idle; nothing at a shutdown."""
         if self.stopping():
             self.log(f"front display: the console is shutting down; no farewell after {sid}")
             return
-        self._send({"op": "play", "scene": FAREWELL, "scope": FAREWELL_SCOPE, "loops": 1})
+        scene = GOOD_GAME if reason in GOOD_ENDS else FAREWELL
+        self._send({"op": "play", "scene": scene, "scope": FAREWELL_SCOPE, "loops": 1})
 
     def open_session(self, sid: str, uid: int) -> Optional[str]:
         """The path of an endpoint for the session's game (uid), or None when the service gives none."""

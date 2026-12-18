@@ -11,34 +11,37 @@ automatically.
 Every scene with words is in the console's language, English or Spanish
 (Settings › Language), from the start on: MUN Shell tells the display's
 service the language when it starts and whenever the player changes it,
-and the service keeps it, so the next start's "please wait" is already in
+and the service keeps it, so the next start's "Warming up" is already in
 it. A console that has never told it, its first start included, shows the
 English scenes until it does. The MUN mark has no words.
 
 | Scene | English | Spanish |
 | --- | --- | --- |
-| Starting | please wait | un momento |
-| The dashboard | welcome | bienvenido |
-| A game | Loading game | Cargando juego |
-| Leaving a game | see you next time | hasta la próxima |
-| Turning off | see you later | nos vemos más tarde |
+| Starting | Warming up | Calentando motores |
+| The dashboard | Hello! | ¡Hola! |
+| A game | Here we go! | ¡Allá vamos! |
+| Leaving a game that ended well | Good game! | ¡Buena partida! |
+| Leaving a game any other way | See you next time! | ¡Hasta la próxima! |
+| Turning off | See you soon! | ¡Nos vemos pronto! |
 
-- **Starting:** "please wait" from the moment the display's service is up
+- **Starting:** "Warming up" from the moment the display's service is up
   until the dashboard is on the TV. A start that never reaches the
   dashboard goes dark after two minutes.
 - **The dashboard:** the first time in a boot, the MUN mark, then
-  "welcome" for eight seconds; then the panel goes dark.
-- **A game:** "loading" as the launch is accepted. How it ends depends on
+  "Hello!" for eight seconds; then the panel goes dark.
+- **A game:** "Here we go!" as the launch is accepted. How it ends depends on
   whether the console can see the game's first picture
   ([runtime](runtime.md#first-picture)):
-  - `linux-arm64-gl-v0`, a first picture the console sees: "loading"
+  - `linux-arm64-gl-v0`, a first picture the console sees: "Here we go!"
     repeats until that picture is up, and ends then. Where the console
     cannot tell that picture, it ends as the game starts.
-  - `linux-arm64-v0`, no first picture the console can see: "loading" plays
+  - `linux-arm64-v0`, no first picture the console can see: "Here we go!" plays
     once and ends by itself, however long the game takes to show something.
-- **Leaving a game:** "see you" once, whatever the result; not when the
-  console is turning off.
-- **Turning off:** "see you later", then a sweep wipes it to dark, once
+- **Leaving a game:** once, whatever the result: "Good game!" when the
+  game ended well (it exited, or the player closed it with the system
+  button), "See you next time!" when it failed, crashed or did not start,
+  or its launch was cancelled. Nothing when the console is turning off.
+- **Turning off:** "See you soon!", then a sweep wipes it to dark, once
   the console's other services have stopped. It also shows on a panel that
   had gone to sleep, and never holds the console up for more than six
   seconds. A restart of the display's service alone shows nothing.
@@ -51,7 +54,7 @@ English scenes until it does. The MUN mark has no words.
   lights up for it and goes dark again; a picture that stays comes back
   behind it. A game is played from the moment its launch is accepted until
   its session ends, whether or not it draws on the panel, so the sweep never
-  lights the panel during a game, also once "loading" is over. A game that
+  lights the panel during a game, also once "Here we go!" is over. A game that
   starts stops a sweep under way.
 
 The player's Off in Settings keeps all of these dark.

@@ -1340,7 +1340,8 @@ class TheConsolesScenes(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("launcher_front", ROOT / "services/mun-launchd/front_display.py")
         launcher = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(launcher)
-        asked = set(BOOT_SCENES) | {name for _, name in GREETING} | {launcher.LOADING, launcher.FAREWELL, GOODBYE}
+        asked = set(BOOT_SCENES) | {name for _, name in GREETING} | {launcher.LOADING, launcher.FAREWELL, launcher.GOOD_GAME,
+                                                                    GOODBYE}
         self.assertLessEqual(asked, set(names))
         # The scenes with words the console shows on its own are there in Spanish (README.md, its own scenes): of
         # BOOT_SCENES the first, which it carries; the mark has no words.

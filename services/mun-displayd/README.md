@@ -54,7 +54,7 @@ for them by name:
 | The service is up, the console starting | `pleaseWait` (or `startingUp` if it is missing) | the service itself | repeated under scope `boot` until the dashboard, so it keeps moving |
 | The dashboard is on the TV, first time in a boot | `mark`, then `welcome` | the shell (`dashboard`) | played in turn under scope `greeting`; the welcome stays `welcome_for` seconds (8) from its first frame, then the panel goes dark |
 | A game is launched | `loading` | the launcher | under the session's scope: repeated until the game's first picture where the launcher sees it (`linux-arm64-gl-v0`), played once and ended by itself where it cannot (`linux-arm64-v0`) |
-| A session ends, whatever its result | `seeYou` | the launcher | played once under scope `farewell`; not while the console shuts down |
+| A session ends, whatever its result | `goodGame` after a game that ended well (it exited, or the player closed it), `seeYou` after any other end | the launcher | played once under scope `farewell`; not while the console shuts down |
 | The console shuts down | `powerOff` | the service itself, stopped (SIGTERM) while `systemctl is-system-running` says `stopping` | played once under scope `goodbye`, to its end, at most `GOODBYE_MAX` seconds (6); the panel is dark after it |
 
 The start-up's scene is the first scene, so the idle clock starts with it
@@ -89,9 +89,9 @@ above `GOODBYE_MAX`.
 A scene with words may be there in a language too: `NAME.LANG.bin`, `LANG`
 two lower-case letters, beside `NAME.bin`, the same scene and length with
 only its words in that language. `scenes/` carries Spanish files (`es`)
-of `pleaseWait` ("un momento"), `welcome` ("bienvenido"), `loading`
-("Cargando juego"), `loadingLoop`, `seeYou` ("hasta la próxima") and
-`powerOff` ("nos vemos más tarde"); the
+of `pleaseWait` ("Calentando motores"), `welcome` ("¡Hola!"), `loading`
+("¡Allá vamos!"), `loadingLoop`, `goodGame` ("¡Buena partida!"), `seeYou`
+("¡Hasta la próxima!") and `powerOff` ("¡Nos vemos pronto!"); the
 English ones are the files without a language, and `mark` has no words.
 
 The shell says the console's language (`language`, `{"language": "es"}`)

@@ -26,8 +26,10 @@ saves: [docs/saves.md](../../docs/saves.md).
    launcher can see, played once otherwise. The scene is cleared with that
    scope when the first picture is up, when that picture cannot be told,
    and when the session ends, whatever its reason; then the launcher says
-   the game is over and the farewell scene (`seeYou`) plays once, unless
-   the console is shutting down. A launcher that restarts says the game it
+   the game is over and a farewell plays once, unless the console is
+   shutting down: `goodGame` after a game that ended well (it exited, or
+   the player closed it with the system button), `seeYou` after any other
+   end. A launcher that restarts says the game it
    adopts is played, and every session it finds ended is over. Each
    request is one line written to the display socket, never answered and
    never waited for; with no display service the launcher says so once in

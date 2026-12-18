@@ -918,6 +918,7 @@ class SessionManager:
         if self.session is None:
             return
         elapsed = self.clock() - self.session.get("started_at", self.clock())
+        self.session["ended_as"] = reason   # the front display's farewell (_cleanup)
         log(f"session {self.session['id']}: result {reason} (code={code}, signal={signal}) after {elapsed:.2f}s"
             + (f": {detail}" if detail else ""))
         self.record.stage(self.session["id"], "result", reason=reason, code=code, signal=signal,
@@ -972,6 +973,7 @@ class SessionManager:
             self.unsettled = {self.session["id"]: self.asked}
         self.asked = None
         ended = self.session["id"] if self.session else None
+        ended_as = self.session.get("ended_as") if self.session else None
         if self.session:
             if self.remove_ended(self.session["id"], self.runner.remove_dir):
                 log(f"session {self.session['id']}: cleaned up, restoring shell")
@@ -991,7 +993,7 @@ class SessionManager:
             if endpoint:
                 self.front.close_session(ended)
             self.front.game(ended, active=False)
-            self.front.farewell(ended)    # whatever the result; not while the console shuts down
+            self.front.farewell(ended, ended_as)    # whatever the result, said by it; not at a shutdown
         self._set_state("idle")
         self.shell.start()
         if ended:

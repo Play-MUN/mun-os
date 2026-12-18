@@ -27,7 +27,8 @@ from display_fixture import connect_control  # noqa: E402
 import display_hold  # noqa: E402
 import launch_record  # noqa: E402
 import launchd  # noqa: E402
-from front_display import LOADING, LOOPS_UNTIL_PICTURE, FrontDisplay, system_stopping  # noqa: E402
+from front_display import (FAREWELL, GOOD_ENDS, GOOD_GAME, LOADING, LOOPS_UNTIL_PICTURE, FrontDisplay,  # noqa: E402
+                           system_stopping)
 from test_launchd import FakeDRM, Harness, RecordedRunner, game_card  # noqa: E402
 import test_displayd as display  # noqa: E402  (its player fixture, and the service's modules on the path)
 from control import dispatch  # noqa: E402
@@ -59,8 +60,8 @@ class Calls:
     def done(self, sid):
         self.calls.append(("done", sid))
 
-    def farewell(self, sid):
-        self.calls.append(("farewell", sid))
+    def farewell(self, sid, reason=None):
+        self.calls.append(("farewell", sid, reason))
 
     def activity(self):
         self.calls.append(("activity",))
@@ -120,8 +121,8 @@ class InTheLauncher(unittest.TestCase):
         h.advance(0.5)
         h.runner.status[sid] = {"active": False, "finished": True, "code": 0, "signal": None}
         self.until_idle(h)
-        self.assertEqual(h.front.calls[-3:], [("done", sid), ("game", sid, False), ("farewell", sid)],
-                         "cleared, the game over, then the farewell")
+        self.assertEqual(h.front.calls[-3:], [("done", sid), ("game", sid, False), ("farewell", sid, "exited")],
+                         "cleared, the game over, then the farewell, with how it ended")
         self.assertTrue(all(call[1] == sid for call in h.front.calls))
 
     def test_a_cancelled_launch_clears_it_too(self):
@@ -129,7 +130,7 @@ class InTheLauncher(unittest.TestCase):
         h.m.system_button()
         self.until_idle(h)
         self.assertEqual(h.front.calls, [("game", sid, True), ("loading", sid, True), ("done", sid),
-                                         ("game", sid, False), ("farewell", sid)],
+                                         ("game", sid, False), ("farewell", sid, "cancelled")],
                          "a session that ends, whatever its result, says goodbye")
 
     def test_a_framebuffer_game_plays_the_scene_once_and_it_is_not_cut_at_start(self):
@@ -187,7 +188,8 @@ class InTheLauncher(unittest.TestCase):
                 self.assertEqual(h.result()["reason"], reason)
                 said = [call for call in h.front.calls if call[0] == "game"]
                 self.assertEqual(said, [("game", sid, True), ("game", sid, False)], "played once, over once")
-                self.assertEqual(h.front.calls[-2:], [("game", sid, False), ("farewell", sid)], "over before goodbye")
+                self.assertEqual(h.front.calls[-2:], [("game", sid, False), ("farewell", sid, reason)],
+                                 "over before goodbye, which is told how it ended")
 
     def test_a_launcher_that_restarts_says_the_game_it_adopts_played_and_every_other_over(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -211,7 +213,7 @@ class InTheLauncher(unittest.TestCase):
             self.assertEqual({call[1] for call in said if not call[2]}, {"s2", "s3", "s4"})
             runner.units.finish("s1", code=0)
             self.until_idle(h)
-            self.assertEqual(h.front.calls[-3:], [("done", "s1"), ("game", "s1", False), ("farewell", "s1")],
+            self.assertEqual(h.front.calls[-3:], [("done", "s1"), ("game", "s1", False), ("farewell", "s1", "exited")],
                              "the adopted game ends as any other")
 
     def test_a_launcher_that_restarts_says_over_a_session_of_this_boot_it_finds_only_in_the_record(self):
@@ -384,6 +386,20 @@ class TheClient(unittest.TestCase):
         __import__("threading").Thread(target=serve, daemon=True).start()
         return path, lines
 
+    def test_a_game_that_ended_well_gets_good_game_and_any_other_end_see_you(self):
+        path, lines = self.listening()
+        front = FrontDisplay(path, log=self.lines.append, stopping=lambda: False)
+        ends = (("exited", GOOD_GAME), ("closed_by_player", GOOD_GAME), ("failed", FAREWELL), ("crashed", FAREWELL),
+                ("start_failed", FAREWELL), ("cancelled", FAREWELL), ("no_image", FAREWELL), (None, FAREWELL))
+        for reason, _ in ends:
+            front.farewell("s1", reason)
+        until = time.monotonic() + 5
+        while len(lines) < len(ends) and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual([line["scene"] for line in lines], [scene for _, scene in ends])
+        self.assertEqual({(line["scope"], line["loops"]) for line in lines}, {("farewell", 1)})
+        self.assertEqual(set(GOOD_ENDS), {"exited", "closed_by_player"}, "a game ended well: exited, or closed")
+
     def test_the_farewell_is_one_play_of_see_you_and_none_while_the_console_shuts_down(self):
         path, lines = self.listening()
         stopping = [False]
@@ -536,7 +552,7 @@ class GamesEndpoint(InTheLauncher):
         h.runner.status[sid] = {"active": False, "finished": True, "code": 0, "signal": None}
         self.until_idle(h)
         self.assertEqual(h.front.calls[-4:], [("done", sid), ("close_session", sid), ("game", sid, False),
-                                              ("farewell", sid)],
+                                              ("farewell", sid, "exited")],
                          "the game's frame goes before the farewell is asked for")
 
     def test_a_game_that_does_not_declare_it_or_a_service_that_gives_none_changes_nothing(self):

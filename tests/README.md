@@ -43,7 +43,7 @@ by every image build.
 | `test_save_gate.py` | Delayed replies across sessions and cleanup after a socket registration failure |
 | `test_launchd.py` | The launcher: launch flow, identity, runtime profiles, environment, results, cleanup, recovery |
 | `test_launch_cleanup.py` | The cleanup helper and unit |
-| `test_launch_record.py` | The durable record of launch stages: order, syncing, bounds, sessions cut short |
+| `test_launch_record.py` | The durable record of launch stages: order, syncing, bounds, sessions cut short, launches refused before they start |
 | `test_system_button.py` | The system button during a game: the hold, devices that come and go, what it ends in each state of a launch |
 | `test_first_image.py` | A game's first picture: when the launcher can tell it, the stage it records, the end of a session that shows none |
 | `test_preflight.py` | What refuses a launch before the dashboard stops: no display plugged in, a thermal zone at its limit; the limits read from the kernel's trip points |

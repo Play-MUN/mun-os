@@ -842,7 +842,7 @@ QtObject {
     }
 
     function system() {
-        const hours = [0, 1, 3, 6]
+        const hours = [0, 1, 2, 3, 6]
         return {
             kicker: t("SYSTEM", "SISTEMA"),
             title: t("System", "Sistema"),
@@ -850,7 +850,8 @@ QtObject {
             options: [
                 head(t("POWER", "ENERGÍA")),
                 choice(t("Auto power off", "Apagado automático"),
-                       [t("Never", "Nunca"), t("After 1 hour", "Tras 1 hora"), t("After 3 hours", "Tras 3 horas"), t("After 6 hours", "Tras 6 horas")],
+                       [t("Never", "Nunca"), t("After 1 hour", "Tras 1 hora"), t("After 2 hours", "Tras 2 horas"), t("After 3 hours", "Tras 3 horas"),
+                        t("After 6 hours", "Tras 6 horas")],
                        hours.indexOf(ShellSettings.autoPowerOffHours), i => ShellSettings.autoPowerOffHours = hours[i]),
                 action(t("Turn off console", "Apagar consola"), "", shell.askPowerOff),
                 head("SOFTWARE"),

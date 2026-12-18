@@ -5007,7 +5007,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
 def settings_cases(shell: Shell, checks: Checks):
     """The player's settings file (settings.qml)."""
     defaults = {"language": "en", "clockFormat": "24h", "safeArea": 100, "systemSounds": True, "gameSounds": True,
-                "shapeMode": "full", "reduceMotion": False, "autoPowerOffHours": 1}
+                "shapeMode": "full", "reduceMotion": False, "autoPowerOffHours": 2}
 
     def run(name, settings, steps, before=None):
         state = shell.work / name / "state"
@@ -5042,7 +5042,7 @@ def settings_cases(shell: Shell, checks: Checks):
 
     # Values outside the allowed set read as their defaults.
     states, _ = run("settings-out-of-range", "[display]\nsafe-area=55\nreduce-motion=maybe\n"
-                    "[interface]\nlanguage=fr\nclock=13h\n[power]\nauto-off-hours=2\n[shape]\nmode=loud\n", [])
+                    "[interface]\nlanguage=fr\nclock=13h\n[power]\nauto-off-hours=4\n[shape]\nmode=loud\n", [])
     checks.expect("settings-out-of-range", "a value outside the allowed set reads as its default",
                   values(states.get("start")) == defaults, states.get("start"))
 

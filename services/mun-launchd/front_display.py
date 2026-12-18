@@ -4,7 +4,9 @@ While a game starts, the front display shows the loading scene under the
 session's scope; the launcher clears it when the game's first picture is
 up, when it cannot tell that picture, and when the session ends, whatever
 its reason. A clear names its session, so it never ends a later launch's
-scene.
+scene. When a session ends, whatever its result, the farewell scene plays
+once under its own scope, unless the console is shutting down (systemd says
+"stopping"): a console going down says nothing more on the panel.
 
 A game that declares `mun-display/1` ([front_display] in its manifest)
 gets an endpoint of its session's own: the launcher asks the service for
@@ -30,19 +32,33 @@ import json
 import os
 import socket
 import stat
+import subprocess
 from typing import Callable, Optional
 
 SOCKET = "/run/mun/display.sock"
 SESSIONS = "/run/mun-display/sessions"   # the service's runtime directory (mun-displayd.service, --run)
 LOADING = "loading"
 LOOPS_UNTIL_PICTURE = 100  # the service's limit; its idle deadline bounds the scene anyway
+FAREWELL, FAREWELL_SCOPE = "seeYou", "farewell"
 TIMEOUT = 0.1
+STATE_TIMEOUT = 1.0        # for systemd's answer on whether the system is shutting down
+
+
+def system_stopping() -> bool:
+    """systemd says the system is shutting down (`systemctl is-system-running`: "stopping"). False when it
+    cannot be asked or does not answer in time: a farewell then plays."""
+    try:
+        state = subprocess.run(["systemctl", "is-system-running"], capture_output=True, text=True,
+                               timeout=STATE_TIMEOUT, check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return state == "stopping"
 
 
 class FrontDisplay:
     def __init__(self, path: str = SOCKET, log: Callable[[str], None] = print, timeout: float = TIMEOUT,
-                 sessions: str = SESSIONS):
-        self.path, self.log, self.timeout, self.sessions = path, log, timeout, sessions
+                 sessions: str = SESSIONS, stopping: Callable[[], bool] = system_stopping):
+        self.path, self.log, self.timeout, self.sessions, self.stopping = path, log, timeout, sessions, stopping
         self.absent = False  # said once, until the service is back
 
     def loading(self, sid: str, *, until_picture: bool) -> None:
@@ -51,6 +67,13 @@ class FrontDisplay:
 
     def done(self, sid: str) -> None:
         self._send({"op": "clear", "scope": sid})
+
+    def farewell(self, sid: str) -> None:
+        """Session `sid` is over: the farewell scene once, then the panel's own idle; nothing at a shutdown."""
+        if self.stopping():
+            self.log(f"front display: the console is shutting down; no farewell after {sid}")
+            return
+        self._send({"op": "play", "scene": FAREWELL, "scope": FAREWELL_SCOPE, "loops": 1})
 
     def open_session(self, sid: str, uid: int) -> Optional[str]:
         """The path of an endpoint for the session's game (uid), or None when the service gives none."""

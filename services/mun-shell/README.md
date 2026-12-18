@@ -48,7 +48,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `src/renderinfo.*` | How the window is drawn: the software renderer or a graphics API, whether that API is accelerated, the renderer and render loop, in the journal |
 | `src/memory.*` | Once the start-up is over, most of the memory the shell frees goes back to the system (glibc's thresholds fixed, then a trim) |
 | `src/launchclient.*` | Client of `mun-launchd`: `launch(slot, serial, version)`, `release(serial)`, `acknowledge()`, launcher state and the last session result (read from `/run/mun/launch/last-result.json` at start, then over the socket) |
-| `src/frontdisplay.*` | Client of `mun-displayd` ([services/mun-displayd](../mun-displayd/README.md)): Settings › Display › Front display (Off, Night, Normal, High) as the service holds it, whether a change was kept, and the player's activity: an application-wide filter sends `activity` at most once a second on any key press, the controllers' included, never which key. With no service, the row says the display is not found |
+| `src/frontdisplay.*` | Client of `mun-displayd` ([services/mun-displayd](../mun-displayd/README.md)): Settings › Display › Front display (Off, Night, Normal, High) as the service holds it, whether a change was kept, and the player's activity: an application-wide filter sends `activity` at most once a second on any key press, the controllers' included, never which key; and `dashboard` once a start, when the dashboard is on the TV (the service ends its start-up scene and greets once a boot). With no service, the row says the display is not found |
 | `src/backdrop.*`, `src/heroicon.*` | Home's painted layers: the network of light behind everything, and the large object of the entry in focus |
 | `src/networknode.*`, `shaders/network.*` | The network on a graphics API: one geometry, built once, that the GPU places on every frame |
 | `src/orbitalbackdrop.*`, `shaders/eclipse.*`, `shaders/wave.*` | Home's background in the orbital design: the night and its haze, the eclipse, the orbit and its dots, the waves; on a graphics API meshes and shaders moving at 10 frames a second, on the software renderer one still picture |
@@ -69,6 +69,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `qml/stage/`, `src/stageimages.*`, `src/arcline.*`, `icons/`, `images/stage/`, `tools/icon_atlas.py` | The stage, the interface the shell starts (*The stage*): its design values, text, icons, top bar, navigation arc and hints, Home, Games, Universe, Settings and the dialogs; the pictures it is given; the icons' SVG sources, the atlas made from them and the tool that makes it |
 | `fonts/` | Archivo, Michroma and Outfit, compiled in, with their licences |
 | `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`launch.wav`, `game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`); the start-up's sound is not among them: the image carries it (`/usr/share/mun-shell/startup.wav`, `MUN_SHELL_STARTUP_SOUND`) |
+| `startup.wav` | The start-up's sound (16-bit 48 kHz stereo PCM), not compiled in: the image build installs it as `/usr/share/mun-shell/startup.wav`, under its own terms (`NAME-AND-LOGO.txt`) |
 | `deploy/mun-shell.service` | systemd unit on tty1 as user `mun-shell` with the display (DRM) and evdev environment and the state directory |
 | `deploy/mun-shell.sudoers` | Allows that user exactly the words of five root helpers: `mun-power`, `mun-reset`, `mun-time`, `mun-network` and `mun-bluetooth` |
 | `deploy/mun-power` | Root-side helper with a fixed vocabulary in front of `systemctl` |
@@ -181,8 +182,9 @@ service and the launcher have answered, "A Skip" shows at the bottom right
 and A (or Enter, or Space) ends the start-up; until then no key does
 anything. When the intro is over (5 s), Home comes in if they have
 answered; if not, the mark stays, still, until they do, or 20 s after the
-start whatever they do. The start-up's sound is not part of this source:
-an image carries it (`/usr/share/mun-shell/startup.wav`, or the file
+start whatever they do. The start-up's sound, `startup.wav` here (under
+its own terms: `NAME-AND-LOGO.txt`), is not compiled in: an image carries
+it (`/usr/share/mun-shell/startup.wav`, or the file
 `MUN_SHELL_STARTUP_SOUND` names; 16-bit 48 kHz stereo PCM, at most
 4 MiB). Without it there is no intro: the screen stays black until the
 system is ready (or 20 s), and Home comes in; the intro never holds the

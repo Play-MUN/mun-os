@@ -20,7 +20,7 @@ POLICY: Dict[str, Any] = {
     "region_after": 20.0, "region_level": 8, "region_pixels": 64, "region_dim": 0.5,
     "shift_every": 30.0,
     "sample_every": 0.5,
-    "sweep_time": 1.6, "sleep_sweep": 1, "sweep_every": 0.0,
+    "sweep_time": 1.6, "sleep_sweep": 1, "sweep_every": 1800.0,
     "retries": 3, "retry_delay": 0.05,
 }
 
@@ -41,7 +41,7 @@ RANGES: Dict[str, Tuple[type, float, float]] = {
     "sample_every": (float, 1 / FPS, 2.0),
     "sweep_time": (float, 0.1, 10.0),
     "sleep_sweep": (int, 0, 1),
-    "sweep_every": (float, 0.0, 3600.0),  # 0: only transitions sweep
+    "sweep_every": (float, 0.0, 3600.0),  # care's sweep when nothing is played (player.py); 0: never
     "retries": (int, 0, 10),              # 0: a device error stops the service at once
     "retry_delay": (float, 0.0, 1.0),
 }

@@ -730,13 +730,16 @@ class BuildInfoTests(unittest.TestCase):
                          "the MUN Shape format the console reads, from the checker the card service uses, and "
                          "beside it, for tools that know them, its minor version and the motion draft it plays")
 
-    def test_build_info_names_the_startup_sound_it_was_given(self):
-        given = {"file": "/usr/share/mun-shell/startup.wav", "size": 960044, "sha256": "f" * 64,
-                 "source": "outside this repository"}
-        (self.tmp / "startup-sound.json").write_text(json.dumps(given))
-        self.assertEqual(self.build_info()["startup_sound"], given)
+    def test_build_info_names_the_startup_sound_the_image_carries(self):
+        for source in ("this repository", "given to the build"):
+            given = {"file": "/usr/share/mun-shell/startup.wav", "size": 960044, "sha256": "f" * 64, "source": source}
+            (self.tmp / "startup-sound.json").write_text(json.dumps(given))
+            self.assertEqual(self.build_info()["startup_sound"], given)
         build = (MKOSI / "mkosi.build.chroot").read_text()
-        self.assertIn('"$SRCDIR/assets/startup.wav" "$DESTDIR/usr/share/mun-shell/startup.wav"', build,
+        self.assertTrue((ROOT / "services" / "mun-shell" / "startup.wav").is_file(), "the repository carries it")
+        self.assertIn('SOUND="$MUN/services/mun-shell/startup.wav"', build, "every build takes the repository's")
+        self.assertIn('SOUND="$SRCDIR/assets/startup.wav"', build, "or the one given to it, in its place")
+        self.assertIn('install -D -m 0644 "$SOUND" "$DESTDIR/usr/share/mun-shell/startup.wav"', build,
                       "installed where the shell reads it")
         self.assertIn('"$ARTIFACTS/startup-sound.json" "$OUT/startup-sound.json"', (OS / "builder" / "build.sh").read_text())
 

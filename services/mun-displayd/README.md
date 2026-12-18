@@ -4,15 +4,15 @@ The one writer of MUN's front display, 3MB1: a 256 × 64 yellow OLED with
 16 grey levels per pixel (Winstar WEA025664ALAP3N00001, SSD1362 controller)
 on a spidev device. In Python.
 
-**State: in the image, without scenes.** `./mun dev build` installs the
-service, its unit, user and group, the udev rule for the panel's SPI device
-and the link to its control socket (`deploy/`). It starts only where that
-device is, `/dev/spidev12.0` (the Q6A's SPI 12): a virtual console, or a
-board without the panel or without SPI 12 enabled, runs as without the panel.
-The front display's own scenes are still to be designed, so none is
-installed and the service runs with no saver; panel care still dims, moves
-and puts the panel to sleep. Enabling SPI 12 on the Q6A is not part of the
-image yet.
+**State: in the image, with the console's own scenes.** `./mun dev build`
+installs the service, its unit, user and group, the udev rule for the
+panel's SPI device, the link to its control socket (`deploy/`) and the
+scenes (`scenes/`, in `/usr/share/mun/display/scenes`). It starts only
+where that device is, `/dev/spidev12.0` (the Q6A's SPI 12): a virtual
+console, or a board without the panel or without SPI 12 enabled, runs as
+without the panel. None of the scenes is a saver, so the service runs with
+none; panel care still dims, moves, sweeps and puts the panel to sleep.
+Enabling SPI 12 on the Q6A is not part of the image yet.
 
 ## Files
 
@@ -27,6 +27,7 @@ image yet.
 | `control.py` | The control socket and the service's one loop |
 | `games.py` | A game's session: the `mun-display/1` wire and the session's endpoint |
 | `journal.py` | Where every module writes |
+| `scenes/` | The console's own scenes (*The console's own scenes*), under their own terms (`NAME-AND-LOGO.txt`) |
 | `deploy/` | The image's files: the unit, user and group, the device rule, the socket's link, `stage.sh` |
 
 ## What it does
@@ -37,6 +38,37 @@ image yet.
   a second, asked for over its control socket.
 - Applies the player's preferences: Off, and a brightness level.
 - Applies panel care whatever is shown.
+- Shows the console's own moments: its start-up, its greeting once the
+  dashboard is on the TV, and care's sweep when nothing is played.
+
+## The console's own scenes
+
+`scenes/` holds the scenes the console shows on its own; the image installs
+them where the unit's `--scenes` looks. The service and the launcher ask
+for them by name:
+
+| When | Scene | Asked by | How |
+| --- | --- | --- | --- |
+| The service is up, the console starting | `pleaseWait` (or `startingUp` if it is missing) | the service itself | held under scope `boot` |
+| The dashboard is on the TV, first time in a boot | `mark`, then `welcome` | the shell (`dashboard`) | played in turn under scope `greeting`; the welcome's last frame stays |
+| A game is launched | `loading` | the launcher | repeated under the session's scope until the game's first picture |
+| A session ends, whatever its result | `seeYou` | the launcher | played once under scope `farewell`; not while the console shuts down |
+
+The start-up's scene is the first scene, so the idle clock starts with it
+and a boot that never reaches the dashboard goes dark at `off_after`. The
+first `dashboard` of a boot ends it, starts the idle clock again (the
+player has just turned the console on) and plays the greeting; later ones
+answer `{"shown": false, "why": "done"}`. A file in the runtime directory
+(`/run/mun-display/greeted`, gone at the next boot) keeps a restart of the
+service from showing the start-up again. The player's Off keeps all of them
+dark, and turning the display on later replays none.
+
+A scene that is not there is not an error: `play` and `hold` answer
+`{"shown": false, "why": "missing"}`, nothing is lit, and the journal says
+so once a scene. A file that is there but is not whole frames is refused
+(`bad_value`). The other files of `scenes/` (`intro`, `loadingLoop`,
+`sweep`, `powerOff`, `powerOffFade`) are installed for what is still to use
+them; nothing asks for them yet.
 
 ## Brightness
 
@@ -74,16 +106,17 @@ starts with `game:`, the name of a session's frames.
 ### `clear` is not `off`
 
 A scene the system starts carries a scope (a launch's session, `boot`,
-`dashboard`). It ends with `clear` and the same scope, and the next scene can
-show. A `clear` with another scope leaves the scene alone, so a late cleanup
-from an earlier launch cannot end a later one.
+`greeting`, `farewell`). It ends with `clear` and the same scope, and the
+next scene can show. A `clear` with another scope leaves the scene alone,
+so a late cleanup from an earlier launch cannot end a later one.
 
 `off` is the player's choice. It turns the panel dark at once, outlasts
 restarts and reboots, and wins over every scene. Only `enable` undoes it.
 
 ### Idle
 
-A trusted player action (`activity`, `enable`) restarts the idle clock.
+A trusted player action (`activity`, `enable`, and the first `dashboard`
+of a boot) restarts the idle clock.
 Scenes do not: a system that keeps sending pictures cannot keep the panel
 lit. After `dim_after` (30 s) the panel dims over `dim_ramp` (10 s) to 6, or
 to the player's level if that is lower; at `off_after` (120 s) it goes dark,
@@ -149,8 +182,16 @@ static check slower than a minute.
   trail is not.
 - **Shift:** a static picture moves by one pixel every 30 s around a 2 × 2
   square, only when nothing would be cut off.
-- **Sweep:** decoration for transitions; it never wakes the panel or delays
-  sleep.
+- **Sweep:** the sweep (a bright column crossing left to right with a short
+  rain of dots behind it, `panel.swept`) crosses the panel every
+  `sweep_every` seconds (30 minutes; 0 turns it off, at most an hour) when
+  nothing is played: no game's session and no scene playing. Over a held
+  scene's last frame or the saver the picture comes back behind it; a dark
+  panel, asleep or with nothing to show, is lit for the sweep alone, at the
+  dimmed level, and goes dark again, without starting the idle clock.
+  While a game or a scene plays it waits, and sweeps once it is over. Not
+  under the player's Off. The `sweep` request is decoration for
+  transitions; it never wakes the panel or delays sleep.
 
 ## Device errors
 
@@ -185,6 +226,8 @@ compatible, on purpose. The service refuses its arguments.
 ## Tests
 
 `tests/test_displayd.py`, with a recorder for the panel and a model of the
-controller's lock; `make check-services` runs them. Not covered: the real
-panel (brightness, the lowest grey levels at 6, heat, wear), the Q6A's
-spidev timing, and a running system that sends scenes.
+controller's lock; `make check-services` runs them. The console's moments
+are tested with scenes the tests make, and the scenes of `scenes/` are
+checked whole and present. Not covered: the real panel (brightness, the
+lowest grey levels at 6, heat, wear), the Q6A's spidev timing, and a
+running console that boots, reaches the dashboard and plays a game.

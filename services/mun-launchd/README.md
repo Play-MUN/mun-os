@@ -23,9 +23,11 @@ saves: [docs/saves.md](../../docs/saves.md).
    first picture for a profile whose picture the launcher can see, played
    once otherwise. The scene is cleared with that scope when the first
    picture is up, when that picture cannot be told, and when the session
-   ends, whatever its reason. This is one line written to the display
-   socket, never answered and never waited for; with no display service the
-   launcher says so once in its journal and the launch goes on unchanged.
+   ends, whatever its reason; then the farewell scene (`seeYou`) plays
+   once, unless the console is shutting down. Each request is one line
+   written to the display socket, never answered and never waited for; with
+   no display service the launcher says so once in its journal and the
+   launch goes on unchanged.
 3. It creates `/run/mun/launch/<sid>/` (root:mun-game 0750, `work/`
    owned by the game user) and asks cardd, over the root-only control socket,
    to copy the entry there. cardd reads the file from its private mount

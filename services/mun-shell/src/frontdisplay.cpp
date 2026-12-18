@@ -59,6 +59,23 @@ void FrontDisplay::turnOff()
     refresh();
 }
 
+void FrontDisplay::dashboard()
+{
+    if (m_dashboard != Dashboard::NotShown)
+        return;
+    m_dashboard = Dashboard::Untold;
+    ask({{QStringLiteral("op"), QStringLiteral("dashboard")}});
+}
+
+bool FrontDisplay::queued(const QString &op) const
+{
+    for (const QJsonObject &request : m_queue) {
+        if (request.value(QStringLiteral("op")).toString() == op)
+            return true;
+    }
+    return false;
+}
+
 bool FrontDisplay::eventFilter(QObject *watched, QEvent *event)
 {
     // One press reaches the filter more than once (the window, then the
@@ -123,6 +140,13 @@ void FrontDisplay::answered(const QJsonObject &request, const QJsonObject &reply
     const QString op = request.value(QStringLiteral("op")).toString();
     bool changedNow = !m_available;
     m_available = true;
+    // Answered, refused included (a service that does not know it): heard.
+    if (op == QLatin1String("dashboard"))
+        m_dashboard = Dashboard::Told;
+    // Shown while the service was not there, or while it was gone: told now
+    // that it answers.
+    else if (m_dashboard == Dashboard::Untold && !queued(QStringLiteral("dashboard")))
+        ask({{QStringLiteral("op"), QStringLiteral("dashboard")}});
     if (!reply.value(QStringLiteral("ok")).toBool()) {
         qWarning("front display: %s refused: %s", qPrintable(op),
                  qPrintable(reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString()));

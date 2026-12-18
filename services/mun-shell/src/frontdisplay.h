@@ -15,6 +15,11 @@
 // (src/gamepads.cpp posts them as keys), auto-repeat excluded, sent at most
 // once a second: main.cpp installs this object as an event filter on the
 // application. Which key it was never leaves the shell.
+//
+// The dashboard on the TV (`dashboard()`) is told once a start of the shell:
+// the service ends the console's start-up scene and greets once a boot, and
+// takes the rest as said. Asked while the service is not there, it is told
+// as soon as the service answers any other request.
 #pragma once
 
 #include "lineframes.h"
@@ -62,6 +67,8 @@ public:
     // read, it also turns the display back on.
     Q_INVOKABLE void choose(int level);
     Q_INVOKABLE void turnOff();
+    // The dashboard is on the TV (afterStart() in Main.qml and Stage.qml).
+    Q_INVOKABLE void dashboard();
 
 signals:
     void changed();
@@ -75,6 +82,7 @@ private:
     void readLines();
     void answered(const QJsonObject &request, const QJsonObject &reply);
     void lost();
+    bool queued(const QString &op) const;
 
     QLocalSocket m_socket;
     LineFrames m_frames{4096};
@@ -83,6 +91,10 @@ private:
     QTimer m_timeout;
     QElapsedTimer m_lastActivity;
     QElapsedTimer m_lastLoss;    // when the service was last found absent or gone
+    // Whether this start of the shell has shown the dashboard, and whether
+    // the service has heard it.
+    enum class Dashboard { NotShown, Untold, Told };
+    Dashboard m_dashboard = Dashboard::NotShown;
     bool m_available = false;
     bool m_off = false;
     bool m_known = true;

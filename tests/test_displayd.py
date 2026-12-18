@@ -1,7 +1,10 @@
 """The front display's service (services/mun-displayd): the contrast ceiling,
 scoped scenes and the player's Off, preferences, recovery after a device
-error, panel care, the control socket, and a game's session: its frames
-under the same rules and its endpoint (`mun-display/1`, games.py).
+error, panel care, the control socket, a game's session: its frames
+under the same rules and its endpoint (`mun-display/1`, games.py), and the
+console's own moments: the start-up's scene until the dashboard, the
+greeting once a boot, care's sweep when nothing is played, and scenes the
+console does not carry.
 
 Expected values come from the service's contract (its README and the
 docstring of displayd.py): contrast 1..20; dimming from dim_after (30 s)
@@ -10,8 +13,11 @@ lower; dark at off_after (120 s). The locked-controller model follows the
 SSD1362 sheet: a locked command interface (FDh 16h) ignores every command
 but FDh 12h."""
 import errno
+import hashlib
+import importlib.util
 import json
 import os
+import re
 import shutil
 import selectors
 import signal
@@ -35,8 +41,9 @@ import panel  # noqa: E402
 from panel import H, PIXELS, W, Care, DeviceError, Panel, frame_of, levels, pack  # noqa: E402
 import games  # noqa: E402
 from control import dispatch, may_manage_sessions  # noqa: E402
-from player import Player  # noqa: E402
+from player import BOOT_SCENES, GREETING, Player  # noqa: E402
 from policy import POLICY, parse_policy, validate  # noqa: E402
+from scenes import SCENE_MAX, load_scene  # noqa: E402
 from preferences import Preferences, Remembered  # noqa: E402
 
 journal.log = lambda *words: None  # the journal lines are not under test here
@@ -111,13 +118,26 @@ class Scenes:
         Path(self.dir, name + ".bin").write_bytes(data)
 
 
-def player(case, bus=None, preferences=None, **policy):
+def player(case, bus=None, preferences=None, boot_marker=None, **policy):
     p = validate(dict(POLICY, **policy))
     bus = bus or Bus()
     pl = Player(Panel(bus, p["contrast"]), Scenes(case).dir, p, preferences or Remembered(p["contrast"]),
-                sleep=lambda seconds: None)
+                sleep=lambda seconds: None, boot_marker=boot_marker)
     pl.panel.off()
     return pl, bus
+
+
+def drive(pl, start, end):
+    """The service's loop (control.Loop) from `start` to `end`: let the player act, then wait what it asks.
+    Every frame the panel took, in order, each once."""
+    now, seen = start, []
+    while True:
+        pl.tick(now)
+        if pl.shown is not None and (not seen or seen[-1] != pl.shown):
+            seen.append(pl.shown)
+        if now >= end:
+            return seen
+        now = min(end, now + max(pl.timeout(now), 1e-6))
 
 
 class Pace(unittest.TestCase):
@@ -265,7 +285,7 @@ class Scopes(unittest.TestCase):
     def test_bad_requests_are_refused_before_touching_the_panel(self):
         pl, bus = player(self)
         before = list(bus.commands)
-        for call in (lambda: pl.play("../etc/passwd", "s", 1.0), lambda: pl.play("missing", "s", 1.0),
+        for call in (lambda: pl.play("../etc/passwd", "s", 1.0),
                      lambda: pl.play("loading", "bad scope", 1.0), lambda: pl.play("loading", "s", 1.0, loops=0),
                      lambda: pl.play("loading", "s", 1.0, loops=101), lambda: pl.clear("", 1.0),
                      lambda: pl.set_level("12", 1.0)):
@@ -614,6 +634,266 @@ class GameSession(unittest.TestCase):
         self.assertEqual(pl.panel.state, "off", "no frame moves the sleep deadline")
 
 
+def console(case, have=("pleaseWait", "startingUp", "mark", "welcome"), **options):
+    """A player whose scene directory also holds the console's own scenes named in `have`, each made of frames of
+    its own levels (CONSOLE_LEVELS), and no saver: what is shown is what the console asked for."""
+    pl, bus = player(case, saver="", **options)
+    for name in have:
+        Path(pl.scenes, name + ".bin").write_bytes(scene(*(solid(level) for level in CONSOLE_LEVELS[name])))
+    return pl, bus
+
+
+CONSOLE_LEVELS = {"pleaseWait": (2, 3), "startingUp": (6,), "mark": (10, 11, 12), "welcome": (13, 14)}
+
+
+def first_levels(frames):
+    return [levels(frame)[0] for frame in frames]
+
+
+def lit(bus, since=0):
+    """How many times the panel was lit (AFh) in the commands from `since`."""
+    return sum(words.count(0xAF) for words in bus.commands[since:])
+
+
+class ConsoleMoments(unittest.TestCase):
+    """The console's own scenes (player.py's docstring): the start-up's scene until the dashboard, then the
+    greeting once a boot (the mark, then the welcome, whose last frame stays), under the idle policy."""
+
+    def test_the_start_up_scene_is_held_until_the_dashboard_then_the_mark_then_the_welcome_stays(self):
+        pl, bus = console(self)
+        t = 100.0
+        self.assertEqual(pl.start_up(t), {"shown": True})
+        self.assertEqual((pl.content.kind, pl.content.name, pl.content.scope), ("hold", BOOT_SCENES[0], "boot"))
+        self.assertEqual(first_levels(drive(pl, t, t + 20)), [2, 3], "played once, its last frame held")
+        before = len(bus.commands)
+        self.assertEqual(pl.dashboard(t + 25), {"shown": True})
+        self.assertEqual((pl.content.name, pl.content.scope), ("mark", "greeting"))
+        self.assertNotIn(0xAE, [w for words in bus.commands[before:] for w in words],
+                         "the greeting takes the start-up's place without a dark frame between them")
+        self.assertEqual(first_levels(drive(pl, t + 25, t + 30)), [10, 11, 12, 13, 14],
+                         "the mark, then the welcome, each frame once")
+        self.assertEqual((pl.content.kind, pl.content.name, pl.content.scope), ("hold", "welcome", "greeting"))
+        self.assertEqual(pl.dashboard(t + 31), {"shown": False, "why": "done"}, "once a boot")
+        self.assertEqual(pl.content.name, "welcome")
+        # The idle policy from the dashboard on: dimmed after dim_after, dark at off_after.
+        pl.tick(t + 25 + POLICY["dim_after"] + POLICY["dim_ramp"])
+        self.assertEqual(pl.panel.contrast, POLICY["dim_contrast"])
+        pl.tick(t + 25 + POLICY["off_after"] - 1)
+        self.assertEqual(pl.panel.state, "on")
+        pl.tick(t + 25 + POLICY["off_after"])
+        self.assertEqual(pl.panel.state, "off")
+
+    def test_a_boot_that_never_reaches_the_dashboard_goes_dark_at_the_idle_deadline(self):
+        pl, _ = console(self)
+        t = 100.0
+        pl.start_up(t)
+        pl.tick(t + POLICY["off_after"] - 1)
+        self.assertEqual(pl.panel.state, "on")
+        pl.tick(t + POLICY["off_after"])
+        self.assertEqual(pl.panel.state, "off", "the start-up's scene starts the idle clock, and off_after ends it")
+        # A dashboard that comes late still greets: the player has just turned the console on.
+        late = t + POLICY["off_after"] + 30
+        self.assertEqual(pl.dashboard(late), {"shown": True})
+        self.assertEqual((pl.content.name, pl.content.scope), ("mark", "greeting"))
+        pl.tick(late + POLICY["off_after"])
+        self.assertEqual(pl.panel.state, "off")
+
+    def test_without_please_wait_the_start_up_holds_starting_up_and_without_either_nothing(self):
+        pl, _ = console(self, have=("startingUp", "mark", "welcome"))
+        self.assertEqual(pl.start_up(100.0), {"shown": True})
+        self.assertEqual((pl.content.name, pl.content.scope), ("startingUp", "boot"))
+        pl, bus = console(self, have=())
+        self.assertEqual(pl.start_up(100.0), {"shown": False, "why": "missing"})
+        self.assertEqual(pl.dashboard(110.0), {"shown": False, "why": "missing"})
+        self.assertEqual((pl.panel.state, lit(bus)), ("off", 0), "nothing was lit")
+
+    def test_a_greeting_without_the_mark_is_the_welcome_alone(self):
+        pl, _ = console(self, have=("pleaseWait", "welcome"))
+        pl.start_up(100.0)
+        self.assertEqual(pl.dashboard(110.0), {"shown": True})
+        self.assertEqual((pl.content.kind, pl.content.name, pl.content.scope), ("hold", "welcome", "greeting"))
+
+    def test_a_restart_of_the_service_in_the_same_boot_does_not_bring_the_start_up_back(self):
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, True)
+        marker = str(run / "greeted")
+        pl, _ = console(self, boot_marker=marker)
+        pl.start_up(100.0)
+        again, _ = console(self, boot_marker=marker)
+        self.assertEqual(again.start_up(105.0), {"shown": True}, "a restart before the dashboard: still starting")
+        pl.dashboard(110.0)
+        self.assertTrue(os.path.exists(marker))
+        again, bus = console(self, boot_marker=marker)
+        self.assertEqual(again.start_up(120.0), {"shown": False, "why": "done"})
+        self.assertEqual(again.dashboard(121.0), {"shown": False, "why": "done"})
+        self.assertEqual((again.panel.state, lit(bus)), ("off", 0))
+
+    def test_the_players_off_keeps_the_start_up_and_the_greeting_dark(self):
+        pl, bus = console(self, preferences=Remembered(12, off=True))
+        self.assertEqual(pl.start_up(100.0), {"shown": False, "why": "off"})
+        self.assertEqual(pl.dashboard(110.0), {"shown": False, "why": "off"})
+        pl.enable(120.0)
+        self.assertIsNone(pl.content, "turning the display on later replays nothing")
+        self.assertEqual(pl.dashboard(121.0), {"shown": False, "why": "done"})
+        self.assertEqual(lit(bus), 0)
+
+
+class MissingScenes(unittest.TestCase):
+    """A scene the console does not carry: nothing visible, said once in the journal, never an error."""
+
+    def test_a_missing_scene_shows_nothing_and_is_said_once(self):
+        said = []
+        self.addCleanup(setattr, journal, "log", journal.log)
+        journal.log = said.append
+        pl, bus = player(self)
+        before = list(bus.commands)
+        for t in (100.0, 101.0):
+            self.assertEqual(pl.play("nothere", "s", t), {"shown": False, "why": "missing"})
+            self.assertEqual(pl.hold("nothere", "s", t), {"shown": False, "why": "missing"})
+        reply = dispatch(pl, {"op": "play", "scene": "nothere", "scope": "s"}, 102.0)
+        self.assertEqual(reply, {"ok": True, "shown": False, "why": "missing"})
+        self.assertEqual(bus.commands, before, "the panel was not touched")
+        self.assertEqual(len([line for line in said if "nothere" in line]), 1, said)
+        # A scene that is there but broken is still the caller's mistake.
+        Path(pl.scenes, "partial.bin").write_bytes(bytes(100))
+        self.assertEqual(dispatch(pl, {"op": "play", "scene": "partial", "scope": "s"}, 103.0)["error"]["code"],
+                         "bad_value")
+
+
+class PanelCareSweep(unittest.TestCase):
+    """Care's sweep (sweep_every): when nothing is played, the sweep crosses the panel once that often; a dark
+    panel is lit for it and goes dark again, without touching the idle clock."""
+
+    EVERY = POLICY["sweep_every"]
+
+    @staticmethod
+    def columns(frames):
+        """For each frame, the first column lit at 15 from top to bottom (the sweep's), when there is one."""
+        found = []
+        for frame in frames:
+            lv = levels(frame)
+            full = [x for x in range(W) if all(lv[y * W + x] == 15 for y in range(H))]
+            if full:
+                found.append(full[0])
+        return found
+
+    def test_it_crosses_a_dark_panel_left_to_right_every_sweep_every_and_leaves_it_dark(self):
+        pl, bus = player(self, saver="")
+        t = 1000.0
+        pl.tick(t)                       # care begins to count
+        pl.tick(t + self.EVERY - 1)
+        self.assertEqual((pl.panel.state, lit(bus)), ("off", 0), "not before sweep_every")
+        frames = drive(pl, t + self.EVERY, t + self.EVERY + 3)
+        self.assertEqual(lit(bus), 1, "lit once, for the sweep")
+        self.assertEqual(pl.panel.state, "off", "dark again")
+        self.assertFalse(pl.started, "the idle clock is not started by care")
+        xs = self.columns(frames)
+        # panel.swept: the column is at t / sweep_time * (W + 40) - 20, a frame every 1 / FPS seconds, so it moves
+        # (W + 40) / (sweep_time * FPS) columns a frame; it is seen from the left edge to the right one.
+        step = (W + 40) / (POLICY["sweep_time"] * panel.FPS)
+        self.assertEqual(xs, sorted(xs), "left to right")
+        self.assertLess(xs[0], step + 1)
+        self.assertGreater(xs[-1], W - 1 - step - 1)
+        self.assertFalse(any(all(v == 15 for v in levels(frame)) for frame in frames), "never every pixel lit")
+        drive(pl, t + 2 * self.EVERY, t + 2 * self.EVERY + 3)
+        self.assertEqual((lit(bus), pl.panel.state), (2, "off"), "and again sweep_every later")
+
+    def test_it_waits_while_a_session_or_a_scene_plays(self):
+        pl, bus = player(self, saver="")
+        t = 1000.0
+        pl.tick(t)
+        due = t + self.EVERY
+        pl.session_open("s1", due - 5)
+        drive(pl, due, due + 10)
+        self.assertEqual(lit(bus), 0, "not during a game's session")
+        pl.session_close("s1", due + 20)
+        drive(pl, due + 20, due + 23)
+        self.assertEqual((lit(bus), pl.panel.state), (1, "off"), "then, once it is over")
+
+        pl, bus = player(self, saver="")
+        pl.tick(t)
+        pl.play("loading", "launch-1", due - 0.05, loops=100)   # 4 frames 100 times: 13.3 s
+        playing = drive(pl, due - 0.05, due + 10)
+        self.assertEqual((pl.content.kind, pl.sweep), ("scene", None), "not over a scene that plays")
+        self.assertEqual(set(first_levels(playing)), {3, 5, 7, 9}, "the scene's own frames only")
+        drive(pl, due + 10, due + 17)
+        self.assertEqual((lit(bus), pl.panel.state), (2, "off"), "the scene, then care's sweep once it ended")
+
+    def test_over_a_held_picture_it_comes_back_behind_the_sweep(self):
+        pl, _ = player(self, saver="")
+        t = 1000.0
+        pl.tick(t)
+        due = t + self.EVERY
+        pl.hold("still", "dash", due - 10)
+        frames = drive(pl, due - 10, due + 3)
+        self.assertTrue(self.columns(frames), "swept")
+        self.assertEqual((pl.content.kind, pl.content.name, pl.shown), ("hold", "still", solid(4)))
+
+    def test_asleep_it_sweeps_and_returns_to_sleep_without_waking_the_console(self):
+        pl, bus = player(self, saver="")
+        t = 1000.0
+        pl.tick(t)
+        pl.hold("still", "dash", t + 1)
+        drive(pl, t + 1, t + 1 + POLICY["off_after"])
+        self.assertEqual(pl.panel.state, "off", "asleep")
+        drive(pl, t + self.EVERY, t + self.EVERY + 3)
+        self.assertEqual((lit(bus), pl.panel.state), (2, "off"))
+        self.assertEqual(pl.play("loading", "s", t + self.EVERY + 4)["why"], "asleep", "still asleep")
+
+    def test_never_under_the_players_off_nor_with_sweep_every_0(self):
+        pl, bus = player(self, saver="")
+        pl.tick(1000.0)
+        pl.user_off(1001.0)
+        drive(pl, 1000.0 + self.EVERY, 1000.0 + self.EVERY + 3)
+        pl2, bus2 = player(self, saver="", sweep_every=0.0)
+        drive(pl2, 1000.0, 1000.0 + 3600 * 3)
+        self.assertEqual((lit(bus), lit(bus2)), (0, 0))
+
+    def test_its_policy_key_half_an_hour_by_default_within_bounds(self):
+        self.assertEqual(POLICY["sweep_every"], 30 * 60)
+        self.assertEqual(parse_policy("sweep_every=0")["sweep_every"], 0.0)
+        self.assertEqual(parse_policy("sweep_every=3600")["sweep_every"], 3600.0)
+        # At least twice a sweep (panel.sweep_length of sweep_time 1.6 s is 1.71 s) and at most an hour.
+        for bad in ("sweep_every=3601", "sweep_every=-1", "sweep_every=3", "sweep_every=nan", "sweep_every=x"):
+            with self.subTest(bad):
+                with self.assertRaises(ValueError):
+                    parse_policy(bad)
+
+
+class TheConsolesScenes(unittest.TestCase):
+    """The scenes the repository carries (services/mun-displayd/scenes), which the image installs where the unit's
+    --scenes looks: each one whole frames within the loader's bound, and every one the console asks for there."""
+
+    def test_every_scene_loads_and_every_one_the_console_asks_for_is_there(self):
+        directory = SERVICE / "scenes"
+        names = sorted(path.stem for path in directory.glob("*.bin"))
+        self.assertTrue(names)
+        for name in names:
+            with self.subTest(name):
+                self.assertLessEqual(len(load_scene(str(directory), name)), SCENE_MAX)
+        spec = importlib.util.spec_from_file_location("launcher_front", ROOT / "services/mun-launchd/front_display.py")
+        launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launcher)
+        asked = set(BOOT_SCENES) | {name for _, name in GREETING} | {launcher.LOADING, launcher.FAREWELL}
+        self.assertLessEqual(asked, set(names))
+
+    def test_the_image_carries_them_where_the_unit_looks_and_records_each(self):
+        unit = (SERVICE / "deploy" / "mun-displayd.service").read_text()
+        where = re.search(r"--scenes (\S+)", unit).group(1)
+        dest = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, dest, True)
+        subprocess.run(["sh", str(SERVICE / "deploy" / "stage.sh"), str(SERVICE), str(dest)], check=True)
+        carried = sorted((SERVICE / "scenes").glob("*.bin"))
+        installed = dest / where.lstrip("/")
+        self.assertEqual(sorted(p.name for p in installed.iterdir()), [p.name for p in carried])
+        for path in carried:
+            self.assertEqual((installed / path.name).read_bytes(), path.read_bytes(), path.name)
+        record = (dest / "opt/mun/displayd/BUILD-INFO").read_text()
+        for path in carried:
+            data = path.read_bytes()
+            self.assertIn("scene=%s %d %s\n" % (path.stem, len(data), hashlib.sha256(data).hexdigest()), record)
+
+
 class Wire(unittest.TestCase):
     """`mun-display/1` datagrams (games.py's docstring)."""
 
@@ -706,6 +986,45 @@ class Service(unittest.TestCase):
         self.assertTrue(any(line.endswith(" C af") for line in lines))
         self.assertTrue(lines[-1].endswith("C fd 12 ae"), lines[-1])
         self.assertTrue(json.loads((self.dir / "state" / "preferences.json").read_text())["off"])
+
+    def test_the_start_up_scene_waits_for_the_dashboard_and_a_restart_in_the_same_boot_does_not_bring_it_back(self):
+        for name in ("pleaseWait", "mark", "welcome"):
+            (self.dir / "scenes" / (name + ".bin")).write_bytes(scene(*(solid(v) for v in CONSOLE_LEVELS[name])))
+
+        def start():
+            proc = subprocess.Popen([sys.executable, str(SERVICE / "displayd.py"), "--scenes", str(self.dir / "scenes"),
+                                     "--socket", self.sock, "--state", str(self.dir / "state"),
+                                     "--run", str(self.dir / "run"), "--fake", str(self.log)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.addCleanup(proc.kill)
+            conn = connect_control(proc, self.sock)
+            self.addCleanup(conn.close)
+            replies = conn.makefile("r")
+            self.addCleanup(replies.close)
+
+            def ask(request):
+                conn.sendall(json.dumps(request).encode() + b"\n")
+                return json.loads(replies.readline())
+
+            def stop():
+                conn.close()
+                proc.send_signal(signal.SIGTERM)
+                out, _ = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 0, out)
+            return ask, stop
+
+        ask, stop = start()
+        content = ask({"op": "status"})["content"]
+        self.assertEqual((content["scene"], content["scope"]), ("pleaseWait", "boot"), "held as soon as it is up")
+        self.assertEqual(ask({"op": "dashboard"}), {"ok": True, "shown": True})
+        content = ask({"op": "status"})["content"]
+        self.assertEqual((content["scene"], content["scope"]), ("mark", "greeting"))
+        self.assertEqual(ask({"op": "dashboard"}), {"ok": True, "shown": False, "why": "done"})
+        stop()
+        ask, stop = start()
+        status = ask({"op": "status"})
+        self.assertEqual((status["content"], status["display"]), (None, "off"), "the same boot: no start-up again")
+        stop()
 
     @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED"),
                          "SOCK_SEQPACKET endpoints and SO_PEERCRED are Linux")

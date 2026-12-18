@@ -38,6 +38,7 @@ OPERATIONS: Dict[str, Handler] = {
     "enable": lambda p, r, now: p.enable(now),
     "level": lambda p, r, now: p.set_level(r.get("contrast"), now),
     "status": lambda p, r, now: p.status(now),
+    "dashboard": lambda p, r, now: p.dashboard(now),
 }
 
 
@@ -168,6 +169,8 @@ class Loop:
             journal.log("ready: level %d (ceiling %d), %s, preferences %s" % (
                 self.player.level, CONTRAST_CEILING, "off by the player" if self.player.off else "on",
                 "known" if self.player.known else "unknown"))
+            # The console is starting: its start-up scene until the dashboard says it is on the TV (player.py).
+            self._guard(lambda: self.player.start_up(time.monotonic()))
             while not self.stop:
                 for key, _ in self.selector.select(self.player.timeout(time.monotonic())):
                     self._event(key)

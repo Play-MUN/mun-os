@@ -355,11 +355,13 @@ Window {
             afterStart()
     }
     Timer { id: bootDelay; interval: 250; onTriggered: boot.start() }
-    // After the start-up, or at once: the memory freed from now on goes back
-    // to the system (src/memory.h); a display mode on trial asks at once
-    // whether to keep it, then a session's result and a card that was
-    // already in and refused are told.
+    // After the start-up, or at once: the front display hears that the
+    // dashboard is on the TV (src/frontdisplay.h); the memory freed from now
+    // on goes back to the system (src/memory.h); a display mode on trial asks
+    // at once whether to keep it, then a session's result and a card that
+    // was already in and refused are told.
     function afterStart() {
+        FrontDisplay.dashboard()
         Memory.settle()
         if (ShellSettings.resolutionOnTrial)
             settings.askKeepResolution()

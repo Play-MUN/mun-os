@@ -1,9 +1,11 @@
 """The launcher's loading scene on the front display (front_display.py and
 its calls from launchd.py): asked for when a launch is accepted, cleared
 when the game's first picture is up, when that picture cannot be told, and
-when the session ends; and the same requests against the display service
-itself (services/mun-displayd), through its recorder."""
+when the session ends, then the farewell scene, unless the console is
+shutting down; and the same requests against the display service itself
+(services/mun-displayd), through its recorder."""
 import json
+import os
 import shutil
 import signal
 import socket
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +24,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from display_fixture import connect_control  # noqa: E402
 import display_hold  # noqa: E402
 import launchd  # noqa: E402
-from front_display import LOADING, LOOPS_UNTIL_PICTURE, FrontDisplay  # noqa: E402
+from front_display import LOADING, LOOPS_UNTIL_PICTURE, FrontDisplay, system_stopping  # noqa: E402
 from test_launchd import FakeDRM, Harness, game_card  # noqa: E402
 
 REQUEST = {"slot": "c1", "serial": "NPT-game", "version": "0.1.0"}
@@ -47,6 +50,9 @@ class Calls:
 
     def done(self, sid):
         self.calls.append(("done", sid))
+
+    def farewell(self, sid):
+        self.calls.append(("farewell", sid))
 
     def activity(self):
         self.calls.append(("activity",))
@@ -99,14 +105,15 @@ class InTheLauncher(unittest.TestCase):
         h.advance(0.5)
         h.runner.status[sid] = {"active": False, "finished": True, "code": 0, "signal": None}
         self.until_idle(h)
-        self.assertEqual(h.front.calls[-1], ("done", sid))
+        self.assertEqual(h.front.calls[-2:], [("done", sid), ("farewell", sid)], "cleared, then the farewell")
         self.assertTrue(all(call[1] == sid for call in h.front.calls))
 
     def test_a_cancelled_launch_clears_it_too(self):
         h, sid = self.launch()
         h.m.system_button()
         self.until_idle(h)
-        self.assertEqual(h.front.calls, [("loading", sid, True), ("done", sid)])
+        self.assertEqual(h.front.calls, [("loading", sid, True), ("done", sid), ("farewell", sid)],
+                         "a session that ends, whatever its result, says goodbye")
 
     def test_a_framebuffer_game_plays_the_scene_once_and_it_is_not_cut_at_start(self):
         h, sid = self.launch(profile=launchd.FRAMEBUFFER_PROFILE)
@@ -180,6 +187,56 @@ class TheClient(unittest.TestCase):
             self.assertEqual(bool(said), taken is None, said)
             (self.dir / "c.sock").unlink()
 
+    def listening(self):
+        """A control socket that keeps every line it is sent, as JSON, one connection at a time."""
+        path = str(self.dir / "l.sock")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(path)
+        listener.listen()
+        self.addCleanup(listener.close)
+        lines = []
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                with conn, conn.makefile("r") as reader:
+                    lines.append(json.loads(reader.readline()))
+        __import__("threading").Thread(target=serve, daemon=True).start()
+        return path, lines
+
+    def test_the_farewell_is_one_play_of_see_you_and_none_while_the_console_shuts_down(self):
+        path, lines = self.listening()
+        stopping = [False]
+        front = FrontDisplay(path, log=self.lines.append, stopping=lambda: stopping[0])
+        front.farewell("s1")
+        until = time.monotonic() + 5
+        while not lines and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual(lines, [{"op": "play", "scene": "seeYou", "scope": "farewell", "loops": 1}])
+        stopping[0] = True
+        front.farewell("s2")
+        time.sleep(0.2)
+        self.assertEqual(len(lines), 1, "nothing sent while the console shuts down")
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("shutting down", self.lines[0])
+
+    def test_shutting_down_is_what_systemd_says_and_nothing_else(self):
+        tools = self.dir / "bin"
+        tools.mkdir()
+        systemctl = tools / "systemctl"
+        for state, expected in (("stopping", True), ("running", False), ("degraded", False), ("starting", False)):
+            with self.subTest(state):
+                systemctl.write_text('#!/bin/sh\n[ "$1" = is-system-running ] && echo %s\n' % state)
+                systemctl.chmod(0o755)
+                with unittest.mock.patch.dict(os.environ, {"PATH": str(tools)}):
+                    self.assertEqual(system_stopping(), expected)
+        systemctl.unlink()
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(tools)}):
+            self.assertFalse(system_stopping(), "no systemctl: not shutting down, the farewell plays")
+
     def test_an_absent_service_is_said_once_and_costs_nothing(self):
         said = []
         front = FrontDisplay(str(self.dir / "none.sock"), log=said.append)
@@ -196,6 +253,7 @@ class TheClient(unittest.TestCase):
             (self.dir / sub).mkdir()
         frame = bytes([0x55]) * 8192
         (self.dir / "scenes" / (LOADING + ".bin")).write_bytes(frame * 3)
+        (self.dir / "scenes" / "seeYou.bin").write_bytes(frame * 30)   # a second: seen by a status poll
         (self.dir / "scenes" / "stars.bin").write_bytes(frame)
         path, log = str(self.dir / "d.sock"), self.dir / "panel.log"
         proc = subprocess.Popen([sys.executable, str(service), "--scenes", str(self.dir / "scenes"), "--socket", path,
@@ -224,7 +282,7 @@ class TheClient(unittest.TestCase):
                 if test(now) or time.monotonic() > until:
                     return now
 
-        front = FrontDisplay(path, log=self.lines.append)
+        front = FrontDisplay(path, log=self.lines.append, stopping=lambda: False)
         front.loading("s1", until_picture=True)
         shown = settled(lambda s: s["content"] is not None)
         self.assertEqual((shown["display"], shown["content"]["scope"], shown["content"]["scene"]), ("on", "s1", LOADING))
@@ -238,6 +296,10 @@ class TheClient(unittest.TestCase):
         dark = settled(lambda s: s["content"] is None)
         self.assertEqual(dark["display"], "off")
         self.assertFalse(dark["off"], "a cleared scene is not the player's Off")
+        front.farewell("s2")
+        farewell = settled(lambda s: s["content"] is not None)
+        self.assertEqual((farewell["content"]["scene"], farewell["content"]["scope"]), ("seeYou", "farewell"))
+        self.assertEqual(settled(lambda s: s["content"] is None)["display"], "off", "played once, then dark")
         self.assertEqual(self.lines, [])
         proc.send_signal(signal.SIGTERM)
         proc.communicate(timeout=10)
@@ -296,7 +358,8 @@ class GamesEndpoint(InTheLauncher):
         self.assertEqual(env["MUN_DISPLAY_SOCKET"], launchd.GAME_DISPLAY_SOCKET)
         h.runner.status[sid] = {"active": False, "finished": True, "code": 0, "signal": None}
         self.until_idle(h)
-        self.assertEqual(h.front.calls[-2:], [("done", sid), ("close_session", sid)])
+        self.assertEqual(h.front.calls[-3:], [("done", sid), ("close_session", sid), ("farewell", sid)],
+                         "the game's frame goes before the farewell is asked for")
 
     def test_a_game_that_does_not_declare_it_or_a_service_that_gives_none_changes_nothing(self):
         for launch in ({"api": None, "endpoint": self.PATH}, {"api": "mun-display/1", "endpoint": None}):

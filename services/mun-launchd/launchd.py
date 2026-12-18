@@ -984,6 +984,7 @@ class SessionManager:
             self.front.done(ended)
             if endpoint:
                 self.front.close_session(ended)
+            self.front.farewell(ended)    # whatever the result; not while the console shuts down
         self._set_state("idle")
         self.shell.start()
         if ended:

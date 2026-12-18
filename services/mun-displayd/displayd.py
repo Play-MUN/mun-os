@@ -23,8 +23,15 @@ Control socket: one JSON object a line, one reply a line. Every request has
     enable {}                            the player turns the display back on (Settings)
     level  {"contrast"}                  the player's brightness, 1..20 (night 6, normal 12, high 20)
     status {}                            what the service knows
+    dashboard {}                         the shell: the dashboard is on the TV; the first in a boot ends the
+                                         start-up's scene and plays the greeting, the others change nothing
     session_open {"session", "uid"}   the launcher (root): an endpoint for a game's session (games.py), {"socket"}
     session_close {"session"}          the launcher (root): that session's endpoint and frame go
+
+As it starts, the service holds the console's start-up scene (scope
+"boot") until `dashboard`; `play` of a scene the console does not carry
+answers {"shown": false, "why": "missing"}. player.py says which scenes
+these are.
 
 `clear` and `off` are different on purpose. A scene the system started
 (a loading picture, a greeting) ends with `clear` and its own scope, and
@@ -45,6 +52,8 @@ and goes dark at off_after, a hard deadline no scene can move. A frame
 unchanged for static_after seconds gives way to the saver scene; pixels
 that stay bright for region_after seconds are dimmed; a static picture is
 moved by one pixel every shift_every seconds when nothing would be cut off.
+Every sweep_every seconds, when nothing is played, the sweep crosses the
+panel once, also a dark one, which goes dark again.
 
 The modules: panel.py (the controller and its pictures), scenes.py (scene
 files), policy.py (care's values and bounds), preferences.py, player.py (what
@@ -112,7 +121,8 @@ def main(argv: List[str]) -> int:
     try:
         # The player reads the preferences before anything can be lit: until serve() runs, the panel is only
         # opened, and serve() first turns it off.
-        player = Player(Panel(device, policy["contrast"]), args.scenes, policy, preferences)
+        player = Player(Panel(device, policy["contrast"]), args.scenes, policy, preferences,
+                        boot_marker=os.path.join(args.run, "greeted"))
         listener = listen(args.socket, args.group)
         try:
             return serve(player, listener, os.path.join(args.run, "sessions"))

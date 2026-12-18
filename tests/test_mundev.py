@@ -137,6 +137,9 @@ class SourceTests(Fixture):
 
         good = write("good.wav")
         self.assertEqual(mundev.check_startup_sound(good), good.read_bytes())
+        carried = ROOT / "services" / "mun-shell" / "startup.wav"
+        self.assertEqual(mundev.check_startup_sound(carried), carried.read_bytes(),
+                         "the repository's own sound is one a build would take")
         for path, why in ((write("rate.wav", rate=44100), "48 kHz"), (write("mono.wav", channels=1), "stereo"),
                           (write("deep.wav", width=3), "16-bit"), (write("empty.wav", frames=0), "no whole samples"),
                           (self.root / "absent.wav", "absent")):

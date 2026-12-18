@@ -1,9 +1,28 @@
 # The front display, 3MB1
 
 **Experimental.** 3MB1 is an optional 256 × 64 yellow OLED with 16 grey
-levels. The image includes [mun-displayd](../services/mun-displayd/README.md).
-The service starts only when `/dev/spidev12.0` is present. The Q6A build
-does not enable SPI 12 automatically or include built-in scenes.
+levels. The image includes [mun-displayd](../services/mun-displayd/README.md)
+and the console's own scenes. The service starts only when
+`/dev/spidev12.0` is present. The Q6A build does not enable SPI 12
+automatically.
+
+## What the console shows on its own
+
+- **Starting:** "please wait" from the moment the display's service is up
+  until the dashboard is on the TV. A start that never reaches the
+  dashboard goes dark after two minutes.
+- **The dashboard:** the first time in a boot, the MUN mark, then "welcome",
+  which stays, dims after 30 seconds and goes dark after two minutes.
+- **A game:** "loading" until the game's first picture.
+- **Leaving a game:** "see you" once, whatever the result; not when the
+  console is turning off.
+- **Panel care:** every 30 minutes, when no game and no scene is playing, a
+  sweep crosses the panel from left to right. A dark panel lights up for it
+  and goes dark again; a picture that stays comes back behind it.
+
+The player's Off in Settings keeps all of these dark.
+
+## Games
 
 A game can send completed frames during its session. The game draws text
 and graphics. The console controls brightness, dimming, pixel shifting

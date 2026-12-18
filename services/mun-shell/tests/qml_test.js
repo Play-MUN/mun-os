@@ -649,6 +649,34 @@ startUpChecks();
 awakeChecks();
 panelChecks();
 frontDisplayChecks();
+
+// Main.qml's and Stage.qml's afterStart(), which follows the start-up (or a
+// start without it): the front display hears that the dashboard is on the
+// TV, once, before anything that follows can open a dialog over it
+// (src/frontdisplay.h: the service ends its start-up scene and greets once a
+// boot).
+function dashboardChecks() {
+    for (const file of ["Main.qml", "stage/Stage.qml"]) {
+        for (const onTrial of [false, true]) {
+            const calls = [];
+            const note = (name) => () => { calls.push(name); };
+            const object = {
+                FrontDisplay: { dashboard: note("dashboard") },
+                Memory: { settle: note("settle") },
+                ShellSettings: { resolutionOnTrial: onTrial },
+                askKeepResolution: note("askKeepResolution"),
+                settings: { askKeepResolution: note("askKeepResolution") },
+                showResult: note("showResult"),
+                showRefusal: note("showRefusal")
+            };
+            bind(object, functionText(qml(file), "afterStart", 4))();
+            check(file + (onTrial ? ", a display mode on trial" : "")
+                  + ": afterStart tells the front display the dashboard is up, once and first",
+                  calls.filter((name) => name === "dashboard").length === 1 && calls[0] === "dashboard", calls.join());
+        }
+    }
+}
+dashboardChecks();
 errorChecks();
 savesChecks();
 copiesChecks();

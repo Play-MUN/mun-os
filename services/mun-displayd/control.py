@@ -9,23 +9,28 @@ the service never waits on one.
 
 `serve` runs the one loop: the socket, the signals that stop it, and the
 player's ticks. It turns the panel off first and last, and returns 0, or 1
-when the panel's state is left unknown."""
+when the panel's state is left unknown. Stopped by SIGTERM while systemd
+says the console is shutting down, it first plays the goodbye (player.py)
+to its end, within GOODBYE_MAX seconds and answering no one meanwhile."""
 import json
 import os
 import selectors
 import signal
 import socket
 import struct
+import subprocess
 import time
 from typing import Any, Callable, Dict, List, Optional
 
 import journal
 from panel import CONTRAST_CEILING, DeviceError
 from games import Games
-from player import Player
+from player import GOODBYE_SCOPE, Player
 
 LINE_MAX = 1024
 CLIENTS_MAX = 8
+GOODBYE_MAX = 6.0          # seconds the goodbye may hold up the service's stop (the scene is shorter)
+STATE_TIMEOUT = 1.0        # for systemd's answer on whether the console is shutting down
 
 Handler = Callable[[Player, Dict[str, Any], float], Dict[str, Any]]
 OPERATIONS: Dict[str, Handler] = {
@@ -45,6 +50,19 @@ OPERATIONS: Dict[str, Handler] = {
 # Requests only the launcher may make (may_manage_sessions): a session's endpoint, and whether a game is played.
 # `game` is the player's (OPERATIONS); the session's are the endpoints' (Games).
 LAUNCHER_ONLY = ("session_open", "session_close", "game")
+
+
+def system_stopping() -> bool:
+    """systemd says the system is shutting down (`systemctl is-system-running`: "stopping"), as the launcher
+    asks it for its farewell. False when it cannot be asked or does not answer in time: the service then stops
+    as at any other stop, dark, without the goodbye. The unit is ordered after D-Bus, so the bus is still
+    there when the service is stopped at a shutdown."""
+    try:
+        state = subprocess.run(["systemctl", "is-system-running"], capture_output=True, text=True,
+                               timeout=STATE_TIMEOUT, check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return state == "stopping"
 
 
 def error(code: str, message: str) -> Dict[str, Any]:
@@ -154,8 +172,9 @@ def listen(path: str, group: str) -> socket.socket:
 class Loop:
     """The service's one loop around a player and its listening socket."""
 
-    def __init__(self, player: Player, listener: socket.socket, sessions: str):
-        self.player, self.listener = player, listener
+    def __init__(self, player: Player, listener: socket.socket, sessions: str,
+                 stopping: Callable[[], bool] = system_stopping):
+        self.player, self.listener, self.stopping = player, listener, stopping
         self.selector = selectors.DefaultSelector()
         self.clients = Clients(self.selector)
         self.games = Games(player, sessions, self.selector)
@@ -262,6 +281,8 @@ class Loop:
         except DeviceError as problem:
             if not player.fail(problem):
                 status = 1
+        if status == 0 and why == "SIGTERM" and self.stopping() and not self._goodbye():
+            status = 1
         if status == 0 and (player.content is not None or player.panel.state != "off"):
             try:
                 player.end(why)
@@ -271,8 +292,29 @@ class Loop:
         journal.log("stopped (%s), panel %s" % (why, player.panel.state))
         return status
 
+    def _goodbye(self) -> bool:
+        """The console is shutting down: the goodbye played to its end, at most GOODBYE_MAX seconds, the loop
+        answering no one meanwhile. False when the panel failed and did not recover."""
+        player = self.player
+        start = time.monotonic()
+        try:
+            if not player.goodbye(start)["shown"]:
+                return True
+            journal.log("the console is shutting down: goodbye")
+            while player.content is not None and player.content.scope == GOODBYE_SCOPE:
+                now = time.monotonic()
+                if now - start >= GOODBYE_MAX:
+                    break
+                time.sleep(max(0.0, min(player.timeout(now), start + GOODBYE_MAX - now)))
+                player.tick(time.monotonic())
+        except DeviceError as problem:
+            return player.fail(problem)
+        return True
 
-def serve(player: Player, listener: socket.socket, sessions: str) -> int:
+
+def serve(player: Player, listener: socket.socket, sessions: str,
+          stopping: Callable[[], bool] = system_stopping) -> int:
     """Answers the control socket and the sessions' endpoints (made in `sessions`), and drives the panel
-    until a signal or a device error that does not clear."""
-    return Loop(player, listener, sessions).run()
+    until a signal or a device error that does not clear; `stopping` says whether the console is shutting
+    down (system_stopping)."""
+    return Loop(player, listener, sessions, stopping).run()

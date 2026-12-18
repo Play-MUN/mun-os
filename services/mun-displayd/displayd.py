@@ -37,8 +37,10 @@ Control socket: one JSON object a line, one reply a line. Every request has
 
 As it starts, the service plays the console's start-up scene over and
 over (scope "boot") until `dashboard`, which plays the greeting: the mark, then the
-welcome, up for welcome_for seconds, then dark; `play` of a scene the
-console does not carry answers {"shown": false, "why": "missing"}.
+welcome, up for welcome_for seconds, then dark. Stopped by SIGTERM while
+the console shuts down, it plays the goodbye before it stops (control.py).
+`play` of a scene the console does not carry answers {"shown": false,
+"why": "missing"}.
 player.py says which scenes these are.
 
 Scenes follow the console's language: asked for SCENE while the shell has

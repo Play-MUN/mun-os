@@ -11,6 +11,10 @@ Documentation=file:///opt/mun/displayd/README.md
 ConditionPathExists=/dev/spidev12.0
 After=systemd-udevd.service
 Before=mun-shell.service mun-launchd.service
+# Stopped before D-Bus at a shutdown, so it can still ask systemd whether the
+# console is shutting down (the goodbye, control.py); it does not need D-Bus
+# otherwise, and does not pull it in.
+After=dbus.service
 
 [Service]
 Type=simple
@@ -30,6 +34,9 @@ ExecStart=/usr/bin/python3 -B /opt/mun/displayd/displayd.py --socket /run/mun-di
 Restart=on-failure
 RestartSec=2
 RestartPreventExitStatus=3
+# At a shutdown it plays the goodbye first, at most six seconds; a stop that
+# takes longer than this is cut short.
+TimeoutStopSec=10
 Environment=PYTHONUNBUFFERED=1
 RuntimeDirectory=mun-display
 RuntimeDirectoryMode=0755

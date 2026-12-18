@@ -55,6 +55,7 @@ for them by name:
 | The dashboard is on the TV, first time in a boot | `mark`, then `welcome` | the shell (`dashboard`) | played in turn under scope `greeting`; the welcome stays `welcome_for` seconds (8) from its first frame, then the panel goes dark |
 | A game is launched | `loading` | the launcher | under the session's scope: repeated until the game's first picture where the launcher sees it (`linux-arm64-gl-v0`), played once and ended by itself where it cannot (`linux-arm64-v0`) |
 | A session ends, whatever its result | `seeYou` | the launcher | played once under scope `farewell`; not while the console shuts down |
+| The console shuts down | `powerOff` | the service itself, stopped (SIGTERM) while `systemctl is-system-running` says `stopping` | played once under scope `goodbye`, to its end, at most `GOODBYE_MAX` seconds (6); the panel is dark after it |
 
 The start-up's scene is the first scene, so the idle clock starts with it
 and a boot that never reaches the dashboard goes dark at `off_after`. The
@@ -71,8 +72,17 @@ A scene that is not there is not an error: `play` and `hold` answer
 `{"shown": false, "why": "missing"}`, nothing is lit, and the journal says
 so once a scene. A file that is there but is not whole frames is refused
 (`bad_value`). The other files of `scenes/` (`intro`, `loadingLoop` and
-its Spanish file, `sweep`, `powerOff`, `powerOffFade`) are installed for
-what is still to use them; nothing asks for them yet.
+its Spanish file, `sweep`, `powerOffFade`) are installed for what is still
+to use them; nothing asks for them yet.
+
+The goodbye is the player's own act, turning the console off: it restarts
+the idle clock, so it is shown on a panel that had gone to sleep too, but
+not when the player turned the display off. While it plays the service
+answers no one. Any other stop (a restart of the service, SIGINT, SIGHUP,
+or a shutdown systemd cannot be asked about) leaves the panel dark at once,
+as before. The unit is ordered after D-Bus, so at a shutdown it is stopped
+while systemd can still be asked, and `TimeoutStopSec=10` bounds the stop
+above `GOODBYE_MAX`.
 
 ### Languages
 
@@ -80,7 +90,8 @@ A scene with words may be there in a language too: `NAME.LANG.bin`, `LANG`
 two lower-case letters, beside `NAME.bin`, the same scene and length with
 only its words in that language. `scenes/` carries Spanish files (`es`)
 of `pleaseWait` ("un momento"), `welcome` ("bienvenido"), `loading`
-("Cargando juego"), `loadingLoop` and `seeYou` ("hasta la próxima"); the
+("Cargando juego"), `loadingLoop`, `seeYou` ("hasta la próxima") and
+`powerOff` ("nos vemos más tarde"); the
 English ones are the files without a language, and `mark` has no words.
 
 The shell says the console's language (`language`, `{"language": "es"}`)

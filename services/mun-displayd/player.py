@@ -40,6 +40,12 @@ for each scene:
   nothing. The boot's marker (a file in the runtime directory, gone at the
   next boot) keeps a restart of the service from showing the start-up
   again.
+- Turning off (`goodbye`, from the service's own stop when systemd says
+  the console is shutting down; control.py): GOODBYE once under
+  GOODBYE_SCOPE, in the console's language, ending dark. Turning the
+  console off is the player's own act, so it restarts the idle clock and
+  is shown on a panel gone to sleep too; not when the player turned the
+  display off.
 - The console's language (`set_language`, from the shell at its start and
   whenever the player changes it): every scene asked for afterwards is
   taken in that language where the console has it (scenes.py), what is up
@@ -83,6 +89,8 @@ BOOT_SCENES = ("pleaseWait", "startingUp")             # the first one there rep
 GREETING_SCOPE = "greeting"
 GREETING = (("scene", "mark"), ("hold", "welcome"))    # (kind, scene): in turn; the held one stays welcome_for s
 CARE_SCOPE = "care"                                    # panel care's sweep across a dark panel (CareSweep)
+GOODBYE_SCOPE = "goodbye"
+GOODBYE = "powerOff"                                   # played once as the console turns off; it ends dark
 UNKNOWN_GAME = ""   # a game the marker says is played, whose session it does not say: no session is named so
 
 # One step of a sequence of scenes: (kind, name, frames, seconds a held one stays up from its first frame, or None
@@ -296,6 +304,17 @@ class Player:
         if not (reply["shown"] and replaces):
             self.clear(BOOT_SCOPE, now)   # it goes all the same; the greeting took its place without a dark frame
         return reply
+
+    def goodbye(self, now: float) -> Dict[str, Any]:
+        """The console is turning off: GOODBYE once under GOODBYE_SCOPE, in the console's language, in place of
+        whatever is up; it ends dark. Not when the player turned the display off or their choice cannot be read."""
+        if self.dark_by_choice:
+            return {"shown": False, "why": "off" if self.off else "preferences_unknown"}
+        steps = self._steps((("scene", GOODBYE),))
+        if not steps:
+            return {"shown": False, "why": "missing"}
+        self.note_activity(now)   # the player's own act: shown also on a panel gone to sleep
+        return self._put(steps, GOODBYE_SCOPE, now)
 
     def _mark_greeted(self) -> None:
         if not self.boot_marker:

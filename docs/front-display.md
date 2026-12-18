@@ -21,6 +21,7 @@ English scenes until it does. The MUN mark has no words.
 | The dashboard | welcome | bienvenido |
 | A game | Loading game | Cargando juego |
 | Leaving a game | see you next time | hasta la próxima |
+| Turning off | see you later | nos vemos más tarde |
 
 - **Starting:** "please wait" from the moment the display's service is up
   until the dashboard is on the TV. A start that never reaches the
@@ -37,6 +38,10 @@ English scenes until it does. The MUN mark has no words.
     once and ends by itself, however long the game takes to show something.
 - **Leaving a game:** "see you" once, whatever the result; not when the
   console is turning off.
+- **Turning off:** "see you later", then a sweep wipes it to dark, once
+  the console's other services have stopped. It also shows on a panel that
+  had gone to sleep, and never holds the console up for more than six
+  seconds. A restart of the display's service alone shows nothing.
 - **Sleep:** two minutes after the player's last action the sweep crosses
   the panel and leaves it dark: it wipes away what is shown, and a panel
   that is already dark lights up for the sweep alone, unless a game is

@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import unittest.mock
@@ -47,7 +48,7 @@ from panel import H, PIXELS, W, Care, DeviceError, Panel, frame_of, levels, pack
 import games  # noqa: E402
 import control  # noqa: E402
 from control import dispatch, may_manage_sessions  # noqa: E402
-from player import BOOT_SCENES, GREETING, Player  # noqa: E402
+from player import BOOT_SCENES, GOODBYE, GOODBYE_SCOPE, GREETING, Player  # noqa: E402
 from policy import POLICY, parse_policy, validate  # noqa: E402
 from scenes import SCENE_MAX, MissingScene, load_scene  # noqa: E402
 from preferences import Preferences, Remembered  # noqa: E402
@@ -655,7 +656,7 @@ def console(case, have=("pleaseWait", "startingUp", "mark", "welcome"), **option
 # The Spanish files differ from the English ones in their levels, and pleaseWait.es in its length too (the status
 # says a scene's frames, so a test of the process can tell which file it holds).
 CONSOLE_LEVELS = {"pleaseWait": (2, 3), "startingUp": (6,), "mark": (10, 11, 12), "welcome": (13, 14),
-                  "pleaseWait.es": (4, 5, 7), "welcome.es": (8, 9)}
+                  "pleaseWait.es": (4, 5, 7), "welcome.es": (8, 9), "powerOff": (15, 1, 2), "powerOff.es": (3, 4, 5)}
 
 
 def first_levels(frames):
@@ -1211,6 +1212,110 @@ class GamePlayed(unittest.TestCase):
         self.assertEqual(pl.status(0.0)["game"], "s1", "what was refused changed nothing")
 
 
+class Goodbye(unittest.TestCase):
+    """Turning off (player.py, control.py): the goodbye once, in the console's language, ending dark; only when
+    systemd says the console is shutting down, and within GOODBYE_MAX seconds."""
+
+    def goodbye_console(self, **options):
+        pl, bus = console(self, have=("pleaseWait", "mark", "welcome", "powerOff"), **options)
+        return pl, bus
+
+    def test_it_plays_once_in_the_consoles_language_and_ends_dark(self):
+        for language, name in ((None, "powerOff"), ("es", "powerOff.es")):
+            with self.subTest(language=language):
+                pl, _ = self.goodbye_console()
+                Path(pl.scenes, "powerOff.es.bin").write_bytes(
+                    scene(*(solid(level) for level in CONSOLE_LEVELS["powerOff.es"])))
+                if language:
+                    pl.set_language(language, 0.0)
+                pl.start_up(1.0)
+                self.assertEqual(pl.goodbye(2.0), {"shown": True})
+                self.assertEqual((pl.content.name, pl.content.scope), (GOODBYE, GOODBYE_SCOPE))
+                self.assertEqual(first_levels(drive(pl, 2.0, 4.0)), list(CONSOLE_LEVELS[name]), "each frame once")
+                self.assertEqual((pl.content, pl.panel.state), (None, "off"), "then dark")
+
+    def test_it_is_shown_on_a_panel_gone_to_sleep_but_not_when_the_player_turned_the_display_off(self):
+        pl, _ = self.goodbye_console()
+        pl.start_up(1.0)
+        pl.dashboard(2.0)
+        asleep = 2.0 + POLICY["off_after"] + 1
+        drive(pl, 2.0, asleep)
+        self.assertEqual(pl.play("powerOff", "x", asleep), {"shown": False, "why": "asleep"})
+        self.assertEqual(pl.goodbye(asleep), {"shown": True}, "turning the console off is the player's own act")
+
+        pl, bus = self.goodbye_console()
+        pl.start_up(1.0)
+        pl.user_off(2.0)
+        before = lit(bus)
+        self.assertEqual(pl.goodbye(3.0), {"shown": False, "why": "off"})
+        self.assertEqual((lit(bus), pl.panel.state), (before, "off"))
+
+    def test_a_console_without_it_stops_as_ever(self):
+        pl, _ = console(self)
+        pl.start_up(1.0)
+        self.assertEqual(pl.goodbye(2.0), {"shown": False, "why": "missing"})
+
+    def loop(self, pl, stopping):
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, True)
+        loop = control.Loop(pl, None, str(run / "sessions"), stopping=stopping)
+        for fd in (loop.wake_r, loop.wake_w):
+            self.addCleanup(os.close, fd)
+        self.addCleanup(loop.selector.close)
+        # Every frame the panel takes, the first of a scene (Panel.wake or Panel.frame) included.
+        sent, frame, wake = [], pl.panel.frame, pl.panel.wake
+        pl.panel.frame = lambda data: (sent.append(data), frame(data))[1]
+        pl.panel.wake = lambda data, contrast: (sent.append(data), wake(data, contrast))[1]
+        return loop, sent
+
+    def test_the_service_plays_it_when_stopped_at_a_shutdown_and_only_then(self):
+        for why, stopping, played in (("SIGTERM", True, True), ("SIGTERM", False, False), ("SIGINT", True, False)):
+            with self.subTest(why=why, stopping=stopping):
+                pl, bus = self.goodbye_console()
+                pl.start_up(time.monotonic())
+                loop, sent = self.loop(pl, lambda stopping=stopping: stopping)
+                loop.stop.append(why)
+                self.assertEqual(loop._finish(), 0)
+                goodbye = [solid(level) for level in CONSOLE_LEVELS["powerOff"]]
+                self.assertEqual([f for f in sent if f in goodbye] == goodbye, played, first_levels(sent))
+                self.assertEqual((pl.content, pl.panel.state, bus.lit), (None, "off", False), "dark at the end")
+
+    def test_it_never_holds_up_the_stop_beyond_its_bound(self):
+        pl, bus = self.goodbye_console()
+        # A goodbye of a hundred frames (over three seconds at panel.FPS) against a bound of a fifth of a second.
+        Path(pl.scenes, "powerOff.bin").write_bytes(scene(*(solid(1 + n % 15) for n in range(100))))
+        pl.start_up(time.monotonic())
+        loop, _ = self.loop(pl, lambda: True)
+        loop.stop.append("SIGTERM")
+        with unittest.mock.patch.object(control, "GOODBYE_MAX", 0.2):
+            t0 = time.monotonic()
+            self.assertEqual(loop._finish(), 0)
+            took = time.monotonic() - t0
+        self.assertLess(took, 0.2 + 0.5, "cut at its bound")
+        self.assertEqual((pl.content, pl.panel.state, bus.lit), (None, "off", False))
+
+    def test_shutting_down_is_what_systemd_says_and_nothing_else(self):
+        tools = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tools, True)
+        systemctl = tools / "systemctl"
+        for state, expected in (("stopping", True), ("running", False), ("degraded", False), ("starting", False)):
+            with self.subTest(state):
+                systemctl.write_text('#!/bin/sh\n[ "$1" = is-system-running ] && echo %s\n' % state)
+                systemctl.chmod(0o755)
+                with unittest.mock.patch.dict(os.environ, {"PATH": str(tools)}):
+                    self.assertEqual(control.system_stopping(), expected)
+        systemctl.unlink()
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(tools)}):
+            self.assertFalse(control.system_stopping(), "no systemctl: a stop as any other, without the goodbye")
+
+    def test_the_unit_lets_it_ask_systemd_and_bounds_the_stop_above_it(self):
+        unit = (SERVICE / "deploy" / "mun-displayd.service").read_text()
+        self.assertIn("After=dbus.service", unit.splitlines(), "stopped before D-Bus, so systemd can be asked")
+        self.assertNotRegex(unit, r"(?m)^(Wants|Requires)=.*dbus", "ordered after D-Bus, never pulling it in")
+        timeout = float(re.search(r"(?m)^TimeoutStopSec=(\d+)$", unit).group(1))
+        self.assertGreater(timeout, control.GOODBYE_MAX, "the goodbye's bound comes first")
+
+
 class TheConsolesScenes(unittest.TestCase):
     """The scenes the repository carries (services/mun-displayd/scenes), which the image installs where the unit's
     --scenes looks: each one whole frames within the loader's bound, and every one the console asks for there."""
@@ -1235,7 +1340,7 @@ class TheConsolesScenes(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("launcher_front", ROOT / "services/mun-launchd/front_display.py")
         launcher = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(launcher)
-        asked = set(BOOT_SCENES) | {name for _, name in GREETING} | {launcher.LOADING, launcher.FAREWELL}
+        asked = set(BOOT_SCENES) | {name for _, name in GREETING} | {launcher.LOADING, launcher.FAREWELL, GOODBYE}
         self.assertLessEqual(asked, set(names))
         # The scenes with words the console shows on its own are there in Spanish (README.md, its own scenes): of
         # BOOT_SCENES the first, which it carries; the mark has no words.

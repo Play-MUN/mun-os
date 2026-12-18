@@ -35,7 +35,7 @@ import re
 import stat
 import subprocess
 from pathlib import Path
-from typing import Callable, Iterator, Optional, Tuple
+from typing import Callable, Generator, Iterator, Optional, Tuple
 
 from .errors import CardError
 
@@ -148,12 +148,12 @@ def of_mount(mount: Path, manifest_name: str, root: str, entry: Optional[str], c
         top = os.open(mount, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError as exc:
         raise _unreadable(str(exc))
-    entries: Optional[Iterator[tuple]] = None
+    entries: Optional[Generator[tuple, None, None]] = None
     try:
         with os.fdopen(_open_beneath(top, manifest_name, os.O_RDONLY), "rb") as handle:
             manifest = handle.read()
 
-        def walk() -> Iterator[tuple]:
+        def walk() -> Generator[tuple, None, None]:
             # One directory open at a time, whatever the tree holds: a directory found is opened when its turn
             # comes, beneath the mount and following no link, and closed once listed. Holding every one until
             # the walk ended failed on a content of more directories than the process may open (the card

@@ -34,11 +34,22 @@ for each scene:
   Later calls in the same boot change nothing. The boot's marker (a file in
   the runtime directory, gone at the next boot) keeps a restart of the
   service from showing the start-up again.
-- Panel care's sweep (sweep_every): when nothing is played (no game's
-  session, no scene playing; a held scene's last frame, the saver or a
-  dark panel), the sweep crosses the panel once that often. Over a lit
-  picture the picture comes back behind it; a dark panel is lit for the
-  sweep alone and goes dark again, without touching the idle clock.
+- Panel care's sweep (sweep_every): when nothing is played (no game
+  played, no game's session, no scene playing; a held scene's last frame,
+  the saver or a dark panel), the sweep crosses the panel once that often.
+  Over a lit picture the picture comes back behind it; a dark panel is lit
+  for the sweep alone and goes dark again, without touching the idle clock.
+
+A game is played from the moment the launcher accepts its launch until its
+session ends, whether or not the game may draw on the panel: the launcher
+says so for every session (`game`), and only the launcher may. While one
+is, care's sweep waits; one that starts ends a sweep under way, and the
+panel shows what it should without it (the launch's loading scene comes
+next). The game being played is kept in a marker (a file in the runtime
+directory, replaced whole, gone at the next boot), so a restart of the
+service during a game still knows it. An end the service could not hear
+(it was down) leaves the marker: care's sweep then waits until the
+launcher's next game starts and ends, the safe side for the panel.
 
 A scene whose file is not there shows nothing and is said once in the
 journal (MissingScene): a console may carry some scenes, or none."""
@@ -61,6 +72,7 @@ BOOT_SCENES = ("pleaseWait", "startingUp")             # the first one there is 
 GREETING_SCOPE = "greeting"
 GREETING = (("scene", "mark"), ("hold", "welcome"))    # (kind, scene): played in turn, the last one held
 CARE_SCOPE = "care"                                    # panel care's sweep across a dark panel (CareSweep)
+UNKNOWN_GAME = ""   # a game the marker says is played, whose session it does not say: no session is named so
 
 # One step of a sequence of scenes: (kind, name, frames).
 Step = Tuple[str, str, bytes]
@@ -135,7 +147,8 @@ class CareSweep(Content):
 
 class Player:
     def __init__(self, panel: Panel, scenes: str, policy: Dict[str, Any], preferences: Any = None,
-                 sleep: Callable[[float], None] = time.sleep, *, boot_marker: Optional[str] = None):
+                 sleep: Callable[[float], None] = time.sleep, *, boot_marker: Optional[str] = None,
+                 game_marker: Optional[str] = None):
         self.panel, self.scenes, self.p, self.sleep = panel, os.path.realpath(scenes), policy, sleep
         self.preferences = preferences or Remembered(policy["contrast"])
         loaded = self.preferences.load()
@@ -158,6 +171,9 @@ class Player:
         # The boot reached the dashboard: kept in a file that lasts until the next boot, when there is one.
         self.boot_marker = boot_marker
         self.greeted = bool(boot_marker) and os.path.exists(boot_marker)
+        # The session of the game being played, as the launcher said (`game`), also in a file of this boot.
+        self.game_marker = game_marker
+        self.playing: Optional[str] = self._game_before()
 
     @property
     def dark_by_choice(self) -> bool:
@@ -327,6 +343,78 @@ class Player:
         self.sweep = now
         return {"swept": True}
 
+    # -- A game played (from the launcher, whatever the game may draw)
+    def game(self, sid: object, active: object, now: float) -> Dict[str, Any]:
+        """The launcher's word on session `sid`: its game is played (`active`, from the launch's acceptance) or
+        over (its session's end). A start ends care's sweep if one is under way; an end names its session, so a
+        late one from an earlier launch leaves a later game played. {"game": the session played, or None}."""
+        sid = check_scope(sid)
+        if not isinstance(active, bool):
+            raise ValueError("active must be true or false")
+        if active:
+            if self.playing != sid:
+                journal.log("game: session %s is played; care's sweep waits until it ends" % sid)
+            self.playing = sid
+            self._keep_game()   # also when said again (a launcher that adopted the session): a marker it lacked
+            self._stop_sweep(now)
+        elif self.playing in (sid, UNKNOWN_GAME):
+            self.playing = None
+            journal.log("game: session %s is over" % sid)
+            self._keep_game()
+        return {"game": self.playing}
+
+    def _stop_sweep(self, now: float) -> None:
+        """A game starts: a sweep under way ends now. Across a dark panel the panel goes dark again; over a
+        picture, the picture takes up where it waited (as when a sweep ends, `_advance`)."""
+        c = self.content
+        if c is not None and c.kind == "care":
+            self.end("game")
+        elif c is not None and self.sweep is not None:
+            c.start += now - self.sweep
+            self.sweep = None
+
+    def _game_before(self) -> Optional[str]:
+        """The session an earlier run of the service in this boot was told is played, from the marker; None
+        without one. A marker that cannot be read still stands for a game (UNKNOWN_GAME): the next start
+        replaces it, and any end clears it."""
+        if not self.game_marker:
+            return None
+        try:
+            with open(self.game_marker, "rb") as f:
+                return check_scope(f.read(128).decode("ascii").strip())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as error:
+            journal.log("game: %s cannot be read (%s); taken as a game played" % (self.game_marker, error))
+            return UNKNOWN_GAME
+
+    def _keep_game(self) -> None:
+        """The game played, in its marker: written whole (a temporary file, then a rename) or removed. The
+        runtime directory is memory and goes at the next boot, so nothing is synced. A marker that cannot be
+        written is said: a restart of the service during that game would not know it."""
+        if not self.game_marker:
+            return
+        try:
+            if self.playing is None:
+                try:
+                    os.unlink(self.game_marker)
+                except FileNotFoundError:
+                    pass
+                return
+            part = self.game_marker + ".part"
+            fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o644)
+            try:
+                body = (self.playing + "\n").encode("ascii")
+                if os.write(fd, body) != len(body):
+                    raise OSError("short write")
+            finally:
+                os.close(fd)
+            os.rename(part, self.game_marker)
+        except OSError as error:
+            journal.log("game: %s could not be %s (%s): a restart of the service would %s" % (
+                self.game_marker, "removed" if self.playing is None else "written", error,
+                "still take a game as played" if self.playing is None else "not know this game"))
+
     # -- A game's session (games.py)
     def session_open(self, sid: str, now: float) -> None:
         """A new session; the one before, if any, ends first."""
@@ -402,6 +490,7 @@ class Player:
             "region_pixels": self.care.count, "ceiling": CONTRAST_CEILING,
             "session": None if self.session is None else {"id": self.session.sid, "received": self.session.received,
                                                           "not_shown": self.session.dropped},
+            "game": self.playing,
         }
 
     def deadlines(self) -> Tuple[float, float]:
@@ -548,15 +637,17 @@ class Player:
 
     def _care_due(self, now: float) -> bool:
         """Panel care's sweep is due: sweep_every seconds since the last one (or since care began to count), and
-        nothing is played: no game's session, no scene playing (a held scene's last frame, the saver or nothing
-        is up), and no Off of the player's."""
+        nothing is played: no game played (`game`, whatever it may draw), no game's session, no scene playing (a
+        held scene's last frame, the saver or nothing is up), and no Off of the player's."""
         every = self.p["sweep_every"]
         if not every:
             return False
         if self.sweep_at is None:
             self.sweep_at = now
             return False
-        if now - self.sweep_at < every or self.session is not None or self.dark_by_choice:
+        if now - self.sweep_at < every or self.dark_by_choice:
+            return False
+        if self.playing is not None or self.session is not None:
             return False
         c = self.content
         return c is None or c.kind == "saver" or (c.kind == "hold" and c.index >= c.frames - 1)

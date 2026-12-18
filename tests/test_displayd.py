@@ -4,7 +4,8 @@ error, panel care, the control socket, a game's session: its frames
 under the same rules and its endpoint (`mun-display/1`, games.py), and the
 console's own moments: the start-up's scene until the dashboard, the
 greeting once a boot, care's sweep when nothing is played, and scenes the
-console does not carry.
+console does not carry; and a game played, the launcher's word whatever the
+game may draw, which keeps care's sweep away, also across a restart.
 
 Expected values come from the service's contract (its README and the
 docstring of displayd.py): contrast 1..20; dimming from dim_after (30 s)
@@ -29,6 +30,7 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +42,7 @@ import journal  # noqa: E402
 import panel  # noqa: E402
 from panel import H, PIXELS, W, Care, DeviceError, Panel, frame_of, levels, pack  # noqa: E402
 import games  # noqa: E402
+import control  # noqa: E402
 from control import dispatch, may_manage_sessions  # noqa: E402
 from player import BOOT_SCENES, GREETING, Player  # noqa: E402
 from policy import POLICY, parse_policy, validate  # noqa: E402
@@ -118,11 +121,14 @@ class Scenes:
         Path(self.dir, name + ".bin").write_bytes(data)
 
 
-def player(case, bus=None, preferences=None, boot_marker=None, **policy):
-    p = validate(dict(POLICY, **policy))
+def player(case, bus=None, preferences=None, **options):
+    """A player on a recording bus. `boot_marker` and `game_marker`, when given, go to the player; the other
+    options are the policy's."""
+    markers = {name: options.pop(name) for name in ("boot_marker", "game_marker") if name in options}
+    p = validate(dict(POLICY, **options))
     bus = bus or Bus()
     pl = Player(Panel(bus, p["contrast"]), Scenes(case).dir, p, preferences or Remembered(p["contrast"]),
-                sleep=lambda seconds: None, boot_marker=boot_marker)
+                sleep=lambda seconds: None, **markers)
     pl.panel.off()
     return pl, bus
 
@@ -858,6 +864,146 @@ class PanelCareSweep(unittest.TestCase):
             with self.subTest(bad):
                 with self.assertRaises(ValueError):
                     parse_policy(bad)
+
+
+class GamePlayed(unittest.TestCase):
+    """A game played (`game`, said by the launcher for every session, whatever the game may draw): care's sweep
+    waits from the launch's acceptance to the session's end, also across a restart of the service, and a game
+    that starts ends a sweep under way (player.py's docstring). Care begins to count on a dark panel at T, so
+    its sweep is due at T + sweep_every, the deadline the game meets."""
+
+    EVERY = POLICY["sweep_every"]
+    T = 1000.0
+
+    def marker(self):
+        """The game's marker in a runtime directory of its own: a boot's."""
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, True)
+        return str(run / "game")
+
+    def test_a_game_that_does_not_draw_keeps_the_panel_dark_past_the_deadline_until_it_ends(self):
+        due = self.T + self.EVERY
+        # A profile whose first picture the launcher sees: loading repeats until that picture clears it. One whose
+        # first picture it cannot see: loading plays once and ends by itself (4 frames, 0.13 s).
+        for loops, first_picture in ((100, True), (1, False)):
+            with self.subTest(loops=loops):
+                pl, bus = player(self, saver="")
+                pl.tick(self.T)
+                start = due - 3                       # the player's press launches a game just before the deadline
+                pl.note_activity(start)
+                self.assertEqual(pl.game("s1", True, start), {"game": "s1"})
+                self.assertTrue(pl.play("loading", "s1", start, loops=loops)["shown"])
+                drive(pl, start, due - 2)
+                if first_picture:
+                    self.assertTrue(pl.clear("s1", due - 2)["cleared"])
+                self.assertEqual((pl.content, pl.panel.state), (None, "off"), "loading is over; the game runs")
+                before = lit(bus)
+                frames = drive(pl, due - 2, due + 60)
+                self.assertEqual(lit(bus), before, "the deadline passes while it runs: no wake")
+                self.assertEqual(frames, [], "and no frame of a sweep")
+                self.assertEqual(pl.status(due + 60)["game"], "s1")
+                self.assertEqual(pl.game("s1", False, due + 60), {"game": None}, "its session ends")
+                drive(pl, due + 60, due + 64)
+                self.assertEqual((lit(bus), pl.panel.state), (before + 1, "off"), "then care sweeps, as in the menu")
+
+    def test_a_restart_of_the_service_during_the_game_still_knows_it(self):
+        marker = self.marker()
+        pl, _ = player(self, saver="", game_marker=marker)
+        pl.tick(self.T)
+        pl.game("s1", True, self.T + 10)
+        self.assertEqual(Path(marker).read_text(), "s1\n")
+        restart = self.T + 20
+        again, bus = player(self, saver="", game_marker=marker)   # the same runtime directory
+        self.assertEqual(again.status(restart)["game"], "s1", "read back as it starts")
+        again.tick(restart)                                       # its care counts from its start
+        over = restart + self.EVERY + 60
+        self.assertEqual((drive(again, restart, over), lit(bus)), ([], 0), "its deadline passes in the game: dark")
+        again.game("s1", False, over)
+        self.assertFalse(os.path.exists(marker), "the end clears the marker")
+        drive(again, over, over + 4)
+        self.assertEqual((lit(bus), again.panel.state), (1, "off"), "and care sweeps again")
+        later, _ = player(self, saver="", game_marker=marker)
+        self.assertIsNone(later.status(over)["game"], "a later restart finds no game")
+        boot, _ = player(self, saver="", game_marker=self.marker())
+        self.assertIsNone(boot.status(over)["game"], "nor does the next boot, whose runtime directory is new")
+
+    def test_an_end_the_service_did_not_hear_keeps_care_away_until_the_next_game_ends(self):
+        marker = self.marker()
+        pl, _ = player(self, saver="", game_marker=marker)
+        pl.game("s1", True, self.T)
+        # s1 ends while the service is down: the marker stays, and the service that comes back takes s1 as played.
+        again, bus = player(self, saver="", game_marker=marker)
+        again.tick(self.T)
+        later = self.T + 2 * self.EVERY
+        drive(again, self.T, later)
+        self.assertEqual(lit(bus), 0, "the safe side: no sweep")
+        again.game("s2", True, later)
+        self.assertEqual(again.game("s1", False, later)["game"], "s2", "an earlier session's end leaves the later one")
+        self.assertEqual(again.game("s2", False, later + 1)["game"], None)
+        drive(again, later + 1, later + 5)
+        self.assertEqual(lit(bus), 1, "care sweeps once the next game is over")
+        # A marker that cannot be read still stands for a game; any end clears it, the next start replaces it.
+        Path(marker).write_bytes(b"\xff not a session\n")
+        odd, bus = player(self, saver="", game_marker=marker)
+        odd.tick(self.T)
+        drive(odd, self.T, self.T + self.EVERY + 5)
+        self.assertEqual(lit(bus), 0)
+        self.assertEqual(odd.game("s7", False, self.T + self.EVERY + 5), {"game": None})
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_game_that_starts_ends_a_sweep_under_way(self):
+        due = self.T + self.EVERY
+        pl, bus = player(self, saver="")
+        pl.tick(self.T)
+        drive(pl, due, due + 0.5)
+        self.assertEqual((pl.content.kind, pl.panel.state), ("care", "on"), "care's sweep across the dark panel")
+        pl.game("s1", True, due + 0.5)
+        self.assertEqual((pl.content, pl.panel.state), (None, "off"), "it stops: the panel is dark again")
+        self.assertTrue(pl.play("loading", "s1", due + 0.5, loops=100)["shown"])
+        frames = drive(pl, due + 0.5, due + 2)
+        self.assertEqual(set(first_levels(frames)), {3, 5, 7, 9}, "the loading scene takes over, no sweep in it")
+        self.assertEqual(self.sweeps(frames), [])
+
+        pl, _ = player(self, saver="")
+        pl.tick(self.T)
+        pl.hold("still", "dash", due - 10)
+        frames = drive(pl, due - 10, due + 0.5)
+        self.assertTrue(self.sweeps(frames), "care's sweep crosses the held picture")
+        pl.game("s1", True, due + 0.5)
+        self.assertEqual(drive(pl, due + 0.5, due + 1), [solid(4)], "it stops: the held picture is back as it was")
+        self.assertTrue(pl.play("loading", "s1", due + 1, loops=100)["shown"], "and the loading scene takes over")
+
+    sweeps = staticmethod(PanelCareSweep.columns)
+
+    def test_only_the_launcher_says_a_game_is_played(self):
+        pl, _ = player(self)
+        run = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, run, True)
+        loop = control.Loop(pl, None, str(run / "sessions"))   # its listener is not used here
+        for fd in (loop.wake_r, loop.wake_w):
+            self.addCleanup(os.close, fd)
+        self.addCleanup(loop.selector.close)
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        loop.clients.add(theirs)
+        self.addCleanup(loop.clients.close)
+
+        def ask(uid, request):
+            # The peer's uid as SO_PEERCRED would give it: root's or the service's own is the launcher's.
+            with unittest.mock.patch.object(control, "peer_uid", return_value=uid):
+                ours.sendall(json.dumps(request).encode() + b"\n")
+                loop._answer(theirs)
+            return json.loads(ours.recv(4096))
+
+        shell = os.getuid() + 1 if os.getuid() else 1
+        self.assertEqual(ask(shell, {"op": "game", "session": "s1", "active": True})["error"]["code"], "not_allowed")
+        self.assertIsNone(pl.status(0.0)["game"])
+        self.assertEqual(ask(os.getuid(), {"op": "game", "session": "s1", "active": True}), {"ok": True, "game": "s1"})
+        self.assertEqual(ask(shell, {"op": "game", "session": "s1", "active": False})["error"]["code"], "not_allowed")
+        for bad in ({"session": "game:s1", "active": True}, {"session": "", "active": False}, {"active": True},
+                    {"session": "s1", "active": "no"}, {"session": "s1", "active": 0}, {"session": "s1"}):
+            self.assertEqual(ask(os.getuid(), dict(bad, op="game"))["error"]["code"], "bad_value", bad)
+        self.assertEqual(pl.status(0.0)["game"], "s1", "what was refused changed nothing")
 
 
 class TheConsolesScenes(unittest.TestCase):

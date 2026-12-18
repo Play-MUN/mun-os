@@ -51,7 +51,7 @@ for them by name:
 | --- | --- | --- | --- |
 | The service is up, the console starting | `pleaseWait` (or `startingUp` if it is missing) | the service itself | held under scope `boot` |
 | The dashboard is on the TV, first time in a boot | `mark`, then `welcome` | the shell (`dashboard`) | played in turn under scope `greeting`; the welcome's last frame stays |
-| A game is launched | `loading` | the launcher | repeated under the session's scope until the game's first picture |
+| A game is launched | `loading` | the launcher | under the session's scope: repeated until the game's first picture where the launcher sees it (`linux-arm64-gl-v0`), played once and ended by itself where it cannot (`linux-arm64-v0`) |
 | A session ends, whatever its result | `seeYou` | the launcher | played once under scope `farewell`; not while the console shuts down |
 
 The start-up's scene is the first scene, so the idle clock starts with it
@@ -99,8 +99,9 @@ This socket is for system components. Games never receive it: a game
 reaches the panel through its session's endpoint (*Games*), which the
 launcher asks for here with `session_open` and gives back with
 `session_close`; a refused endpoint answers `endpoint`. Only the launcher
-(root, by the connection's `SO_PEERCRED`) opens and closes sessions: any
-other client of the socket is answered `not_allowed`. A scene's scope never
+(root, by the connection's `SO_PEERCRED`) opens and closes sessions and
+says whether a game is played (`game`): any other client of the socket is
+answered `not_allowed`. A scene's scope never
 starts with `game:`, the name of a session's frames.
 
 ### `clear` is not `off`
@@ -122,6 +123,29 @@ lit. After `dim_after` (30 s) the panel dims over `dim_ramp` (10 s) to 6, or
 to the player's level if that is lower; at `off_after` (120 s) it goes dark,
 a deadline no scene moves. Scenes asked for after that wait for the next
 trusted action (the reply says `"why": "asleep"`).
+
+### A game played
+
+For every session, whether or not its game declares `mun-display/1`, the
+launcher says its game is played (`game`, `"active": true`, as the launch
+is accepted, before the loading scene) and over (`"active": false`, when
+the session ends, whatever its reason, before the farewell). A launcher
+that restarts says it again for the session it adopts, and over for every
+session it finds ended. An end names its session: a late one from an
+earlier launch leaves a later game played. While a game is played, care's
+sweep waits, also once the loading scene is over; a game that starts ends
+a sweep under way, and the panel shows what it should without it (the
+loading scene comes next).
+
+The service keeps the game played in `/run/mun-display/game`, replaced
+whole (a temporary file, then a rename), and reads it as it starts, so a
+restart of the service during a game still keeps the sweep away. A
+restart of the console starts clean: `/run` is memory. An end the service
+could not hear, because it was down, leaves the file: the sweep then waits
+until the launcher's next game starts and ends, or the next boot, the safe
+side for the panel. A file that cannot be read stands for a game whose
+session is not known, which any end clears. `status` says the session
+played (`"game"`), or `null`.
 
 ## Games
 
@@ -185,7 +209,8 @@ static check slower than a minute.
 - **Sweep:** the sweep (a bright column crossing left to right with a short
   rain of dots behind it, `panel.swept`) crosses the panel every
   `sweep_every` seconds (30 minutes; 0 turns it off, at most an hour) when
-  nothing is played: no game's session and no scene playing. Over a held
+  nothing is played: no game played (*A game played*), no game's session
+  and no scene playing. Over a held
   scene's last frame or the saver the picture comes back behind it; a dark
   panel, asleep or with nothing to show, is lit for the sweep alone, at the
   dimmed level, and goes dark again, without starting the idle clock.

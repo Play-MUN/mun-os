@@ -39,7 +39,11 @@ OPERATIONS: Dict[str, Handler] = {
     "level": lambda p, r, now: p.set_level(r.get("contrast"), now),
     "status": lambda p, r, now: p.status(now),
     "dashboard": lambda p, r, now: p.dashboard(now),
+    "game": lambda p, r, now: p.game(r.get("session"), r.get("active"), now),
 }
+# Requests only the launcher may make (may_manage_sessions): a session's endpoint, and whether a game is played.
+# `game` is the player's (OPERATIONS); the session's are the endpoints' (Games).
+LAUNCHER_ONLY = ("session_open", "session_close", "game")
 
 
 def error(code: str, message: str) -> Dict[str, Any]:
@@ -69,8 +73,9 @@ def peer_uid(conn: socket.socket) -> int:
 
 
 def may_manage_sessions(uid: int) -> bool:
-    """Sessions are the launcher's to open and close: root's, or the service's own user's (the service run by hand,
-    as in its tests). The shell and every other member of the socket's group are answered `not_allowed`."""
+    """Sessions are the launcher's to open and close, and to say played (LAUNCHER_ONLY): root's, or the service's
+    own user's (the service run by hand, as in its tests). The shell and every other member of the socket's group
+    are answered `not_allowed`."""
     return uid in (0, os.getuid())
 
 
@@ -223,9 +228,11 @@ class Loop:
                 self.clients.reply(conn, error("bad_request", "JSON inválido"))
                 continue
             try:
-                if isinstance(request, dict) and request.get("op") in ("session_open", "session_close"):
-                    message = self._session(request) if may_manage_sessions(peer_uid(conn)) \
-                        else error("not_allowed", "Solo el lanzador abre y cierra las sesiones")
+                op = request.get("op") if isinstance(request, dict) else None
+                if op in LAUNCHER_ONLY and not may_manage_sessions(peer_uid(conn)):
+                    message = error("not_allowed", "Solo el lanzador abre y cierra las sesiones y dice si hay partida")
+                elif op in ("session_open", "session_close"):
+                    message = self._session(request)
                 else:
                     message = dispatch(self.player, request, time.monotonic())
             except DeviceError as problem:

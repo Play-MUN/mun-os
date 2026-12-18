@@ -35,8 +35,9 @@ RuntimeDirectory=mun-display
 RuntimeDirectoryMode=0755
 # Kept across a restart of the service: the player's Off for this boot
 # (run/off, when the state directory cannot keep it) lasts until the console
-# is turned off, as Settings say; sessions' sockets left there are removed
-# when the service starts (games.py).
+# is turned off, as Settings say; the game being played (run/game), so a
+# restart during a game keeps care's sweep away (player.py); sessions'
+# sockets left there are removed when the service starts (games.py).
 RuntimeDirectoryPreserve=yes
 StateDirectory=mun/display
 StateDirectoryMode=0750

@@ -27,6 +27,9 @@ Control socket: one JSON object a line, one reply a line. Every request has
                                          start-up's scene and plays the greeting, the others change nothing
     session_open {"session", "uid"}   the launcher (root): an endpoint for a game's session (games.py), {"socket"}
     session_close {"session"}          the launcher (root): that session's endpoint and frame go
+    game {"session", "active"}         the launcher (root), for every session, whatever the game may draw: its game
+                                       is played (true, from the launch's acceptance) or over (false, at its end;
+                                       another session's end changes nothing); {"game": the session played or null}
 
 As it starts, the service holds the console's start-up scene (scope
 "boot") until `dashboard`; `play` of a scene the console does not carry
@@ -53,7 +56,9 @@ unchanged for static_after seconds gives way to the saver scene; pixels
 that stay bright for region_after seconds are dimmed; a static picture is
 moved by one pixel every shift_every seconds when nothing would be cut off.
 Every sweep_every seconds, when nothing is played, the sweep crosses the
-panel once, also a dark one, which goes dark again.
+panel once, also a dark one, which goes dark again. A game played (`game`)
+keeps it away until its end, also across a restart of the service: the
+game is kept in RUN/game until the launcher says it is over (player.py).
 
 The modules: panel.py (the controller and its pictures), scenes.py (scene
 files), policy.py (care's values and bounds), preferences.py, player.py (what
@@ -122,7 +127,7 @@ def main(argv: List[str]) -> int:
         # The player reads the preferences before anything can be lit: until serve() runs, the panel is only
         # opened, and serve() first turns it off.
         player = Player(Panel(device, policy["contrast"]), args.scenes, policy, preferences,
-                        boot_marker=os.path.join(args.run, "greeted"))
+                        boot_marker=os.path.join(args.run, "greeted"), game_marker=os.path.join(args.run, "game"))
         listener = listen(args.socket, args.group)
         try:
             return serve(player, listener, os.path.join(args.run, "sessions"))

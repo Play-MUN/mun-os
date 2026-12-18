@@ -1,5 +1,12 @@
 """The launcher's side of the front display (services/mun-displayd).
 
+For every session, whatever its game may draw, the launcher tells the
+service that a game is played (`game`, active) as the launch is accepted,
+before the loading scene, and that it is over (`game`, not active) when the
+session ends, whatever its reason, before the farewell; the service keeps
+panel care's sweep away meanwhile. A launcher that restarts says it again
+for the session it adopts, and over for every session it finds ended.
+
 While a game starts, the front display shows the loading scene under the
 session's scope; the launcher clears it when the game's first picture is
 up, when it cannot tell that picture, and when the session ends, whatever
@@ -60,6 +67,11 @@ class FrontDisplay:
                  sessions: str = SESSIONS, stopping: Callable[[], bool] = system_stopping):
         self.path, self.log, self.timeout, self.sessions, self.stopping = path, log, timeout, sessions, stopping
         self.absent = False  # said once, until the service is back
+
+    def game(self, sid: str, *, active: bool) -> None:
+        """Session `sid`'s game is played (`active`) or over: what the service needs to know whether its panel may
+        be cared for, independent of the game's right to draw on it."""
+        self._send({"op": "game", "session": sid, "active": active})
 
     def loading(self, sid: str, *, until_picture: bool) -> None:
         self._send({"op": "play", "scene": LOADING, "scope": sid,

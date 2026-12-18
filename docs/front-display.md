@@ -13,12 +13,23 @@ automatically.
   dashboard goes dark after two minutes.
 - **The dashboard:** the first time in a boot, the MUN mark, then "welcome",
   which stays, dims after 30 seconds and goes dark after two minutes.
-- **A game:** "loading" until the game's first picture.
+- **A game:** "loading" as the launch is accepted. How it ends depends on
+  whether the console can see the game's first picture
+  ([runtime](runtime.md#first-picture)):
+  - `linux-arm64-gl-v0`, a first picture the console sees: "loading"
+    repeats until that picture is up, and ends then. Where the console
+    cannot tell that picture, it ends as the game starts.
+  - `linux-arm64-v0`, no first picture the console can see: "loading" plays
+    once and ends by itself, however long the game takes to show something.
 - **Leaving a game:** "see you" once, whatever the result; not when the
   console is turning off.
-- **Panel care:** every 30 minutes, when no game and no scene is playing, a
-  sweep crosses the panel from left to right. A dark panel lights up for it
-  and goes dark again; a picture that stays comes back behind it.
+- **Panel care:** every 30 minutes, when no game is played and no scene is
+  playing, a sweep crosses the panel from left to right. A dark panel
+  lights up for it and goes dark again; a picture that stays comes back
+  behind it. A game is played from the moment its launch is accepted until
+  its session ends, whether or not it draws on the panel, so the sweep never
+  lights the panel during a game, also once "loading" is over. A game that
+  starts stops a sweep under way.
 
 The player's Off in Settings keeps all of these dark.
 

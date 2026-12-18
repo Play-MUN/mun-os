@@ -19,16 +19,42 @@
 
 namespace {
 
-// The worker's write as ~SystemSounds sees it. A device that never drains
-// holds the worker in snd_pcm_writei, where no flag reaches it, and the
-// shell then leaves without it: the object it writes for is destroyed while
-// that write may still return. So this lives in static storage, beyond the
-// object. Under the lock the worker says it is in a write, and on its way
-// out of one learns whether it was left behind; if so it returns at once,
-// touching nothing of the object.
-std::mutex g_writeLock;
-bool g_inWrite = false;
+// The worker's calls into the device as ~SystemSounds sees them. A device
+// that never drains holds the worker in snd_pcm_writei, and any of ALSA's
+// other calls the worker makes may wait for the device as well; no flag
+// reaches it there, and the shell then leaves without it: the object it
+// plays for is destroyed while that call may still return. So this lives in
+// static storage, beyond the object. Under the lock the worker says it is in
+// the device (inDevice()), and on its way out of a call learns whether it
+// was left behind; if so it leaves run() at once, touching nothing of the
+// object. A process leaves one worker behind at most: it ends then.
+std::mutex g_deviceLock;
+bool g_inDevice = false;
 bool g_leftBehind = false;
+
+// Thrown on the worker's way out of a call into the device once the shell
+// has left without it: it unwinds run() from wherever that call was made
+// (a nested close, a recovery) through the worker's own locals only.
+struct LeftBehind {};
+
+// One of ALSA's calls that may wait for the device: every one the worker
+// makes but snd_lib_error_set_handler() and snd_strerror(). `call` reads
+// and writes only the worker's locals, and nothing here touches the object:
+// while the flag is up the shell may leave and destroy it.
+template <typename Call>
+auto inDevice(Call call)
+{
+    {
+        std::lock_guard lock(g_deviceLock);
+        g_inDevice = true;
+    }
+    const auto result = call();
+    std::lock_guard lock(g_deviceLock);
+    if (g_leftBehind)
+        throw LeftBehind{};
+    g_inDevice = false;
+    return result;
+}
 
 // Gains in quarters: the mock-up's level for the menus' sounds, leaving
 // headroom when they overlap; the start-up sound as it was mastered.
@@ -171,24 +197,34 @@ SystemSounds::~SystemSounds()
     // A device that takes samples and never drains holds the worker in its
     // write, where no flag reaches it (measured with a sink nobody read: the
     // shell asked for a new resolution sat in join() with its screen black).
-    // The shell is leaving, for a new resolution or a stop. If after a moment
-    // the worker is still in that write, the shell goes without it: leaving
-    // ends the process, the blocked thread with it. Only that write is
-    // covered. A worker held in another ALSA call that never returns
-    // (reproduced with a stand-in for one, not observed on a board) is
-    // waited for, without a bound.
+    // Its other calls into the device may hold it so too: an open that waits
+    // for a device another program has, a recovery that waits for a
+    // suspended one to resume (reproduced with stand-ins for each call, not
+    // observed on a board). The shell is leaving, for a new resolution or a
+    // stop. If after a moment the worker has not ended, the shell goes
+    // without it as soon as it finds it in the device (inDevice()): leaving
+    // ends the process, the blocked thread with it.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (!m_finished && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    // Left behind only while it is in a write (g_writeLock above): anywhere
-    // else it is on its way out, with the stop asked, and is waited for.
+    // Out of the device the worker runs the shell's own code and may read
+    // the object, so it is waited for; that code ends or reaches the device
+    // again at once. One look at the deadline would not do: a worker caught
+    // between two calls (after a partial write, a failed one before its
+    // recovery) would be joined and could then enter a call that never
+    // returns.
     bool leave = false;
-    if (!m_finished) {
-        std::lock_guard lock(g_writeLock);
-        leave = g_leftBehind = g_inWrite;
+    while (!m_finished && !leave) {
+        {
+            std::lock_guard lock(g_deviceLock);
+            leave = g_leftBehind = g_inDevice;
+        }
+        if (!leave)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if (leave) {
-        qWarning("mun-shell: sound: the sound device holds a write and does not let go; the shell leaves without it");
+        qWarning("mun-shell: sound: the sound device holds the worker and does not let go; "
+                 "the shell leaves without it");
         m_worker.detach();
     } else {
         m_worker.join();
@@ -414,6 +450,16 @@ std::chrono::milliseconds SystemSounds::fadeAll(std::chrono::milliseconds fade)
 
 void SystemSounds::run()
 {
+    try {
+        serve();
+    } catch (const LeftBehind &) {
+        // The shell left without this worker (~SystemSounds): its object is
+        // gone, and nothing of it is touched on the way out.
+    }
+}
+
+void SystemSounds::serve()
+{
     using Clock = std::chrono::steady_clock;
     snd_pcm_t *pcm = nullptr;
     std::vector<Voice> voices;
@@ -471,7 +517,7 @@ void SystemSounds::run()
             // closed again because it could not be set up).
             const bool wasOpen = m_openedAt.load() != 0;
             const bool played = health.advancingSince() >= 0;
-            snd_pcm_close(pcm);
+            inDevice([&] { return snd_pcm_close(pcm); });
             pcm = nullptr;
             m_openedAt = 0;
             health.closed();
@@ -586,7 +632,7 @@ void SystemSounds::run()
         } else if (pcm && !keepOpen && now - lastSound >= kIdle) {
             // Silent for a while, and not awake: let the device go. What is
             // left in it is silence, so it is dropped rather than played out.
-            snd_pcm_drop(pcm);
+            inDevice([&] { return snd_pcm_drop(pcm); });
             closeDevice("silence");
             continue;
         }
@@ -613,14 +659,16 @@ void SystemSounds::run()
             // ALSA explains the first failure, which is reported; the
             // tries after it are quiet until a device plays.
             alsaQuiet = expected(now) || reported;
-            int error = snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0);
+            int error = inDevice([&] { return snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0); });
             if (error < 0) {
                 pcm = nullptr;
                 giveUp("no sound device", error, true);
                 continue;
             }
-            error = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, kChannels, kRate,
-                                       1, kLatencyMicroseconds);
+            error = inDevice([&] {
+                return snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, kChannels, kRate,
+                                          1, kLatencyMicroseconds);
+            });
             if (error < 0) {
                 giveUp("the sound device refuses 16-bit 48 kHz stereo", error, true);
                 continue;
@@ -708,22 +756,12 @@ void SystemSounds::run()
         const qint16 *next = period.data();
         snd_pcm_uframes_t left = kPeriodFrames;
         while (left > 0) {
-            {
-                std::lock_guard lock(g_writeLock);
-                g_inWrite = true;
-            }
-            snd_pcm_sframes_t written = snd_pcm_writei(pcm, next, left);
-            {
-                std::lock_guard lock(g_writeLock);
-                if (g_leftBehind)
-                    return;  // the shell left without this worker: its object is gone
-                g_inWrite = false;
-            }
+            snd_pcm_sframes_t written = inDevice([&] { return snd_pcm_writei(pcm, next, left); });
             if (written < 0) {
                 // A failed write: recovered where ALSA can (an underrun, a
                 // suspend); both errors said, a few times per opening.
                 const int original = int(written);
-                written = snd_pcm_recover(pcm, original, 1);
+                written = inDevice([&] { return snd_pcm_recover(pcm, original, 1); });
                 ++m_recoveries;
                 if (writeLines < 5 && loud()) {
                     ++writeLines;
@@ -752,7 +790,7 @@ void SystemSounds::run()
             // What the device still holds is not played yet: it says how far
             // it has got, for heard() and for its health.
             snd_pcm_sframes_t held = 0;
-            const int delayError = snd_pcm_delay(pcm, &held);
+            const int delayError = inDevice([&] { return snd_pcm_delay(pcm, &held); });
             const auto at = Clock::now();
             if (delayError < 0 && delayLines < 3) {
                 ++delayLines;

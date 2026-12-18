@@ -1673,13 +1673,22 @@ def home_cases(shell: Shell, checks: Checks, exports: Path, packages: Path, repo
 
     def eases_to_mun(case, out):
         # An entry turning back into MUN's eases into MUN's look: no step.
+        # The samples come from the scene's 16 ms timer, so each step found
+        # also says when the sample before it was taken and the gap between
+        # them: a step across a long gap is the shell's loop stalled (a
+        # starved machine), one across a frame's gap is the curve itself.
+        # Either is a failure; the gap only says which it was.
         steps, last = [], {}
         for t in lines(out, "TRACE"):
             for e in t["entries"]:
                 before = last.get(e["label"])
                 if before and not e["shaped"] and abs(e["opacity"] - before["opacity"]) > 0.35:
-                    steps.append((t["t"], e["label"], before["opacity"], e["opacity"]))
-                last[e["label"]] = e
+                    steps.append((t["t"], e["label"], before["opacity"], e["opacity"],
+                                  {"previous_ms": before["trace_ms"], "gap_ms": t["t"] - before["trace_ms"],
+                                   "phase": (before["phase"], t.get("phase")),
+                                   "shaped": (before["shaped"], e["shaped"]),
+                                   "dimmed": (before.get("dimmed"), e.get("dimmed"))}))
+                last[e["label"]] = dict(e, trace_ms=t["t"], phase=t.get("phase"))
         checks.expect(case, "MUN's entries change their opacity smoothly, never in one step", not steps, steps[:6])
 
     def first_dressed(out):

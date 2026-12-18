@@ -4,7 +4,6 @@ when the game's first picture is up, when that picture cannot be told, and
 when the session ends; and the same requests against the display service
 itself (services/mun-displayd), through its recorder."""
 import json
-import os
 import shutil
 import signal
 import socket
@@ -19,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+from display_fixture import connect_control  # noqa: E402
 import display_hold  # noqa: E402
 import launchd  # noqa: E402
 from front_display import LOADING, LOOPS_UNTIL_PICTURE, FrontDisplay  # noqa: E402
@@ -202,16 +202,19 @@ class TheClient(unittest.TestCase):
                                  "--state", str(self.dir / "state"), "--run", str(self.dir / "run"), "--fake", str(log)],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(proc.kill)
-        deadline = time.monotonic() + 10
-        while not os.path.exists(path):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.05)
+        # The first real request must be possible before the one-shot loading message.
+        with connect_control(proc, path) as ready:
+            ready.sendall(b'{"op": "status"}\n')
+            with ready.makefile("r") as reply:
+                self.assertIn("display", json.loads(reply.readline()))
 
         def status():
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.settimeout(5)
                 conn.connect(path)
                 conn.sendall(b'{"op": "status"}\n')
-                return json.loads(conn.makefile("r").readline())
+                with conn.makefile("r") as reply:
+                    return json.loads(reply.readline())
 
         def settled(test):
             # The client writes and goes: the service acts on the line a moment later.

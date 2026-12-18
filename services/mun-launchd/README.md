@@ -14,7 +14,9 @@ saves: [docs/saves.md](../../docs/saves.md).
    held against the console's own state (`preflight.py`): with no display
    plugged in it is refused as `no_display`, with a thermal zone at its limit
    as `too_hot`, as [runtime](../../docs/runtime.md#before-the-dashboard-stops)
-   says. Nothing has been prepared and the shell has not been stopped.
+   says. Nothing has been prepared and the shell has not been stopped;
+   the refusal is written to the launch record as a refused attempt, with
+   no session (`launch_record.py`).
    Once accepted, the launch asks the front display's service
    ([mun-displayd](../mun-displayd/README.md)) for its loading scene, under
    the session's id as scope (`front_display.py`): repeated until the game's

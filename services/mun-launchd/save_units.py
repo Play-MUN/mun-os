@@ -18,8 +18,25 @@ SAVE_FORMATS = {"earlier": "neptune-save/1", "mun": "mun-save/1"}
 
 
 def card_naming(record: dict) -> str:
+    """The generation a session or its record names; any other value is read
+    as earlier, as a record from before the generations is. Never raises:
+    a record is read to close what it describes."""
     naming = record.get("naming")
-    return naming if naming in SAVE_FORMATS else "earlier"
+    return naming if isinstance(naming, str) and naming in SAVE_FORMATS else "earlier"
+
+
+def launch_naming(info: dict) -> str:
+    """The generation of a card about to be launched, as the card service
+    described it. A description without one is from before the generations,
+    so earlier. Any other value is refused (ValueError): the card service
+    only ever says one of the two, and guessing would give the game's saves
+    a format the card does not keep."""
+    if "naming" not in info:
+        return "earlier"
+    naming = info["naming"]
+    if isinstance(naming, str) and naming in SAVE_FORMATS:
+        return naming
+    raise ValueError(f"naming {str(naming)[:80]!r}")
 
 
 UNIT_CHECKS = ("zlib-xml", "zlib", "xml", "any")

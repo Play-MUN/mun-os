@@ -12,7 +12,11 @@ internals (states, recovery, adoption after a restart) are in
    serial and content version, and the option of the game's menu when one
    was chosen. The launcher checks, at that moment, that the card is exactly
    that one, valid, of kind `game` with an entry, and that the option is one
-   the card declares (`entry_unknown`); otherwise nothing changes.
+   the card declares (`entry_unknown`). The card's naming generation, which
+   decides its saves' format, must be one of the two the card service
+   reports, or absent (a description from before the generations, read as
+   the earlier one); any other value is refused (`not_runnable`), never
+   guessed. Otherwise nothing changes.
 2. The card service copies `content.entry` into a session directory on an
    executable RAM file system (`/run/mun/launch/<session>/game`, 128 MiB in
    all). The entry must be a regular file of at most 64 MiB whose header is a
@@ -289,14 +293,22 @@ the shell shows an `interrupted` result for that game, with the place and
 edition its `accepted` stage carries. A session taken up
 again after a launcher restart is marked `adopted` and continues.
 
-Every line carries the session, the boot's identity (`boot`), the seconds
-since that boot started (`up`) and the calendar time (`at`); a console
-without a battery-backed clock can only be trusted for the first two. The
-record is bounded: past 256 KiB the file becomes `launches.jsonl.1`, the
-one predecessor kept. Lines end at a line feed alone. A line cut short by
-a loss of power is skipped when the record is read, and the next stage is
-written on a line of its own, so a session is closed only once. A record
-that cannot be written is logged once and never stops a launch.
+A launch refused before the dashboard stops (`no_display`, `too_hot`,
+[above](#before-the-dashboard-stops)) leaves a line of its own, apart from
+the sessions: `event` is `refused`, `attempt` names the game asked for as
+an `accepted` stage would, and `refusal` holds its code and detail.
+It names no session and no stage, so the next launcher closes nothing and
+shows nothing for it, and a launcher that predates such lines skips them.
+
+Every stage carries its session, and every line the boot's identity
+(`boot`), the seconds since that boot started (`up`) and the calendar time
+(`at`); a console without a battery-backed clock can only be trusted for
+the first two. The record is bounded: past 256 KiB the file becomes
+`launches.jsonl.1`, the one predecessor kept. Lines end at a line feed
+alone. A line cut short by a loss of power is skipped when the record is
+read, and the next one is written on a line of its own, so a session is
+closed only once. A record that cannot be written is logged once, never
+stops a launch and never changes how one is refused.
 
 ## Limits
 

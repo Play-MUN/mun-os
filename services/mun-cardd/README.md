@@ -19,7 +19,9 @@ stages a game's entry and writes saves. Card format:
   service open the reader's MMC devices also covers them. System disks and
   anything else are never inspected or mounted.
 - Present at start and inserted later: udev events plus a sysfs rescan every
-  5 s as a safety net.
+  5 s as a safety net. The udev monitor listens before the first scan, so a
+  card put in between is not left to the next rescan; a monitor that cannot
+  be opened leaves the scans alone, as on a system without udev.
 - Before mounting: whole-image ext4, clean superblock, no recovery flag, no
   partition table. Mount options `ro,nosuid,nodev,noexec,errors=remount-ro`,
   with the journal loaded (see *Saves*), under `/run/mun/cards/<slot>`;
@@ -44,6 +46,12 @@ stages a game's entry and writes saves. Card format:
   timer whose thread cannot start), and a safe release meanwhile is
   answered `unmount_failed`, never `released`, whether the card is still
   in or already gone.
+- A mount that cannot even start, for the same want, refuses the card once
+  (`mount_failed`, told and logged once). It never mounted and holds
+  nothing: a card put in after it goes ahead, the refused one then waits as
+  a second card does, and each rescan tries its mount again without telling
+  anyone until one starts. A mount that ran and failed, or an invalid card,
+  is not tried again.
 - For a valid card, its MUN Shape package is copied to RAM for the shell
   ([MUN Shape export](#mun-shape-export)).
 

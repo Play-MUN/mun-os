@@ -39,7 +39,7 @@ class RunningService:
     """`cardd.main()` on a thread, with temporary sockets. `devices` is what
     a rescan finds; `udev` delivers an event as the monitor would."""
 
-    def __init__(self, test, devices=(("vdc", "NPT-game", "/dev/vdc"),)):
+    def __init__(self, test, devices=(("vdc", "NPT-game", "/dev/vdc"),), monitor_fails=False):
         self.tmp = Path(tempfile.mkdtemp(prefix="cardd-"))
         test.addCleanup(__import__("shutil").rmtree, self.tmp, True)
         self.control = self.tmp / "control.sock"
@@ -48,7 +48,15 @@ class RunningService:
         self.mounter = BrokenReaderMounter(self.tmp / "cards")
         (self.tmp / "launch").mkdir()
 
+        real_monitor = cardd.start_udev_monitor
+
         def monitor(callback):
+            if monitor_fails:
+                # The service's own start of the monitor, on a system whose netlink
+                # monitor cannot be opened: no events, only the device scans.
+                with patch.dict(sys.modules, {"pyudev": failing_pyudev()}):
+                    self.udev = real_monitor(callback) or False
+                return None
             self.udev = callback
         for p in (patch.object(cardd, "CONTROL_SOCKET_PATH", self.control),
                   patch.object(cardd, "SHAPE_ROOT", self.tmp / "shape"),
@@ -300,6 +308,101 @@ class ServiceLoopTests(unittest.TestCase):
         finally:
             boom.stop()
         service.assert_serving(self)
+
+
+class FakeNetlinkMonitor:
+    """pyudev's Monitor as the kernel feeds it: an event emitted before the
+    monitor is started is never received (udev_monitor_enable_receiving)."""
+
+    def __init__(self):
+        self.started = False
+        self.queue = []
+        self.ready = threading.Condition()
+
+    def filter_by(self, subsystem, device_type):
+        pass
+
+    def start(self):
+        self.started = True
+
+    def emit(self, action, name):
+        with self.ready:
+            if self.started:
+                self.queue.append(type("Device", (), {"action": action, "sys_name": name, "device_node": f"/dev/{name}"}))
+                self.ready.notify()
+
+    def finish(self):
+        with self.ready:
+            self.queue.append(None)   # end iter(monitor.poll, None)
+            self.ready.notify()
+
+    def poll(self, timeout=None):
+        with self.ready:
+            self.start()   # as pyudev's poll() does
+            self.ready.wait_for(lambda: self.queue)
+            return self.queue.pop(0)
+
+
+def failing_pyudev():
+    """A pyudev whose netlink monitor cannot be started."""
+    monitor = FakeNetlinkMonitor()
+
+    def start():
+        raise OSError("monitor unavailable")
+    monitor.start = start
+    return type("pyudev", (), {"Context": staticmethod(lambda: None),
+                               "Monitor": type("Monitor", (), {"from_netlink": staticmethod(lambda context: monitor)})})
+
+
+class UdevMonitorTests(unittest.TestCase):
+    def test_the_monitor_listens_before_it_is_handed_back(self):
+        # main() runs the first scan right after this returns: an insertion between the two must reach the
+        # service at once, not at the next rescan. The thread is held off its first poll, as a busy start may.
+        monitor = FakeNetlinkMonitor()
+        fake = type("pyudev", (), {"Context": staticmethod(lambda: None),
+                                   "Monitor": type("Monitor", (), {"from_netlink": staticmethod(lambda context: monitor)})})
+        seen, held = [], threading.Event()
+        real_thread = threading.Thread
+
+        def thread(target, **kwargs):
+            def late():
+                held.wait(5)
+                target()
+            return real_thread(target=late, **kwargs)
+        with patch.dict(sys.modules, {"pyudev": fake}), patch.object(cardd.threading, "Thread", thread), \
+                patch.object(cardd, "card_serial", lambda name: f"NPT-{name}"):
+            worker = cardd.start_udev_monitor(lambda *event: seen.append(event))
+            self.assertIsNotNone(worker)
+            monitor.emit("add", "sdz")          # after the first scan, before the thread's first poll
+            monitor.finish()
+            held.set()
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(seen, [("add", "sdz", "NPT-sdz", "/dev/sdz")])
+
+    def test_a_monitor_that_cannot_start_leaves_the_device_scans_available(self):
+        monitor, lines = FakeNetlinkMonitor(), []
+        fake = type("pyudev", (), {"Context": staticmethod(lambda: None),
+                                   "Monitor": type("Monitor", (), {"from_netlink": staticmethod(lambda context: monitor)})})
+        with patch.dict(sys.modules, {"pyudev": fake}), patch.object(cardd, "log", lines.append), \
+                patch.object(monitor, "start", side_effect=OSError("monitor unavailable")):
+            self.assertIsNone(cardd.start_udev_monitor(lambda *event: self.fail(str(event))))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("monitor unavailable", lines[0])
+
+    def test_without_a_monitor_the_first_scan_and_the_rescans_still_find_cards(self):
+        # The real loop with the monitor refused: the card present at start comes from the first scan
+        # (RunningService waits for it), and a card put in later from a periodic rescan.
+        service = RunningService(self, monitor_fails=True)
+        self.assertFalse(service.udev, "no monitor was handed back")
+        self.assertTrue(any("monitor unavailable" in line for line in service.logs), service.logs)
+        self.assertEqual(service.card()["serial"], "NPT-game")
+        service.devices[:] = [("vdd", "NPT-later", "/dev/vdd")]   # the first one out, another in
+        deadline = time.monotonic() + 5
+        while (service.card() or {}).get("serial") != "NPT-later" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual((service.card() or {}).get("serial"), "NPT-later")
+        self.assertEqual(service.tracebacks(), [])
 
 
 if __name__ == "__main__":

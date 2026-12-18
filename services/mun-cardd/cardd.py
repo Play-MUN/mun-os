@@ -228,6 +228,10 @@ class Card:
     # request is left to answer, so it is published with the card. Ending
     # in a release needs no such field: the card is then `released`.
     release_failed: Optional[dict] = None
+    # Refused only because its mount could not start a process (Unstarted):
+    # it holds nothing, and each rescan tries the mount again, silently,
+    # until a mount starts (CardManager.retry_refused).
+    retry: bool = False
     # Mounted read-write: set by a save for its write and cleared by the
     # remount to read-only that ends it. Still set once the save is over, that
     # remount was refused and is owed (CardManager._close_card).
@@ -339,14 +343,48 @@ class CardManager:
         self._slot_counter += 1
         card = Card(slot=f"c{self._slot_counter}", device=device, serial=serial)
         self.cards[device] = card
-        if any(other.holds for other in self.cards.values() if other is not card):
+        if self._held_by_another(card):
             # Policy: first card stays active; a second one waits unmounted.
-            card.state = "waiting"
-            card.error = {"code": "another_card_active", "message": "Hay otra tarjeta activa",
-                          "detail": "Se evaluará cuando se retire la tarjeta actual"}
-            self._emit(card)
+            self._wait(card)
             return
         self._activate(card, path)
+
+    def _held_by_another(self, card: Card) -> bool:
+        """Whether another card holds the console. A card refused only for
+        want of a process (Card.retry) holds nothing: it never mounted."""
+        return any(other.holds and not other.retry for other in self.cards.values() if other is not card)
+
+    def _wait(self, card: Card) -> None:
+        card.state, card.active, card.retry = "waiting", False, False
+        card.error = {"code": "another_card_active", "message": "Hay otra tarjeta activa",
+                      "detail": "Se evaluará cuando se retire la tarjeta actual"}
+        self._emit(card)
+
+    def retry_refused(self) -> None:
+        """Mount again a card refused only because its mount could not start
+        a process (Card.retry), if no other card holds the console. Asked at
+        each rescan. Silent until a mount starts: while processes are still
+        lacking, neither the shell nor the journal hears the same refusal
+        again; any other outcome is told as a first reading would be."""
+        for card in list(self.cards.values()):
+            if not card.retry or card.state != "invalid" or self._held_by_another(card):
+                continue
+            path = self.mounter.device_path(card.device)
+            try:
+                mounted = self.mounter.mount(card, path)
+            except Unstarted:
+                continue
+            except CardError as exc:
+                card.retry = False
+                self._finish(card, card.generation, None, exc.to_dict())
+                continue
+            except OSError as exc:
+                card.retry = False
+                self._finish(card, card.generation, None, {"code": "source_unreadable",
+                                                           "message": "No se pudo leer la tarjeta", "detail": str(exc)})
+                continue
+            self._activate(card, path, mounted)
+            return
 
     def device_removed(self, device: str) -> None:
         card = self.cards.pop(device, None)
@@ -1184,9 +1222,17 @@ class CardManager:
         return self.greeting()[0]
 
     # --- internals -------------------------------------------------------------
-    def _activate(self, card: Card, path: str) -> None:
+    def _activate(self, card: Card, path: str, mounted: Optional[str] = None) -> None:
+        """Make `card` the console's card and read it; `mounted` is its mount
+        when the caller has already made it (retry_refused)."""
         for other in self.cards.values():
-            if other is not card and other.active and not other.holds:
+            if other is card:
+                continue
+            if other.retry:
+                # Refused for want of a process and never mounted: it waits
+                # as a second card does, and is read when this one goes.
+                self._wait(other)
+            elif other.active and not other.holds:
                 # Released and still in the reader: no longer the card shown,
                 # now that another is. One card is active at a time.
                 other.active = False
@@ -1195,11 +1241,13 @@ class CardManager:
         card.state = "reading"
         card.error = None
         card.info = None
+        card.retry = False
         self._emit(card)
         generation = card.generation
         try:
-            card.mount = self.mounter.mount(card, path)
+            card.mount = mounted if mounted is not None else self.mounter.mount(card, path)
         except CardError as exc:
+            card.retry = isinstance(exc, Unstarted)
             self._finish(card, generation, None, exc.to_dict())
             return
         except OSError as exc:
@@ -1312,7 +1360,7 @@ class CardManager:
         answer given on the way (a selection taken up when a release ends
         or its card is pulled) may already have given the console to
         another title. One title holds the console at a time."""
-        if any(card.holds for card in self.cards.values()):
+        if any(card.holds and not card.retry for card in self.cards.values()):
             return
         for card in self.cards.values():
             if card.state == "waiting":
@@ -1753,6 +1801,12 @@ def clear_shape_root(root: Path) -> None:
 MOUNT_TIMEOUT = 10.0
 
 
+class Unstarted(CardError):
+    """A mount-family command that could not start: no process to be had
+    (the service's task limit, memory). Nothing changed on the card, and
+    the same command may succeed once processes are free again."""
+
+
 class Mounter:
     """Real mounts under MOUNT_ROOT. Slot names come from the manager, never from the card."""
 
@@ -1873,7 +1927,7 @@ class Mounter:
         except OSError as exc:
             # No process to be had (the service's task limit, memory): the
             # operation fails as itself, and nothing changed on the card.
-            raise CardError(code, message, f"{kind} no pudo empezar: {exc}") from exc
+            raise Unstarted(code, message, f"{kind} no pudo empezar: {exc}") from exc
         try:
             out, err = proc.communicate(timeout=MOUNT_TIMEOUT)
         except subprocess.TimeoutExpired:
@@ -2112,15 +2166,27 @@ def enumerate_devices() -> List[tuple]:
 # ------------------------------------------------------------------ udev monitor
 
 def start_udev_monitor(callback: Callable[[str, str, str, str], None]) -> Optional[threading.Thread]:
-    """Feed add/remove block events to `callback(action, device, serial, path)`."""
+    """Feed add/remove block events to `callback(action, device, serial, path)`.
+
+    The monitor listens before this returns. A netlink monitor receives no
+    event before it is started, and poll() would start it only once the
+    thread first runs: an insertion or removal in between, after the first
+    scan, would wait for the next rescan. Started here, before the first
+    scan, every later event is queued for the thread."""
     try:
         import pyudev
     except ImportError:
         log("pyudev not available; relying on periodic rescans only")
         return None
-    context = pyudev.Context()
-    monitor = pyudev.Monitor.from_netlink(context)
-    monitor.filter_by("block", "disk")
+    try:
+        context = pyudev.Context()
+        monitor = pyudev.Monitor.from_netlink(context)
+        monitor.filter_by("block", "disk")
+        monitor.start()
+    except OSError as exc:
+        # The first scan must still run, as it does on a system without pyudev.
+        log(f"udev monitor unavailable ({exc}); relying on device scans")
+        return None
 
     def loop() -> None:
         for device in iter(monitor.poll, None):
@@ -2193,6 +2259,7 @@ def main(argv=None) -> int:
             if name not in present and manager.cards[name].package is None:
                 manager.device_removed(name)
         manager.library_scan()
+        manager.retry_refused()
     guarded("the first device scan", rescan)  # cards already inserted when the service starts
 
     stop = {"flag": False}

@@ -15,6 +15,23 @@
 // (src/gamepads.cpp posts them as keys), auto-repeat excluded, sent at most
 // once a second: main.cpp installs this object as an event filter on the
 // application. Which key it was never leaves the shell.
+//
+// The dashboard on the TV (`dashboard()`) is told once a start of the shell:
+// the service ends the console's start-up scene and greets once a boot, and
+// takes the rest as said. Asked while the service is not there, it is told
+// as soon as the service answers any other request.
+//
+// The console's language (`setLanguage()`, main.cpp: at the shell's start,
+// then at every change of ShellSettings' language) is told once a change:
+// the service takes its scenes in it and keeps it, so its next start's
+// scene is in it too. It goes before a dashboard still waiting to be sent,
+// so the greeting is in it; asked while the service is not there, it is
+// told, before the dashboard, as soon as the service answers any other
+// request.
+//
+// The service's socket is /run/mun/display.sock; MUN_DISPLAYD_SOCKET
+// replaces it for the tests (tests/behaviour.py), as MUN_CARDD_SOCKET does
+// the card service's.
 #pragma once
 
 #include "lineframes.h"
@@ -62,6 +79,11 @@ public:
     // read, it also turns the display back on.
     Q_INVOKABLE void choose(int level);
     Q_INVOKABLE void turnOff();
+    // The dashboard is on the TV (afterStart() in Main.qml and Stage.qml).
+    Q_INVOKABLE void dashboard();
+    // The console's language, "en" or "es" (ShellSettings::language); the
+    // same one again changes nothing.
+    void setLanguage(const QString &language);
 
 signals:
     void changed();
@@ -75,7 +97,10 @@ private:
     void readLines();
     void answered(const QJsonObject &request, const QJsonObject &reply);
     void lost();
+    bool queued(const QString &op) const;
+    void tellLanguage();
 
+    QString m_path;
     QLocalSocket m_socket;
     LineFrames m_frames{4096};
     QList<QJsonObject> m_queue;  // the first one is in flight while m_inFlight
@@ -83,6 +108,13 @@ private:
     QTimer m_timeout;
     QElapsedTimer m_lastActivity;
     QElapsedTimer m_lastLoss;    // when the service was last found absent or gone
+    // Whether this start of the shell has shown the dashboard, and whether
+    // the service has heard it.
+    enum class Dashboard { NotShown, Untold, Told };
+    Dashboard m_dashboard = Dashboard::NotShown;
+    // The console's language, and whether the service has heard it.
+    QString m_language;
+    bool m_languageTold = false;
     bool m_available = false;
     bool m_off = false;
     bool m_known = true;

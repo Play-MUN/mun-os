@@ -1,33 +1,42 @@
-The MUN and Play MUN names and logos, and MUN's start-up
+The MUN and Play MUN names and logos, MUN's start-up, sounds and front display scenes
 
 The MUN name, the Play MUN name, the MUN logo and the Play MUN logo belong
 to Iván Moreno Mendoza, who develops MUN as Play MUN; MUN™ is his
 trademark. The Apache License 2.0 that covers MUN OS's own work grants no
-rights to them (its section 6), and the logos' drawings in MUN OS's source,
-which MUN Shell draws, are not licensed under it: the paths in
-services/mun-shell/qml/Logo.js. Nor is MUN's start-up, the short intro
-MUN Shell plays as the console turns on, which draws the MUN logo: its
-source, services/mun-shell/src/shortintro.h,
-services/mun-shell/src/shortintro.cpp,
-services/mun-shell/src/shortintromark.h (the logo it draws),
-services/mun-shell/src/shortintroitem.h and
-services/mun-shell/src/shortintroitem.cpp; and its sound, which is not
-part of MUN OS's source: an image carries it, as
-/usr/share/mun-shell/startup.wav. These are their terms:
+rights to them (its section 6). The following are not licensed under it
+either; they are Copyright 2026 Iván Moreno Mendoza, all rights reserved,
+except as these terms allow:
+
+- the logos' drawings in MUN OS's source, which MUN Shell draws: the paths
+  in services/mun-shell/qml/Logo.js;
+- MUN's start-up, the short intro MUN Shell plays as the console turns on,
+  which draws the MUN logo: its source, services/mun-shell/src/shortintro.h,
+  services/mun-shell/src/shortintro.cpp,
+  services/mun-shell/src/shortintromark.h (the logo it draws),
+  services/mun-shell/src/shortintroitem.h and
+  services/mun-shell/src/shortintroitem.cpp, and its sound,
+  services/mun-shell/startup.wav;
+- the interface sounds MUN Shell plays: services/mun-shell/sounds/*.wav;
+- the front display's scenes the console shows on its own:
+  services/mun-displayd/scenes/*.bin.
+
+These are their terms:
 
 - An official MUN OS image or release may be redistributed unchanged, under
   its own name.
-- The logos and the start-up may be redistributed unmodified as part of
-  MUN OS, or of a modified version of it, where its interface shows them.
-  The start-up's sound may be redistributed only unmodified, as part of an
-  official MUN OS image, never on its own.
+- The logos, the start-up, the interface sounds and the front display's
+  scenes may be used and redistributed unmodified as part of MUN OS, or of
+  a modified version of it, where its interface shows or plays them, so
+  that whoever runs it sees the intro, hears it and sees the front
+  display's scenes. They may not be redistributed on their own, nor used
+  in another product.
 - A modified version, a fork or another product may not use the MUN or
   Play MUN names or logos to present itself as MUN or MUN OS, as official,
   or as endorsed by Play MUN. A fork distributed to others takes its own
-  name, and replaces the logos and the start-up when it is presented as
-  its own product.
+  name, and replaces the logos, the start-up, the interface sounds and the
+  front display's scenes when it is presented as its own product.
 - Saying truthfully that a work is based on MUN OS, or that it runs MUN
-  Game Cards, is fine.
+  games, is fine.
 
 For anything else, ask: hello@playmun.com.
 MUN OS's source: https://github.com/Play-MUN/mun-os

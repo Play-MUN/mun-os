@@ -1,4 +1,5 @@
-"""The player's front-display preferences: their Off and their brightness.
+"""The player's front-display preferences: their Off and their brightness;
+and the console's language, which the shell says.
 
 `Preferences` keeps them in a file, replaced whole (temporary file, fsync,
 rename, fsync of the folder), and marks an Off in a second file that lasts
@@ -6,13 +7,20 @@ until the next boot, so that an Off the disk refuses still holds across a
 restart of the service in the same boot. `save` says what it achieved and
 never more: "kept", "this_boot" or "not_kept". `load` says when the file
 cannot be believed (`known` False): the display then stays dark until the
-player chooses again. `Remembered` keeps them in memory only, for tests."""
+player chooses again. `Remembered` keeps them in memory only, for tests.
+
+The language (`read_language`, `keep_language`) is kept the same way in a
+file of its own, so that the next start's first scene is already in it. It
+is not the player's choice for the display: a file that cannot be read is
+no language, and the scenes are shown in their own files (scenes.py), never
+kept dark for it."""
 import json
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import journal
 from panel import check_contrast
+from scenes import check_language
 
 
 class Preferences:
@@ -70,31 +78,58 @@ class Preferences:
         return True
 
     def _write(self, data: Dict[str, Any]) -> bool:
-        folder = os.path.dirname(self.path) or "."
-        part = self.path + ".part"
+        return _replace(self.path, json.dumps(data).encode() + b"\n", "preferences")
+
+
+def _replace(path: str, body: bytes, what: str) -> bool:
+    """`body` in `path`, replaced whole: a temporary file, fsync, rename, fsync of the folder. False, said in the
+    journal under `what`, when any step fails; the temporary file is then removed."""
+    folder = os.path.dirname(path) or "."
+    part = path + ".part"
+    try:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o644)
         try:
-            fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o644)
-            try:
-                body = json.dumps(data).encode() + b"\n"
-                if os.write(fd, body) != len(body):
-                    raise OSError("short write")
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            os.rename(part, self.path)
-            dfd = os.open(folder, os.O_RDONLY | os.O_CLOEXEC)
-            try:
-                os.fsync(dfd)
-            finally:
-                os.close(dfd)
-            return True
-        except OSError as error:
-            journal.log("preferences: %s could not be written: %s" % (self.path, error))
-            try:
-                os.unlink(part)
-            except OSError:
-                pass
-            return False
+            if os.write(fd, body) != len(body):
+                raise OSError("short write")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(part, path)
+        dfd = os.open(folder, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+        return True
+    except OSError as error:
+        journal.log("%s: %s could not be written: %s" % (what, path, error))
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return False
+
+
+def read_language(path: Optional[str]) -> Optional[str]:
+    """The language kept in `path` (two lower-case letters), or None: no path, no file yet, or one that cannot be
+    read or holds no language (said in the journal)."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            return check_language(f.read(16).decode("ascii").strip())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        journal.log("language: %s cannot be read (%s); the scenes are shown in their own files" % (path, error))
+        return None
+
+
+def keep_language(path: Optional[str], language: str) -> str:
+    """`language` in `path`, replaced whole: "kept", or "not_kept" (no path, or the write failed)."""
+    if not path:
+        return "not_kept"
+    return "kept" if _replace(path, (language + "\n").encode("ascii"), "language") else "not_kept"
 
 
 class Remembered:

@@ -70,7 +70,7 @@ The output in `.local/mun/builds/<name>/`:
 | `games/mun-gl-probe/mun-gl-probe` | MUN GL Probe, dynamically linked against the image's SDL2 and OpenAL Soft, for a `linux-arm64-gl-v0` card |
 | `games/<name>/…` | A game compiled from a recipe, with `--recipe` only; no game data is ever a build input |
 | `recipes.json` | With `--recipe`: each recipe's name, licence, sources, patches and digest |
-| `startup-sound.json` | With `--startup-sound`: where the image carries the start-up's sound, its size and digest ([below](#the-start-ups-sound)) |
+| `startup-sound.json` | Where the image carries the start-up's sound, its size, digest and origin ([below](#the-start-ups-sound)) |
 | `logs/` | Host, provisioning, build and builder console logs |
 
 ## Profiles
@@ -159,18 +159,25 @@ nothing, and mkosi gets no package directory.
 ## The start-up's sound
 
 MUN's start-up, the short intro the shell plays as the console turns on,
-has a sound that is not part of this repository (`NAME-AND-LOGO.txt`). A
-build that is given it puts it in the image, where the shell reads it
-(`/usr/share/mun-shell/startup.wav`):
+has its sound in this repository, `services/mun-shell/startup.wav`, under
+its own terms (`NAME-AND-LOGO.txt`). Every build puts it in the image, where
+the shell reads it (`/usr/share/mun-shell/startup.wav`). A build can be
+given another file in its place:
 
 ```sh
-./mun dev build --name one --startup-sound ~/private/startup.wav
+./mun dev build --name one --startup-sound ~/sounds/other-startup.wav
 ```
 
-It must be PCM, 16-bit, 48 kHz, stereo, at most 4 MiB; anything else is
-refused before a builder starts. BUILD-INFO records its size and digest
-(`startup_sound`). An image built without it starts with no intro: black
+That file must be PCM, 16-bit, 48 kHz, stereo, at most 4 MiB; anything
+else is refused before a builder starts. BUILD-INFO records the sound's
+size, digest and origin (`startup_sound`, `source`: `this repository` or
+`given to the build`). An image without a sound starts with no intro: black
 until the system is ready, then Home.
+
+The front display's own scenes, `services/mun-displayd/scenes/`, under the
+same terms, go into every image as well, in `/usr/share/mun/display/scenes/`
+([mun-displayd](../services/mun-displayd/README.md)); its record,
+`/opt/mun/displayd/BUILD-INFO`, names each one with its size and digest.
 
 ## Game recipes
 
@@ -218,8 +225,8 @@ image installed it; empty for a profile without any); every image package
 and every initrd package with its exact version; the
 initrd's hash; each game with size and SHA-256 (a recipe's game also with
 its recipe: sources, commits, patches, licence and digest); the start-up's
-sound the image carries, with its size and digest, or that it carries none
-(`startup_sound`); the MUN Shape
+sound the image carries, with its size, digest and origin, or that it
+carries none (`startup_sound`); the MUN Shape
 format the image's console reads (`shape.format`, `mun-shape/1`, taken from
 the checker the card service uses; builds made before it was recorded have
 no `shape`); and the image with its hash, beside the hash of the raw disk it

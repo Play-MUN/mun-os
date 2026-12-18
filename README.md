@@ -86,12 +86,18 @@ microSD. You build it yourself. The [MUN Dev guide](docs/mun-dev.md)
 lists the hardware checks and their results.
 
 The image includes the service for **[3MB1](docs/front-display.md)**, the
-optional front display. It starts only when the SPI device is present.
-The Q6A image enables SPI 12 for it. The virtual console runs
-without the panel.
+optional front display, and the console's own scenes for it, in the
+console's language (English or Spanish): a moment's wait while the
+console starts, the MUN logo and a welcome when Home is ready, a loading
+scene while a game starts and a farewell when it ends, a goodbye
+when the console turns off, and a sweep across the panel every 30
+minutes while nothing is shown.
+Games draw their own through its API. The service starts only when the
+SPI device is present; the Q6A image enables SPI 12 for it.
+The virtual console runs without the panel.
 
-**Still in development** are game and system updates, Universe, the
-built-in scenes for 3MB1 and the assembled console. See
+**Still in development** are game and system updates, Universe and the
+assembled console. See
 [Architecture](docs/architecture.md) for the roadmap.
 
 ## Open, and where it is going

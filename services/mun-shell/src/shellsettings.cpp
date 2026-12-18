@@ -36,7 +36,9 @@ const QStringList kOnOff{QStringLiteral("on"), QStringLiteral("off")};
 const QStringList kOffOn{QStringLiteral("off"), QStringLiteral("on")};
 const QStringList kShapeModes{QStringLiteral("full"), QStringLiteral("colours"), QStringLiteral("off")};
 const QList<int> kSafeAreas{100, 97, 94, 91};
-const QList<int> kAutoOffHours{0, 1, 3, 6};
+const QList<int> kAutoOffHours{0, 1, 2, 3, 6};
+// Two hours unless the player chose otherwise: long enough for a session with breaks.
+constexpr int kAutoOffDefault = 2;
 
 // Long enough for the scene to fade out before the display goes dark.
 constexpr int kRestartDelayMs = 600;
@@ -109,7 +111,7 @@ ShellSettings::ShellSettings(QObject *parent)
     m_clockFormat = readChoice(*m_file, kClockKey, kClockFormats);
     m_safeArea = readNumber(*m_file, kSafeAreaKey, kSafeAreas, 100);
     m_systemSounds = systemSoundsIn(*m_file);
-    m_autoPowerOffHours = readNumber(*m_file, kAutoOffKey, kAutoOffHours, 1);
+    m_autoPowerOffHours = readNumber(*m_file, kAutoOffKey, kAutoOffHours, kAutoOffDefault);
     m_shapeMode = readChoice(*m_file, kShapeKey, kShapeModes);
     m_reduceMotion = readChoice(*m_file, kMotionKey, kOffOn) == QLatin1String("on");
     m_gameSounds = readChoice(*m_file, kGameSoundsKey, kOnOff) == kOnOff.first();
@@ -313,7 +315,7 @@ void ShellSettings::resetKeepingLanguage()
 {
     m_clockFormat = kClockFormats.first();
     m_safeArea = 100;
-    m_autoPowerOffHours = 1;
+    m_autoPowerOffHours = kAutoOffDefault;
     m_systemSounds = true;
     m_shapeMode = kShapeModes.first();
     m_reduceMotion = false;

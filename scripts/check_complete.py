@@ -27,8 +27,9 @@ from mun_card.errors import CardError  # noqa: E402
 
 # What `make check` runs or its tests run: Git (the tests that make
 # repositories), the two compilers and Node (the host tests of the example
-# game and of the shell), e2fsprogs (the card tools' images).
-ON_PATH = ("git", "cc", "c++", "make", "node")
+# game and of the shell), the device tree compiler's dtc, fdtoverlay and
+# fdtget (the Q6A image's overlay), e2fsprogs (the card tools' images).
+ON_PATH = ("git", "cc", "c++", "make", "node", "dtc", "fdtoverlay", "fdtget")
 E2FSPROGS = ("mke2fs", "debugfs", "e2fsck", "dumpe2fs", "tune2fs")
 NOT_INSTALLED = re.compile(r"\bnot installed\b", re.IGNORECASE)
 

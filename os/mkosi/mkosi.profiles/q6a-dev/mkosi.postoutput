@@ -111,6 +111,11 @@ def with_devicetree(text: str, path: str) -> str:
     return re.sub(r"(?m)^devicetree \S+$", f"devicetree {path}", text, count=1)
 
 
+def front_display_source(srcdir: Path) -> Path:
+    """build.sh mounts the repository as mun under mkosi's SRCDIR, also for the post-output script."""
+    return srcdir / "mun" / "os" / "mkosi" / "mkosi.profiles" / "q6a-dev" / FRONT_DISPLAY
+
+
 def front_display_tree(esp: str, work: Path, board: str, source: Path) -> str:
     """The board's tree `board` (a path on the boot partition) with the overlay `source` applied, written
     beside it; its path on the boot partition. The build fails if the overlay does not apply or the merged tree
@@ -159,7 +164,7 @@ def main() -> None:
             if local.read_bytes()[:len(magic)] != magic:
                 die(f"{path} on the boot partition is not {what}")
             local.unlink()
-        source = Path(os.environ.get("SRCDIR", ".")) / "mkosi.profiles" / "q6a-dev" / FRONT_DISPLAY
+        source = front_display_source(Path(os.environ.get("SRCDIR", ".")))
         text = with_devicetree(text, front_display_tree(esp, Path(work), devicetree[0], source))
         for order, (suffix, title, taken, added) in enumerate(VARIANTS, start=1):
             args = [a for a in options[0].split() if a not in taken] + list(added)

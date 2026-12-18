@@ -69,6 +69,14 @@ class Entries(unittest.TestCase):
         merged = postoutput.with_devicetree(entry, "/mun-os/7/qcom/board-front-display.dtb")
         self.assertEqual(merged, entry.replace("/qcom/board.dtb", "/qcom/board-front-display.dtb"))
 
+    def test_the_overlay_is_in_the_repository_mounted_under_mun(self):
+        # mkosi binds the script separately. The profile directory is not a child of SRCDIR.
+        self.assertIn('SOURCES="$SRC:mun"', (ROOT / "os" / "builder" / "build.sh").read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            srcdir = Path(directory)
+            (srcdir / "mun").symlink_to(ROOT, target_is_directory=True)
+            self.assertTrue(postoutput.front_display_source(srcdir).samefile(PROFILE / "front-display.dts"))
+
     def test_the_builder_has_the_tools_the_step_runs(self):
         inputs = json.loads((ROOT / "os" / "inputs.json").read_text())
         self.assertIn("device-tree-compiler", inputs["builder"]["packages"], "dtc, fdtoverlay and fdtget")

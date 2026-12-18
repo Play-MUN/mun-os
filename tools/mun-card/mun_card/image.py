@@ -20,13 +20,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import saves as save_files
 from . import validate
 from .errors import CardError
 from .validate import MANIFEST_NAMES
 
 CARD_LABEL_PREFIX = "MUNCARD"
-DEFAULT_SIZE_MIB = 64
 MIN_SIZE_MIB = 8
+# A size the tool computes (create_image with no size): the content, then room kept free for the game's saves,
+# which a whole card keeps on itself (docs/saves.md): the save, the previous one and the one being written,
+# each at most the envelope the card's saves allow (saves.save_bounds), and SAVES_SLACK for the directory that
+# holds them and a damaged file the console moves aside. The image is made, its free blocks read back, and made
+# again larger, FIT_GROWTH at a time, until that room is there: the rule is checked, not estimated.
+SAVE_COPIES = 3
+SAVES_SLACK = 1024 * 1024
+FIT_GROWTH = 1.25
+FIT_ATTEMPTS = 8
 
 
 def find_tool(name: str) -> str:
@@ -58,9 +67,61 @@ def tool_version(tool: str) -> str:
     return text[0] if text else "unknown"
 
 
-def create_image(destination: Path, staging: Path, size_mib: int = DEFAULT_SIZE_MIB,
-                 label: str = CARD_LABEL_PREFIX) -> Dict[str, str]:
-    """Build `destination` as an ext4 image populated from `staging`."""
+def saves_room(saves_max_bytes: Optional[int] = None) -> int:
+    """The bytes a card keeps free for its saves: SAVE_COPIES envelopes of the size its saves allow (a
+    single-object save's, or the directory saves' `max_bytes`), and SAVES_SLACK."""
+    _, envelope = save_files.save_bounds({"saves_max_bytes": saves_max_bytes})
+    return SAVE_COPIES * envelope + SAVES_SLACK
+
+
+def _staged_bytes(staging: Path) -> int:
+    """The staged tree's files rounded up to 4 KiB, and 4 KiB for each entry's inode and name."""
+    total = 0
+    for path in [staging, *staging.rglob("*")]:
+        info = os.lstat(path)
+        total += 4096
+        if stat.S_ISREG(info.st_mode):
+            total += -(-info.st_size // 4096) * 4096
+    return total
+
+
+def _available_bytes(image_file: Path) -> int:
+    """Free blocks an unprivileged writer may use, times the block size (`dumpe2fs -h`)."""
+    out = subprocess.run([find_tool("dumpe2fs"), "-h", str(image_file)], capture_output=True, text=True,
+                         check=False).stdout
+    fields = dict(line.split(":", 1) for line in out.splitlines() if ":" in line)
+    try:
+        free, reserved, block = (int(fields[name].strip()) for name in
+                                 ("Free blocks", "Reserved block count", "Block size"))
+    except (KeyError, ValueError):
+        raise CardError("mke2fs_failed", "No se pudo leer el espacio libre de la imagen", out.strip()[:200])
+    return max(0, free - reserved) * block
+
+
+def create_image(destination: Path, staging: Path, size_mib: Optional[int] = None,
+                 label: str = CARD_LABEL_PREFIX, saves_room_bytes: Optional[int] = None) -> Dict[str, str]:
+    """Build `destination` as an ext4 image populated from `staging`, `size_mib` MiB; with no size, the
+    smallest of the sizes it tries (from the content, FIT_GROWTH larger each time) that keeps
+    `saves_room_bytes` free (saves_room() when not given). The returned "size_mib" says which."""
+    if size_mib is None:
+        room = saves_room() if saves_room_bytes is None else saves_room_bytes
+        size = max(MIN_SIZE_MIB, -(-(_staged_bytes(staging) + room) * 9 // 8 // (1024 * 1024)))
+        for _ in range(FIT_ATTEMPTS):
+            try:
+                info = _make_image(destination, staging, size, label)
+            except CardError as error:
+                if error.code != "mke2fs_failed":
+                    raise
+            else:
+                if _available_bytes(destination) >= room:
+                    return dict(info, size_mib=str(size))
+            size = int(size * FIT_GROWTH) + 1
+        raise CardError("image_size", "No se encontró un tamaño de imagen con sitio para las partidas",
+                        f"probado hasta {size} MiB")
+    return dict(_make_image(destination, staging, size_mib, label), size_mib=str(size_mib))
+
+
+def _make_image(destination: Path, staging: Path, size_mib: int, label: str) -> Dict[str, str]:
     if size_mib < MIN_SIZE_MIB:
         raise CardError("image_size", f"El tamaño mínimo es {MIN_SIZE_MIB} MiB")
     destination = Path(destination)

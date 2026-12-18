@@ -77,7 +77,8 @@ colores son opcionales; sin portada, la herramienta dibuja una.
 `--variant game` es un juego para el perfil de framebuffer, como MUN Collect;
 `game-gl` es para juegos hechos con SDL2, OpenGL y OpenAL, con `--content`
 para sus datos ([traer un juego a MUN™](port-a-game.md)). La tarjeta se
-escribe en `.local/gamecards/mycollect.img` (64 MiB; `--size` lo cambia), con
+escribe en `.local/gamecards/mycollect.img` (del tamaño de su contenido, con
+sitio libre para sus partidas; `--size` fija otro tamaño), con
 unos pocos archivos de ejemplo de la herramienta junto al juego en
 `content/`. Un identificador o una versión que la consola rechazaría se
 rechaza aquí, y una tarjeta existente nunca se sobrescribe sin `--force`.

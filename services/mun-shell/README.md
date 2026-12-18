@@ -1069,7 +1069,7 @@ it cannot do.
 | | Ethernet | Informs: not detected, off (the internet off), not connected or connected, and its address; a cable connects by itself |
 | | Wi-Fi | Works, with the internet on: On (default) or Off; Network, the one joined and its address; Find networks, what a scan found, A joins one (its password asked on the keyboard on screen); Saved networks, A forgets one after asking (*The network*); kept by wpa_supplicant |
 | Controllers | Bluetooth | Works: Find controllers scans for 10 s, A pairs one (Just Works) and the console says whether it did; Paired lists them, connected or not, and A disconnects one, connects it again or forgets it (*Controllers*); kept by BlueZ. No adapter: says so |
-| System | Auto power off | Works: Never, or after 1 (default), 3 or 6 hours without input on the menus; kept. A game in progress does not count: the shell is stopped while it runs |
+| System | Auto power off | Works: Never, or after 1, 2 (default), 3 or 6 hours without input on the menus; kept. A game in progress does not count: the shell is stopped while it runs |
 | | Turn off console, About | Work |
 | | Updates | Not available yet |
 | | Developer mode | Informs: set by the image (on for a development build) |

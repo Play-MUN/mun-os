@@ -27,7 +27,8 @@ TOOLCHAIN_PACKAGES = ("gcc", "g++", "cpp", "binutils", "libc6-dev", "make", "cma
                       "qt6-base-dev", "qt6-declarative-dev", "qt6-shadertools-dev", "libsdl2-dev",
                       "libopenal-dev")
 BUILDER_TOOLS = ("mkosi", "systemd", "systemd-repart", "systemd-ukify", "systemd-boot-efi", "apt", "dpkg",
-                 "qemu-utils", "xz-utils", "reprepro", "python3", "e2fsprogs", "dosfstools", "mtools", "git")
+                 "qemu-utils", "xz-utils", "reprepro", "python3", "e2fsprogs", "dosfstools", "mtools", "git",
+                 "device-tree-compiler")
 # What the recorded raw disk is to the image, for each image format a profile
 # may choose (os/builder/profiles.py).
 RAW_NOTES = {"qcow2": "the uncompressed disk the qcow2 was converted from; not shipped",

@@ -87,7 +87,7 @@ lists the hardware checks and their results.
 
 The image includes the service for **[3MB1](docs/front-display.md)**, the
 optional front display. It starts only when the SPI device is present.
-On the Q6A you need to enable SPI 12 separately. The virtual console runs
+The Q6A image enables SPI 12 for it. The virtual console runs
 without the panel.
 
 **Still in development** are game and system updates, Universe, the

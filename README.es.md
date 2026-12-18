@@ -94,7 +94,7 @@ recoge las pruebas en la placa y sus resultados.
 
 La imagen incluye el servicio de **[3MB1](docs/front-display.md)**
 (en inglés), la pantalla frontal opcional. Solo arranca si está presente
-el dispositivo SPI. En la Q6A hay que activar SPI 12 por separado.
+el dispositivo SPI. La imagen de la Q6A activa SPI 12 para él.
 La consola virtual funciona sin el panel.
 
 **Siguen en desarrollo** las actualizaciones de juegos y del sistema,

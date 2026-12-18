@@ -2,8 +2,13 @@
 
 **Experimental.** 3MB1 is an optional 256 × 64 yellow OLED with 16 grey
 levels. The image includes [mun-displayd](../services/mun-displayd/README.md).
-The service starts only when `/dev/spidev12.0` is present. The Q6A build
-does not enable SPI 12 automatically or include built-in scenes.
+The service starts only when `/dev/spidev12.0` is present. The Q6A image
+enables SPI 12 on the 40-pin header for it: an overlay of the board's
+device tree, applied when the image is built
+([front-display.dts](../os/mkosi/mkosi.profiles/q6a-dev/front-display.dts)),
+that every boot entry starts with. A Q6A without the panel boots and plays
+the same: the service runs, and what it sends reaches nothing.
+The Q6A build does not include built-in scenes.
 
 A game can send completed frames during its session. The game draws text
 and graphics. The console controls brightness, dimming, pixel shifting

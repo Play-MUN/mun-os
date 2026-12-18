@@ -144,7 +144,7 @@ hardware. Their defaults are the product's layout:
 
 | Variable | Default |
 | --- | --- |
-| `MUN_CARDD_SOCKET`, `MUN_CARDD_CONTROL_SOCKET`, `MUN_LAUNCHD_SOCKET` | `/run/mun/cardd.sock`, `/run/mun/cardd-control.sock`, `/run/mun/launchd.sock` |
+| `MUN_CARDD_SOCKET`, `MUN_CARDD_CONTROL_SOCKET`, `MUN_LAUNCHD_SOCKET`, `MUN_DISPLAYD_SOCKET` (the shell's, for the front display's service) | `/run/mun/cardd.sock`, `/run/mun/cardd-control.sock`, `/run/mun/launchd.sock`, `/run/mun/display.sock` |
 | `MUN_CARDD_SOCKET_GROUP` | `mun-shell` |
 | `MUN_CARDD_MOUNT_ROOT`, `MUN_CARDD_SHAPE_ROOT`, `MUN_CARDD_LIBRARY_EXPORT` | `/run/mun/cards`, `/run/mun/shape`, `/run/mun/library` |
 | `MUN_CARDD_SAVE_STORE`, `MUN_CARDD_CATALOGUE` | `/var/lib/mun/saves`, `/usr/lib/mun/catalogue.json` |

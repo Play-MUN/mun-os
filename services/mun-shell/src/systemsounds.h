@@ -7,9 +7,10 @@
 // the device, heard() how much of it has been heard, the samples written
 // less what the device still holds). They are PCM, 16-bit, 48 kHz, stereo:
 // the menus' and the events' compiled in (sounds/*.wav), mixed at 3/4 of
-// their level; the start-up's read from a file the image carries (it is not
-// part of MUN OS's source: NAME-AND-LOGO.txt), MUN_SHELL_STARTUP_SOUND or
-// /usr/share/mun-shell/startup.wav, at its own level, and without it there
+// their level; the start-up's read from a file the image carries (startup.wav
+// beside the sources, under its own terms: NAME-AND-LOGO.txt),
+// MUN_SHELL_STARTUP_SOUND or /usr/share/mun-shell/startup.wav, at its own
+// level, and without it there
 // is no start-up sound (has()); all played through ALSA's default
 // device, the one the games use, which converts them if the device runs at
 // another rate or format; the shell has it only while it runs, and the

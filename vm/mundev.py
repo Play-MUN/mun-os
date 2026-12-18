@@ -521,9 +521,9 @@ def cmd_shell(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------- build
 
-# The start-up's sound is not part of this repository (NAME-AND-LOGO.txt):
-# a build takes it from a file of its own and the image carries it, as the
-# shell plays it (services/mun-shell/src/systemsounds.cpp).
+# The start-up's sound: the image carries the repository's
+# (services/mun-shell/startup.wav), or a file given to the build in its place,
+# where the shell plays it (services/mun-shell/src/systemsounds.cpp).
 STARTUP_SOUND_MAX = 4 * 1024 * 1024
 
 
@@ -1302,8 +1302,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also compile a game from a recipe kept outside this repository (os/builder/recipes.py); "
                         "repeatable")
     p.add_argument("--startup-sound", metavar="FILE",
-                   help="the start-up's sound for the image, from a file kept outside this repository (PCM, 16-bit, "
-                        "48 kHz, stereo, at most 4 MiB); without it the image starts with no intro")
+                   help="a start-up sound for the image in place of the repository's "
+                        "services/mun-shell/startup.wav (PCM, 16-bit, 48 kHz, stereo, at most 4 MiB)")
     p.add_argument("--allow-dirty", action="store_true", help="build uncommitted changes (recorded in BUILD-INFO)")
     p.add_argument("--keep-builder", action="store_true", help="leave the builder VM's disk for inspection")
     p.set_defaults(func=cmd_build)

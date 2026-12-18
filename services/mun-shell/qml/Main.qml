@@ -1068,10 +1068,12 @@ Window {
                     : where === "range" ? Math.max(0, options.findIndex(o => o.key === "range"))
                     : firstSelectable(0, 1)
     }
-    // After the start-up, or at once: the memory freed from now on goes back
-    // to the system (src/memory.h); the resolution on trial asks first, then
-    // a session's result.
+    // After the start-up, or at once: the front display hears that the
+    // dashboard is on the TV (src/frontdisplay.h); the memory freed from now
+    // on goes back to the system (src/memory.h); the resolution on trial asks
+    // first, then a session's result.
     function afterStart() {
+        FrontDisplay.dashboard()
         Memory.settle()
         if (ShellSettings.resolutionOnTrial)
             askKeepResolution()

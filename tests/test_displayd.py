@@ -672,12 +672,13 @@ class ConsoleMoments(unittest.TestCase):
     greeting once a boot (the mark, then the welcome, up for welcome_for seconds from its first frame, then
     dark), under the idle policy."""
 
-    def test_the_start_up_scene_is_held_until_the_dashboard_then_the_mark_then_the_welcome_for_a_while(self):
+    def test_the_start_up_scene_moves_until_the_dashboard_then_the_mark_then_the_welcome_for_a_while(self):
         pl, bus = console(self)
         t = 100.0
         self.assertEqual(pl.start_up(t), {"shown": True})
-        self.assertEqual((pl.content.kind, pl.content.name, pl.content.scope), ("hold", BOOT_SCENES[0], "boot"))
-        self.assertEqual(first_levels(drive(pl, t, t + 20)), [2, 3], "played once, its last frame held")
+        self.assertEqual((pl.content.kind, pl.content.name, pl.content.scope), ("repeat", BOOT_SCENES[0], "boot"))
+        # The scene's two frames over and over while the console starts: its animation never stops on a frame.
+        self.assertEqual(first_levels(drive(pl, t, t + 20))[:6], [2, 3, 2, 3, 2, 3], "played over and over")
         before = len(bus.commands)
         self.assertEqual(pl.dashboard(t + 25), {"shown": True})
         self.assertEqual((pl.content.name, pl.content.scope), ("mark", "greeting"))
@@ -924,7 +925,7 @@ class Language(unittest.TestCase):
         again, _ = console(self, have=have, language_file=self.file)   # the service starts again, or the next boot
         self.assertEqual(again.status(0.0)["language"], "es", "read back as it starts")
         again.start_up(200.0)
-        self.assertEqual(first_levels(drive(again, 200.0, 201.0)), [4, 5, 7], "the start-up in Spanish")
+        self.assertEqual(first_levels(drive(again, 200.0, 201.0))[:3], [4, 5, 7], "the start-up in Spanish")
         before = os.stat(self.file).st_mtime_ns
         self.assertEqual(again.set_language("es", 202.0), {"language": "es", "kept": "kept"})
         self.assertEqual(os.stat(self.file).st_mtime_ns, before, "said again at the shell's start: not rewritten")

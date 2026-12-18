@@ -51,7 +51,7 @@ for them by name:
 
 | When | Scene | Asked by | How |
 | --- | --- | --- | --- |
-| The service is up, the console starting | `pleaseWait` (or `startingUp` if it is missing) | the service itself | held under scope `boot` |
+| The service is up, the console starting | `pleaseWait` (or `startingUp` if it is missing) | the service itself | repeated under scope `boot` until the dashboard, so it keeps moving |
 | The dashboard is on the TV, first time in a boot | `mark`, then `welcome` | the shell (`dashboard`) | played in turn under scope `greeting`; the welcome stays `welcome_for` seconds (8) from its first frame, then the panel goes dark |
 | A game is launched | `loading` | the launcher | under the session's scope: repeated until the game's first picture where the launcher sees it (`linux-arm64-gl-v0`), played once and ended by itself where it cannot (`linux-arm64-v0`) |
 | A session ends, whatever its result | `seeYou` | the launcher | played once under scope `farewell`; not while the console shuts down |

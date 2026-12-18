@@ -27,7 +27,8 @@ The console's own moments, which the service plays without being asked
 for each scene:
 
 - Start-up (`start_up`, as the service starts): the first of BOOT_SCENES
-  the console has is held under BOOT_SCOPE. It is the first scene, so the
+  the console has is played over and over under BOOT_SCOPE, so it keeps
+  moving however long the console takes. It is the first scene, so the
   idle clock starts with it and off_after bounds a boot that never reaches
   the dashboard.
 - The dashboard (`dashboard`, from the shell when it is on the TV): the
@@ -78,7 +79,7 @@ LOOPS_MAX = 100
 SCOPE = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 GAME_SCOPE = "game:"   # a session's frames (GameContent): no request names it
 BOOT_SCOPE = "boot"
-BOOT_SCENES = ("pleaseWait", "startingUp")             # the first one there is held while the console starts
+BOOT_SCENES = ("pleaseWait", "startingUp")             # the first one there repeats while the console starts
 GREETING_SCOPE = "greeting"
 GREETING = (("scene", "mark"), ("hold", "welcome"))    # (kind, scene): in turn; the held one stays welcome_for s
 CARE_SCOPE = "care"                                    # panel care's sweep across a dark panel (CareSweep)
@@ -99,7 +100,8 @@ def check_scope(scope: object) -> str:
 
 
 class Content:
-    """What is up: a scene played `loops` times ("scene"), played once then held ("hold"), or the saver. A held
+    """What is up: a scene played `loops` times ("scene"), played over and over until cleared ("repeat", the
+    start-up's wait), played once then held ("hold"), or the saver. A held
     scene with `until` ends then (CLOCK_MONOTONIC seconds, moved by nothing), as a played one ends.
 
     Seven fields, each a different fact of what is shown; grouping some of them
@@ -119,7 +121,7 @@ class Content:
             return min(n, self.frames * self.loops - 1), n >= self.frames * self.loops
         if self.kind == "hold":
             return min(n, self.frames - 1), self.until is not None and now >= self.until
-        return n, False
+        return n, False   # "repeat" and the saver: until cleared, or the idle deadline
 
     def frame(self, n: int) -> bytes:
         n %= self.frames
@@ -252,7 +254,7 @@ class Player:
         self.show(content, now)
         self.queue = list(rest)
         journal.log("%s %s (%s%s): %d frames, first frame %.1f ms%s%s" % (
-            "play" if kind == "scene" else "hold", name, scope, ", " + self.language if self.language else "",
+            {"scene": "play", "repeat": "repeat"}.get(kind, "hold"), name, scope, ", " + self.language if self.language else "",
             content.frames, content.first * 1000, "" if stands is None else ", up for %g s" % stands,
             "; then " + ", ".join(step[1] for step in rest) if rest else ""))
         return {"shown": True}
@@ -270,11 +272,12 @@ class Player:
 
     # -- The console's own moments
     def start_up(self, now: float) -> Dict[str, Any]:
-        """The console is starting: the first of BOOT_SCENES it has, held under BOOT_SCOPE until `dashboard`,
-        bounded by the idle deadline it starts. Nothing once this boot has reached the dashboard."""
+        """The console is starting: the first of BOOT_SCENES it has, played over and over under BOOT_SCOPE until
+        `dashboard`, so its animation keeps moving while the console starts (held, it would stop on its last
+        frame), bounded by the idle deadline it starts. Nothing once this boot has reached the dashboard."""
         if self.greeted:
             return {"shown": False, "why": "done"}
-        steps = self._steps(tuple(("hold", name) for name in BOOT_SCENES))
+        steps = self._steps(tuple(("repeat", name) for name in BOOT_SCENES))
         if not steps:
             return {"shown": False, "why": "missing"}
         return self._put(steps[:1], BOOT_SCOPE, now)

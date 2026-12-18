@@ -35,8 +35,8 @@ Control socket: one JSON object a line, one reply a line. Every request has
                                        is played (true, from the launch's acceptance) or over (false, at its end;
                                        another session's end changes nothing); {"game": the session played or null}
 
-As it starts, the service holds the console's start-up scene (scope
-"boot") until `dashboard`, which plays the greeting: the mark, then the
+As it starts, the service plays the console's start-up scene over and
+over (scope "boot") until `dashboard`, which plays the greeting: the mark, then the
 welcome, up for welcome_for seconds, then dark; `play` of a scene the
 console does not carry answers {"shown": false, "why": "missing"}.
 player.py says which scenes these are.

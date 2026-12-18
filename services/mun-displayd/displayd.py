@@ -25,6 +25,10 @@ Control socket: one JSON object a line, one reply a line. Every request has
     status {}                            what the service knows
     dashboard {}                         the shell: the dashboard is on the TV; the first in a boot ends the
                                          start-up's scene and plays the greeting, the others change nothing
+    language {"language"}                the shell: the console's language, two lower-case letters ("en", "es"),
+                                         at its start and on every change; the scenes asked for from then on
+                                         are taken in it where the console has them, and the next start's too;
+                                         {"language", "kept"}
     session_open {"session", "uid"}   the launcher (root): an endpoint for a game's session (games.py), {"socket"}
     session_close {"session"}          the launcher (root): that session's endpoint and frame go
     game {"session", "active"}         the launcher (root), for every session, whatever the game may draw: its game
@@ -32,9 +36,17 @@ Control socket: one JSON object a line, one reply a line. Every request has
                                        another session's end changes nothing); {"game": the session played or null}
 
 As it starts, the service holds the console's start-up scene (scope
-"boot") until `dashboard`; `play` of a scene the console does not carry
-answers {"shown": false, "why": "missing"}. player.py says which scenes
-these are.
+"boot") until `dashboard`, which plays the greeting: the mark, then the
+welcome, up for welcome_for seconds, then dark; `play` of a scene the
+console does not carry answers {"shown": false, "why": "missing"}.
+player.py says which scenes these are.
+
+Scenes follow the console's language: asked for SCENE while the shell has
+said LANG, the service plays SCENE.LANG.bin when the console has it and
+SCENE.bin when it does not (scenes.py). The language is kept in
+STATE/language, replaced whole, and read as the service starts, so the
+start-up's scene is in the language of the boot before; until the shell
+first says one, or when the file cannot be read, the scenes are SCENE.bin.
 
 `clear` and `off` are different on purpose. A scene the system started
 (a loading picture, a greeting) ends with `clear` and its own scope, and
@@ -51,8 +63,11 @@ says whether a change was kept ("kept"), kept until the next boot
 
 Panel care: see POLICY. The panel dims after dim_after seconds without a
 trusted action, reaching dim_contrast (never above the player's level),
-and goes dark at off_after, a hard deadline no scene can move. A frame
-unchanged for static_after seconds gives way to the saver scene; pixels
+and goes dark at off_after, a hard deadline no scene can move. The sleep
+sweep ends at that deadline: it wipes a picture to dark, and crosses a dark
+panel once, when no game is played and the player has not turned the
+display off; the panel then stays dark until the next trusted action. A
+frame unchanged for static_after seconds gives way to the saver scene; pixels
 that stay bright for region_after seconds are dimmed; a static picture is
 moved by one pixel every shift_every seconds when nothing would be cut off.
 Every sweep_every seconds, when nothing is played, the sweep crosses the
@@ -127,7 +142,8 @@ def main(argv: List[str]) -> int:
         # The player reads the preferences before anything can be lit: until serve() runs, the panel is only
         # opened, and serve() first turns it off.
         player = Player(Panel(device, policy["contrast"]), args.scenes, policy, preferences,
-                        boot_marker=os.path.join(args.run, "greeted"), game_marker=os.path.join(args.run, "game"))
+                        boot_marker=os.path.join(args.run, "greeted"), game_marker=os.path.join(args.run, "game"),
+                        language_file=os.path.join(args.state, "language"))
         listener = listen(args.socket, args.group)
         try:
             return serve(player, listener, os.path.join(args.run, "sessions"))

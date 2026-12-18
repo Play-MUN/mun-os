@@ -20,9 +20,9 @@ Enabling SPI 12 on the Q6A is not part of the image yet.
 | --- | --- |
 | `displayd.py` | The contract (its docstring) and the start: arguments, checks before the panel is opened |
 | `panel.py` | The SSD1362 behind a device (`Spi`, or `Recorder` without a panel), frames, and care's detector |
-| `scenes.py` | Scene files, checked before they are used |
+| `scenes.py` | Scene files and their languages, checked before they are used |
 | `policy.py` | Care's values, the bounds that keep it on, the check of a whole policy |
-| `preferences.py` | The player's Off and brightness, kept and read back truthfully |
+| `preferences.py` | The player's Off and brightness, and the console's language, kept and read back truthfully |
 | `player.py` | What is shown: scopes, Off, idle, dimming, care, the sweep, recovery |
 | `control.py` | The control socket and the service's one loop |
 | `games.py` | A game's session: the `mun-display/1` wire and the session's endpoint |
@@ -39,7 +39,9 @@ Enabling SPI 12 on the Q6A is not part of the image yet.
 - Applies the player's preferences: Off, and a brightness level.
 - Applies panel care whatever is shown.
 - Shows the console's own moments: its start-up, its greeting once the
-  dashboard is on the TV, and care's sweep when nothing is played.
+  dashboard is on the TV, the sleep sweep at the idle deadline and care's
+  sweep when nothing is played; each scene in the console's language where
+  the console has it.
 
 ## The console's own scenes
 
@@ -50,7 +52,7 @@ for them by name:
 | When | Scene | Asked by | How |
 | --- | --- | --- | --- |
 | The service is up, the console starting | `pleaseWait` (or `startingUp` if it is missing) | the service itself | held under scope `boot` |
-| The dashboard is on the TV, first time in a boot | `mark`, then `welcome` | the shell (`dashboard`) | played in turn under scope `greeting`; the welcome's last frame stays |
+| The dashboard is on the TV, first time in a boot | `mark`, then `welcome` | the shell (`dashboard`) | played in turn under scope `greeting`; the welcome stays `welcome_for` seconds (8) from its first frame, then the panel goes dark |
 | A game is launched | `loading` | the launcher | under the session's scope: repeated until the game's first picture where the launcher sees it (`linux-arm64-gl-v0`), played once and ended by itself where it cannot (`linux-arm64-v0`) |
 | A session ends, whatever its result | `seeYou` | the launcher | played once under scope `farewell`; not while the console shuts down |
 
@@ -58,7 +60,9 @@ The start-up's scene is the first scene, so the idle clock starts with it
 and a boot that never reaches the dashboard goes dark at `off_after`. The
 first `dashboard` of a boot ends it, starts the idle clock again (the
 player has just turned the console on) and plays the greeting; later ones
-answer `{"shown": false, "why": "done"}`. A file in the runtime directory
+answer `{"shown": false, "why": "done"}`. The welcome is not held until
+the panel sleeps: after `welcome_for` (5 to 10 s; 8 by default) the panel
+is dark, and at the idle deadline it is swept once (*Idle*). A file in the runtime directory
 (`/run/mun-display/greeted`, gone at the next boot) keeps a restart of the
 service from showing the start-up again. The player's Off keeps all of them
 dark, and turning the display on later replays none.
@@ -66,9 +70,31 @@ dark, and turning the display on later replays none.
 A scene that is not there is not an error: `play` and `hold` answer
 `{"shown": false, "why": "missing"}`, nothing is lit, and the journal says
 so once a scene. A file that is there but is not whole frames is refused
-(`bad_value`). The other files of `scenes/` (`intro`, `loadingLoop`,
-`sweep`, `powerOff`, `powerOffFade`) are installed for what is still to use
-them; nothing asks for them yet.
+(`bad_value`). The other files of `scenes/` (`intro`, `loadingLoop` and
+its Spanish file, `sweep`, `powerOff`, `powerOffFade`) are installed for
+what is still to use them; nothing asks for them yet.
+
+### Languages
+
+A scene with words may be there in a language too: `NAME.LANG.bin`, `LANG`
+two lower-case letters, beside `NAME.bin`, the same scene and length with
+only its words in that language. `scenes/` carries Spanish files (`es`)
+of `pleaseWait` ("un momento"), `welcome` ("bienvenido"), `loading`
+("Cargando juego"), `loadingLoop` and `seeYou` ("hasta la próxima"); the
+English ones are the files without a language, and `mark` has no words.
+
+The shell says the console's language (`language`, `{"language": "es"}`)
+as it starts and whenever the player changes it. From then on every scene
+asked for, by name as always, is `NAME.LANG.bin` when the console has it
+and `NAME.bin` when it does not; what is up when it changes stays as it
+is. A broken `NAME.LANG.bin` is refused as any broken file is, not passed
+over. The service keeps the language in
+`/var/lib/mun/display/language`, replaced whole, and reads it as it
+starts, so the next boot's start-up scene is already in it; the reply
+says whether it was kept (`"kept"` or `"not_kept"`), and `status` says the
+language (`"language"`, `null` before any). Until a language is kept, or
+when that file cannot be read, the scenes are `NAME.bin`: the language
+never keeps the panel dark.
 
 ## Brightness
 
@@ -123,6 +149,14 @@ lit. After `dim_after` (30 s) the panel dims over `dim_ramp` (10 s) to 6, or
 to the player's level if that is lower; at `off_after` (120 s) it goes dark,
 a deadline no scene moves. Scenes asked for after that wait for the next
 trusted action (the reply says `"why": "asleep"`).
+
+The sleep sweep (`sleep_sweep`) ends at that deadline, on the same clock
+whatever is shown: it wipes a picture to dark, and a panel that is already
+dark (the welcome is over, a scene ended) is lit for that sweep alone, at
+the dimmed level, and goes dark again. Once an idle period: a deadline the
+service did not reach in time (it was down, or a game was played) is not
+swept late. Not while a game is played (*A game played*) or a game's
+session is open, and not under the player's Off.
 
 ### A game played
 
@@ -206,6 +240,7 @@ static check slower than a minute.
   trail is not.
 - **Shift:** a static picture moves by one pixel every 30 s around a 2 × 2
   square, only when nothing would be cut off.
+- **Sleep sweep:** at the idle deadline, also across a dark panel (*Idle*).
 - **Sweep:** the sweep (a bright column crossing left to right with a short
   rain of dots behind it, `panel.swept`) crosses the panel every
   `sweep_every` seconds (30 minutes; 0 turns it off, at most an hour) when
@@ -252,7 +287,8 @@ compatible, on purpose. The service refuses its arguments.
 
 `tests/test_displayd.py`, with a recorder for the panel and a model of the
 controller's lock; `make check-services` runs them. The console's moments
-are tested with scenes the tests make, and the scenes of `scenes/` are
-checked whole and present. Not covered: the real panel (brightness, the
+and their languages are tested with scenes the tests make, and the scenes
+of `scenes/` are checked whole and present, each language's file as long
+as its English one. Not covered: the real panel (brightness, the
 lowest grey levels at 6, heat, wear), the Q6A's spidev timing, and a
 running console that boots, reaches the dashboard and plays a game.

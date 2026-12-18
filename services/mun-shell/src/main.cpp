@@ -273,13 +273,21 @@ int main(int argc, char *argv[])
     }
     // Every key the shell receives, the controllers' included, is the
     // player's activity for the front display (src/frontdisplay.h).
-    app.installEventFilter(engine.singletonInstance<FrontDisplay *>("MUN.Shell", "FrontDisplay"));
+    auto *frontDisplay = engine.singletonInstance<FrontDisplay *>("MUN.Shell", "FrontDisplay");
+    app.installEventFilter(frontDisplay);
+    auto *settings = engine.singletonInstance<ShellSettings *>("MUN.Shell", "ShellSettings");
+    // The console's language for the front display's scenes: now, ahead of a
+    // dashboard not sent yet, and at every change (src/frontdisplay.h).
+    if (frontDisplay && settings) {
+        frontDisplay->setLanguage(settings->language());
+        QObject::connect(settings, &ShellSettings::changed, frontDisplay,
+                         [frontDisplay, settings] { frontDisplay->setLanguage(settings->language()); });
+    }
     // Gamepads drive the menus as the keyboard does (src/gamepads.h); one
     // that comes or goes sounds, with the interface sounds on. What can drive
     // the console is counted for the stage (src/controllers.h).
     Gamepads gamepads(engine.singletonInstance<FrameWatch *>("MUN.Shell", "FrameWatch"),
                       engine.singletonInstance<Controllers *>("MUN.Shell", "Controllers"));
-    auto *settings = engine.singletonInstance<ShellSettings *>("MUN.Shell", "ShellSettings");
     QObject::connect(&gamepads, &Gamepads::connected, [settings, &sounds] {
         if (settings && settings->systemSounds())
             sounds.play(QStringLiteral("controller_connect"));

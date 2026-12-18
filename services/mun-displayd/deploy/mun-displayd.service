@@ -18,11 +18,11 @@ User=mun-display
 Group=mun-display
 # The control socket in its own runtime directory, where /run/mun/display.sock
 # leads (tmpfiles.conf), the sessions' endpoints beside it, the player's
-# preferences in its state directory. The console's own scenes are installed
-# in /usr/share/mun/display/scenes (deploy/stage.sh); none of them is a
-# saver, so there is none: panel care still dims and moves what stays,
-# sweeps the panel every sweep_every when nothing is played, and the panel
-# sleeps.
+# preferences and the console's language in its state directory. The
+# console's own scenes are installed in /usr/share/mun/display/scenes
+# (deploy/stage.sh); none of them is a saver, so there is none: panel care
+# still dims and moves what stays, sweeps the panel every sweep_every when
+# nothing is played, and the panel sleeps.
 ExecStart=/usr/bin/python3 -B /opt/mun/displayd/displayd.py --socket /run/mun-display/display.sock --run /run/mun-display --state /var/lib/mun/display --scenes /usr/share/mun/display/scenes --group mun-display --policy saver=
 # A device error it cannot clear ends it (status 1) with the panel dark if it
 # could be made so; it comes back dark, at most one start every two seconds.

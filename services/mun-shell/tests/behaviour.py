@@ -95,6 +95,9 @@ come from CardClient. The cases:
   the allowed set reads as its default; a change replaces the file whole (a
   new file renamed over the old one) and a temporary file left by an
   interrupted write is ignored; Reset settings keeps the language alone.
+  And what the shell tells the front display's service (frontdisplay.qml,
+  against a stand-in): the console's language at the start, ahead of a
+  dashboard told at once, and again at each change of the language alone.
 
 Linux, with the shell's run-time libraries (the image's). The image build
 runs this after compiling the shell (os/mkosi/mkosi.build.chroot); exit
@@ -5083,6 +5086,37 @@ def settings_cases(shell: Shell, checks: Checks):
                   ini(path))
 
 
+def front_display_cases(shell: Shell, checks: Checks):
+    """What the shell tells the front display's service (frontdisplay.qml, src/frontdisplay.h), against a
+    stand-in that answers every request: the console's language at the start (the settings file says es), then
+    once for each change of it (to en) and not for another setting's change nor the same language again; with a
+    dashboard told as the scene is made, the language goes first, so the greeting is in it."""
+    for name, dashboard in (("front-language", False), ("front-language-dashboard", True)):
+        heard = []
+
+        def answer(service, message, heard=heard):
+            heard.append((message.get("op"), message.get("language")))
+            service.push({"ok": True})
+
+        service = Service(shell.work / f"{name}.sock", [[], []], answer)
+        try:
+            output = shell.run(name, "frontdisplay.qml", {
+                "dashboard": dashboard,
+                "steps": [{"wait": 600, "set": {"language": "en"}}, {"wait": 600, "set": {"clockFormat": "12h"}},
+                          {"wait": 600, "set": {"language": "en"}}, {"wait": 800}]},
+                settings="[interface]\nlanguage=es\n", env={"MUN_DISPLAYD_SOCKET": str(service.path)}, timeout=30)
+        finally:
+            service.close()
+        said = [language for op, language in heard if op == "language"]
+        checks.expect(name, "the scene ran to its end", "FRONT done" in output, output[-2000:])
+        checks.expect(name, "the console's language at the start, then once for its change alone",
+                      said == ["es", "en"], heard)
+        if dashboard:
+            checks.expect(name, "the language before the dashboard told at once, so the greeting is in it",
+                          ("dashboard", None) in heard and ("language", "es") in heard
+                          and heard.index(("language", "es")) < heard.index(("dashboard", None)), heard)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("binary", type=Path)
@@ -5174,6 +5208,8 @@ def main(argv=None) -> int:
         if "settings" in only:
             print("MUN Shell behaviour: the player's settings file")
             settings_cases(shell, checks)
+            print("MUN Shell behaviour: what the shell tells the front display")
+            front_display_cases(shell, checks)
         if "stage" in only:
             print("MUN Shell behaviour: the stage of the interface to come")
             stage_cases(shell, checks, exports)

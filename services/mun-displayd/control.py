@@ -39,6 +39,7 @@ OPERATIONS: Dict[str, Handler] = {
     "level": lambda p, r, now: p.set_level(r.get("contrast"), now),
     "status": lambda p, r, now: p.status(now),
     "dashboard": lambda p, r, now: p.dashboard(now),
+    "language": lambda p, r, now: p.set_language(r.get("language"), now),
     "game": lambda p, r, now: p.game(r.get("session"), r.get("active"), now),
 }
 # Requests only the launcher may make (may_manage_sessions): a session's endpoint, and whether a game is played.

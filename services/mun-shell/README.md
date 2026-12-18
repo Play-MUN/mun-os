@@ -48,7 +48,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `src/renderinfo.*` | How the window is drawn: the software renderer or a graphics API, whether that API is accelerated, the renderer and render loop, in the journal |
 | `src/memory.*` | Once the start-up is over, most of the memory the shell frees goes back to the system (glibc's thresholds fixed, then a trim) |
 | `src/launchclient.*` | Client of `mun-launchd`: `launch(slot, serial, version)`, `release(serial)`, `acknowledge()`, launcher state and the last session result (read from `/run/mun/launch/last-result.json` at start, then over the socket) |
-| `src/frontdisplay.*` | Client of `mun-displayd` ([services/mun-displayd](../mun-displayd/README.md)): Settings › Display › Front display (Off, Night, Normal, High) as the service holds it, whether a change was kept, and the player's activity: an application-wide filter sends `activity` at most once a second on any key press, the controllers' included, never which key; and `dashboard` once a start, when the dashboard is on the TV (the service ends its start-up scene and greets once a boot). With no service, the row says the display is not found |
+| `src/frontdisplay.*` | Client of `mun-displayd` ([services/mun-displayd](../mun-displayd/README.md)): Settings › Display › Front display (Off, Night, Normal, High) as the service holds it, whether a change was kept, and the player's activity: an application-wide filter sends `activity` at most once a second on any key press, the controllers' included, never which key; and `dashboard` once a start, when the dashboard is on the TV (the service ends its start-up scene and greets once a boot); and the console's language (`language`), told at the start ahead of the dashboard and again whenever the player changes it (`src/main.cpp`), so the service's scenes, its next start's included, are in it. With no service, the row says the display is not found |
 | `src/backdrop.*`, `src/heroicon.*` | Home's painted layers: the network of light behind everything, and the large object of the entry in focus |
 | `src/networknode.*`, `shaders/network.*` | The network on a graphics API: one geometry, built once, that the GPU places on every frame |
 | `src/orbitalbackdrop.*`, `shaders/eclipse.*`, `shaders/wave.*` | Home's background in the orbital design: the night and its haze, the eclipse, the orbit and its dots, the waves; on a graphics API meshes and shaders moving at 10 frames a second, on the software renderer one still picture |
@@ -897,7 +897,11 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
   - the dressed arc's and panel's contrast measured on grabbed frames: the
     two samples and a palette at the rule's limit, over a white and a black
     world, on Home, with the options focused, and mid-transition; and on
-    the real world during a tide.
+    the real world during a tide;
+  - what the shell tells the front display's service, against a stand-in
+    on `MUN_DISPLAYD_SOCKET`: the console's language at the start, ahead
+    of a dashboard told at once, and again at each change of the language
+    alone.
 
   A player's steps and a card's events follow the shell's states rather
   than two clocks: a scene's step waits for the state it needs, a stand-in

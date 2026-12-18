@@ -94,9 +94,10 @@ recoge las pruebas en la placa y sus resultados.
 
 La imagen incluye el servicio de **[3MB1](docs/front-display.md)**
 (en inglés), la pantalla frontal opcional, y las escenas propias de la
-consola para ella: un momento de espera mientras la consola arranca, el
-logo de MUN y una bienvenida cuando Inicio está listo, una escena de carga
-mientras arranca un juego y una despedida cuando termina, y un barrido del
+consola para ella, en el idioma de la consola (inglés o español): un
+momento de espera mientras la consola arranca, el logo de MUN y una
+bienvenida cuando Inicio está listo, una escena de carga mientras arranca
+un juego y una despedida cuando termina, y un barrido del
 panel cada 30 minutos mientras no se muestra nada. Los juegos dibujan lo
 suyo con su API. El servicio solo arranca si está presente el dispositivo
 SPI; en la Q6A hay que activar SPI 12 por separado. La consola virtual

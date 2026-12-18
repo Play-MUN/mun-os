@@ -8,11 +8,25 @@ automatically.
 
 ## What the console shows on its own
 
+Every scene with words is in the console's language, English or Spanish
+(Settings › Language), from the start on: MUN Shell tells the display's
+service the language when it starts and whenever the player changes it,
+and the service keeps it, so the next start's "please wait" is already in
+it. A console that has never told it, its first start included, shows the
+English scenes until it does. The MUN mark has no words.
+
+| Scene | English | Spanish |
+| --- | --- | --- |
+| Starting | please wait | un momento |
+| The dashboard | welcome | bienvenido |
+| A game | Loading game | Cargando juego |
+| Leaving a game | see you next time | hasta la próxima |
+
 - **Starting:** "please wait" from the moment the display's service is up
   until the dashboard is on the TV. A start that never reaches the
   dashboard goes dark after two minutes.
-- **The dashboard:** the first time in a boot, the MUN mark, then "welcome",
-  which stays, dims after 30 seconds and goes dark after two minutes.
+- **The dashboard:** the first time in a boot, the MUN mark, then
+  "welcome" for eight seconds; then the panel goes dark.
 - **A game:** "loading" as the launch is accepted. How it ends depends on
   whether the console can see the game's first picture
   ([runtime](runtime.md#first-picture)):
@@ -23,6 +37,10 @@ automatically.
     once and ends by itself, however long the game takes to show something.
 - **Leaving a game:** "see you" once, whatever the result; not when the
   console is turning off.
+- **Sleep:** two minutes after the player's last action the sweep crosses
+  the panel and leaves it dark: it wipes away what is shown, and a panel
+  that is already dark lights up for the sweep alone, unless a game is
+  played. The panel then stays dark until the player's next action.
 - **Panel care:** every 30 minutes, when no game is played and no scene is
   playing, a sweep crosses the panel from left to right. A dark panel
   lights up for it and goes dark again; a picture that stays comes back

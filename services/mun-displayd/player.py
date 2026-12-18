@@ -9,7 +9,10 @@ scope; `user_off` is the player's choice and only `enable` undoes it. A
 trusted player action (`note_activity`, `enable`, the first `dashboard` of
 a boot) restarts the idle clock; scenes do not. After dim_after the panel dims towards dim_contrast (never
 above the player's level), and at off_after it goes dark, a deadline no
-scene moves.
+scene moves. The sleep sweep (sleep_sweep) ends at that deadline: over a
+picture it wipes it to dark; a dark panel is lit for that sweep alone and
+goes dark again, once an idle period, when nothing is played and the
+player has not turned the display off.
 
 A game's session (games.py) puts its newest frame up while it sends them,
 under the same Off, sleep and care, without a hand on brightness. It takes
@@ -30,10 +33,17 @@ for each scene:
 - The dashboard (`dashboard`, from the shell when it is on the TV): the
   first time in a boot the start-up's scene goes, the idle clock starts
   again (the player has just turned the console on) and GREETING plays:
-  the mark, then the welcome, whose last frame stays up under panel care.
-  Later calls in the same boot change nothing. The boot's marker (a file in
-  the runtime directory, gone at the next boot) keeps a restart of the
-  service from showing the start-up again.
+  the mark, then the welcome, which stays welcome_for seconds from its
+  first frame; then the panel goes dark until the next scene, and sleeps at
+  the idle deadline as any panel does. Later calls in the same boot change
+  nothing. The boot's marker (a file in the runtime directory, gone at the
+  next boot) keeps a restart of the service from showing the start-up
+  again.
+- The console's language (`set_language`, from the shell at its start and
+  whenever the player changes it): every scene asked for afterwards is
+  taken in that language where the console has it (scenes.py), what is up
+  stays as it is. It is kept in a file of the state directory, read as the
+  service starts, so the next boot's start-up is already in it.
 - Panel care's sweep (sweep_every): when nothing is played (no game
   played, no game's session, no scene playing; a held scene's last frame,
   the saver or a dark panel), the sweep crosses the panel once that often.
@@ -61,8 +71,8 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import journal
 from panel import (CONTRAST_CEILING, FPS, FRAME, ORBIT, Care, DeviceError, Panel, check_contrast, dimmed,
                    shifted, sweep_done, sweep_length, swept)
-from preferences import Remembered
-from scenes import MissingScene, load_scene
+from preferences import Remembered, keep_language, read_language
+from scenes import MissingScene, check_language, load_scene
 
 LOOPS_MAX = 100
 SCOPE = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
@@ -70,12 +80,13 @@ GAME_SCOPE = "game:"   # a session's frames (GameContent): no request names it
 BOOT_SCOPE = "boot"
 BOOT_SCENES = ("pleaseWait", "startingUp")             # the first one there is held while the console starts
 GREETING_SCOPE = "greeting"
-GREETING = (("scene", "mark"), ("hold", "welcome"))    # (kind, scene): played in turn, the last one held
+GREETING = (("scene", "mark"), ("hold", "welcome"))    # (kind, scene): in turn; the held one stays welcome_for s
 CARE_SCOPE = "care"                                    # panel care's sweep across a dark panel (CareSweep)
 UNKNOWN_GAME = ""   # a game the marker says is played, whose session it does not say: no session is named so
 
-# One step of a sequence of scenes: (kind, name, frames).
-Step = Tuple[str, str, bytes]
+# One step of a sequence of scenes: (kind, name, frames, seconds a held one stays up from its first frame, or None
+# for until it is cleared).
+Step = Tuple[str, str, bytes, Optional[float]]
 
 
 def check_scope(scope: object) -> str:
@@ -88,13 +99,16 @@ def check_scope(scope: object) -> str:
 
 
 class Content:
-    """What is up: a scene played `loops` times ("scene"), played once then held ("hold"), or the saver.
+    """What is up: a scene played `loops` times ("scene"), played once then held ("hold"), or the saver. A held
+    scene with `until` ends then (CLOCK_MONOTONIC seconds, moved by nothing), as a played one ends.
 
-    Six fields, each a different fact of what is shown; grouping some of them
+    Seven fields, each a different fact of what is shown; grouping some of them
     would only hide them from the reader."""
 
-    def __init__(self, kind: str, name: str, data: bytes, loops: int, now: float, scope: str):
+    def __init__(self, kind: str, name: str, data: bytes, loops: int, now: float, scope: str,
+                 until: Optional[float] = None):
         self.kind, self.name, self.data, self.loops, self.start, self.scope = kind, name, data, loops, now, scope
+        self.until = until
         self.frames = len(data) // FRAME
         self.index, self.sent, self.dropped, self.first, self.worst = -1, 0, 0, 0.0, 0.0
 
@@ -104,7 +118,7 @@ class Content:
         if self.kind == "scene":
             return min(n, self.frames * self.loops - 1), n >= self.frames * self.loops
         if self.kind == "hold":
-            return min(n, self.frames - 1), False
+            return min(n, self.frames - 1), self.until is not None and now >= self.until
         return n, False
 
     def frame(self, n: int) -> bytes:
@@ -148,7 +162,7 @@ class CareSweep(Content):
 class Player:
     def __init__(self, panel: Panel, scenes: str, policy: Dict[str, Any], preferences: Any = None,
                  sleep: Callable[[float], None] = time.sleep, *, boot_marker: Optional[str] = None,
-                 game_marker: Optional[str] = None):
+                 game_marker: Optional[str] = None, language_file: Optional[str] = None):
         self.panel, self.scenes, self.p, self.sleep = panel, os.path.realpath(scenes), policy, sleep
         self.preferences = preferences or Remembered(policy["contrast"])
         loaded = self.preferences.load()
@@ -174,6 +188,11 @@ class Player:
         # The session of the game being played, as the launcher said (`game`), also in a file of this boot.
         self.game_marker = game_marker
         self.playing: Optional[str] = self._game_before()
+        # The console's language, as the shell last said it, kept in a file of the state directory when there is one.
+        self.language_file = language_file
+        self.language: Optional[str] = read_language(language_file)
+        self.language_kept = self.language   # what the file holds
+        self.slept: Optional[float] = None   # the idle period (its last trusted action) whose sleep sweep has begun
 
     @property
     def dark_by_choice(self) -> bool:
@@ -196,21 +215,22 @@ class Player:
         data = self._scene(name)
         if data is None:
             return {"shown": False, "why": "missing"}
-        return self._put([(kind, str(name), data)], scope, now, loops)
+        return self._put([(kind, str(name), data, None)], scope, now, loops)
 
     def _scene(self, name: object) -> Optional[bytes]:
         """The scene's frames, or None when its file is not there (said once a scene); ValueError for a bad name
         or a file that is not whole frames."""
         try:
-            return load_scene(self.scenes, name)
+            return load_scene(self.scenes, name, self.language)
         except MissingScene as missing:
             if name not in self.missing:
                 self.missing.add(str(name))
                 journal.log("scene %s; nothing is shown for it" % missing)
             return None
 
-    def _steps(self, wanted: Tuple[Tuple[str, str], ...]) -> List[Step]:
-        """The scenes of a sequence the console has, in order: a missing or unreadable one is left out."""
+    def _steps(self, wanted: Tuple[Tuple[str, str], ...], stands: Optional[float] = None) -> List[Step]:
+        """The scenes of a sequence the console has, in order: a missing or unreadable one is left out. A held one
+        stays `stands` seconds from its first frame (None: until it is cleared)."""
         steps = []
         for kind, name in wanted:
             try:
@@ -219,7 +239,7 @@ class Player:
                 journal.log("scene %s" % bad)
                 continue
             if data is not None:
-                steps.append((kind, name, data))
+                steps.append((kind, name, data, stands if kind == "hold" else None))
         return steps
 
     def _put(self, steps: List[Step], scope: str, now: float, loops: int = 1) -> Dict[str, Any]:
@@ -227,12 +247,13 @@ class Player:
         why = self._refusal(now)
         if why is not None:
             return {"shown": False, "why": why}
-        (kind, name, data), rest = steps[0], steps[1:]
-        content = Content(kind, name, data, loops, now, scope)
+        (kind, name, data, stands), rest = steps[0], steps[1:]
+        content = Content(kind, name, data, loops, now, scope, until=None if stands is None else now + stands)
         self.show(content, now)
         self.queue = list(rest)
-        journal.log("%s %s (%s): %d frames, first frame %.1f ms%s" % (
-            "play" if kind == "scene" else "hold", name, scope, content.frames, content.first * 1000,
+        journal.log("%s %s (%s%s): %d frames, first frame %.1f ms%s%s" % (
+            "play" if kind == "scene" else "hold", name, scope, ", " + self.language if self.language else "",
+            content.frames, content.first * 1000, "" if stands is None else ", up for %g s" % stands,
             "; then " + ", ".join(step[1] for step in rest) if rest else ""))
         return {"shown": True}
 
@@ -240,9 +261,10 @@ class Player:
         """`c` ended: the scene queued after it takes the panel, in its scope. False when none is, or none may."""
         if not self.queue or self._refusal(now) is not None:
             return False
-        (kind, name, data), rest = self.queue[0], self.queue[1:]
-        journal.log("end %s (%s): %d frames sent, %d dropped; %s follows" % (c.name, c.scope, c.sent, c.dropped, name))
-        self.show(Content(kind, name, data, 1, now, c.scope), now)
+        (kind, name, data, stands), rest = self.queue[0], self.queue[1:]
+        journal.log("end %s (%s): %d frames sent, %d dropped; %s follows%s" % (
+            c.name, c.scope, c.sent, c.dropped, name, "" if stands is None else ", up for %g s" % stands))
+        self.show(Content(kind, name, data, 1, now, c.scope, until=None if stands is None else now + stands), now)
         self.queue = rest
         return True
 
@@ -259,14 +281,14 @@ class Player:
 
     def dashboard(self, now: float) -> Dict[str, Any]:
         """The dashboard is on the TV. The first time in a boot the start-up's scene goes, the idle clock starts
-        again and GREETING plays; later, nothing."""
+        again and GREETING plays, its welcome up for welcome_for seconds; later, nothing."""
         if self.greeted:
             return {"shown": False, "why": "done"}
         self.greeted = True
         self._mark_greeted()
         self.note_activity(now)
         replaces = self.content is not None and self.content.scope == BOOT_SCOPE
-        steps = self._steps(GREETING)
+        steps = self._steps(GREETING, stands=self.p["welcome_for"])
         reply = self._put(steps, GREETING_SCOPE, now) if steps else {"shown": False, "why": "missing"}
         if not (reply["shown"] and replaces):
             self.clear(BOOT_SCOPE, now)   # it goes all the same; the greeting took its place without a dark frame
@@ -301,6 +323,21 @@ class Player:
         self.end("clear")
         self._game_again(now)
         return {"cleared": True}
+
+    def set_language(self, value: object, now: float) -> Dict[str, Any]:
+        """The console's language, from the shell: the scenes asked for from now on are taken in it where the
+        console has them; what is up stays as it is. Kept for the next start; written only when it changes."""
+        language = check_language(value)
+        if language != self.language:
+            journal.log("language: %s; the scenes asked for from now on follow it" % language)
+        self.language = language
+        if language != self.language_kept:
+            if keep_language(self.language_file, language) == "kept":
+                self.language_kept = language
+            else:
+                journal.log("language: not kept; the next start shows the scenes in %s" % (self.language_kept or
+                                                                                            "their own files"))
+        return {"language": language, "kept": "kept" if language == self.language_kept else "not_kept"}
 
     def user_off(self, now: float) -> Dict[str, Any]:
         self.off, self.held = True, None
@@ -465,8 +502,9 @@ class Player:
     def _game_gone(self, why: str, now: float) -> None:
         """The game's frame goes: the held scene's last frame comes back, not played again, or nothing."""
         held, self.held = self.held, None
-        if held is not None and self._refusal(now) is None:
-            back = Content("hold", held.name, held.data, 1, now - held.frames / FPS, held.scope)
+        # A held scene with an end (the welcome) comes back only before it.
+        if held is not None and (held.until is None or now < held.until) and self._refusal(now) is None:
+            back = Content("hold", held.name, held.data, 1, now - held.frames / FPS, held.scope, until=held.until)
             self.show(back, now)
             journal.log("%s: %s (%s) back on its last frame" % (why, held.name, held.scope))
             return
@@ -490,7 +528,7 @@ class Player:
             "region_pixels": self.care.count, "ceiling": CONTRAST_CEILING,
             "session": None if self.session is None else {"id": self.session.sid, "received": self.session.received,
                                                           "not_shown": self.session.dropped},
-            "game": self.playing,
+            "game": self.playing, "language": self.language,
         }
 
     def deadlines(self) -> Tuple[float, float]:
@@ -540,12 +578,19 @@ class Player:
 
     def tick(self, now: float) -> None:
         """One step of what is up: the deadlines, the content's next frame, care, decoration; on a dark panel,
-        care's sweep when it is due."""
+        care's sweep or the sleep sweep when one is due."""
         c = self.content
-        if c is None and self.panel.state == "off" and self._care_due(now):
-            self.sweep_at = now
-            journal.log("care: the sweep across the dark panel (every %g s)" % self.p["sweep_every"])
-            self.show(CareSweep(now), now)
+        if c is None and self.panel.state == "off":
+            if self._care_due(now):
+                self.sweep_at = now
+                journal.log("care: the sweep across the dark panel (every %g s)" % self.p["sweep_every"])
+                self.show(CareSweep(now), now)
+            elif self._sleep_sweep_due(now):
+                # On the sleep transition's clock, as over a picture: the sweep ends at the idle deadline.
+                sleep_from = self.deadlines()[0]
+                self.slept = self.activity
+                journal.log("sleep: %.1f s without activity, the sweep across the dark panel" % (now - self.activity))
+                self.show(CareSweep(sleep_from), now)
             return
         if self.panel.state != "on" or c is None:
             return
@@ -557,7 +602,7 @@ class Player:
             self.end("sleep")
             return
         if now >= sleep_from and not self.sleeping:
-            self.sleeping = True
+            self.sleeping, self.slept = True, self.activity
             journal.log("sleep: %.1f s without activity, sweeping to dark" % (now - self.activity))
         self.panel.set_contrast(self.target_contrast(now))
         if c.kind == "game" and self.session is not None and self.session.current(now) is None:
@@ -597,7 +642,7 @@ class Player:
         if not (self.care.static_image(now) and c.kind != "saver" and self.p["saver"] and not self.sleeping):
             return False
         try:
-            data = load_scene(self.scenes, self.p["saver"])
+            data = load_scene(self.scenes, self.p["saver"], self.language)
         except ValueError as error:
             journal.log("saver: %s, turning off" % error)
             self.end("missing saver")
@@ -652,6 +697,16 @@ class Player:
         c = self.content
         return c is None or c.kind == "saver" or (c.kind == "hold" and c.index >= c.frames - 1)
 
+    def _sleep_sweep_due(self, now: float) -> bool:
+        """The sleep sweep across a dark panel is due: between the start of the sleep transition and the idle
+        deadline (deadlines), once an idle period, and nothing is played: no game played (`game`, whatever it may
+        draw), no game's session, and no Off of the player's. A deadline already past is not swept again."""
+        if not self.p["sleep_sweep"] or not self.started or self.slept == self.activity:
+            return False
+        sleep_from, off_at = self.deadlines()
+        return (sleep_from <= now < off_at and not self.dark_by_choice and self.playing is None
+                and self.session is None)
+
     def _care_step(self, c: Content, now: float) -> None:
         """Care's sweep across the dark panel, on its own clock; dark again once its rain has left."""
         t = now - c.start
@@ -675,6 +730,10 @@ class Player:
         """Seconds until the loop has something to do: the next frame, a sweep's next step or a deadline."""
         c = self.content
         if self.panel.state != "on" or c is None:
+            # A dark panel: woken in time for the sleep sweep's start (_sleep_sweep_due), else every half second.
+            sleep_from = self.deadlines()[0]
+            if self.p["sleep_sweep"] and self.started and self.slept != self.activity and now < sleep_from:
+                return max(0.0, min(0.5, sleep_from - now))
             return 0.5
         if c.kind == "care":
             return max(0.0, self.sweep_due - now)   # its own clock: the idle deadlines are past on a dark panel
@@ -685,6 +744,8 @@ class Player:
             wait = min(c.start + (c.index + 1) / FPS - now, 0.1)
         else:
             wait = 0.1
+        if c.until is not None:
+            wait = min(wait, c.until - now)
         sleep_from, off_at = self.deadlines()
         for deadline in (off_at,) if self.sleeping else (sleep_from, off_at):
             wait = min(wait, deadline - now)

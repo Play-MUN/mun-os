@@ -86,9 +86,10 @@ microSD. You build it yourself. The [MUN Dev guide](docs/mun-dev.md)
 lists the hardware checks and their results.
 
 The image includes the service for **[3MB1](docs/front-display.md)**, the
-optional front display, and the console's own scenes for it: a moment's
-wait while the console starts, the MUN logo and a welcome when Home is
-ready, a loading scene while a game starts and a farewell when it ends,
+optional front display, and the console's own scenes for it, in the
+console's language (English or Spanish): a moment's wait while the
+console starts, the MUN logo and a welcome when Home is ready, a loading
+scene while a game starts and a farewell when it ends,
 and a sweep across the panel every 30 minutes while nothing is shown.
 Games draw their own through its API. The service starts only when the
 SPI device is present; on the Q6A you need to enable SPI 12 separately.

@@ -7,6 +7,7 @@ that record how they were called. Any host with Python 3 and UNIX sockets.
 import json
 import os
 import socket
+import shutil
 import stat
 import subprocess
 import sys
@@ -172,9 +173,11 @@ class NetworkHelperTest(unittest.TestCase):
             self.supplicant.start()
         return self.supplicant
 
-    def run_helper(self, *words, request=None):
+    def run_helper(self, *words, request=None, umask=None):
+        # `umask`: as the unit running the helper sets it (UMask=).
         done = subprocess.run([sys.executable, str(HELPER), *words], env=self.env, capture_output=True, text=True,
-                              input=json.dumps(request) if isinstance(request, dict) else request, timeout=20)
+                              input=json.dumps(request) if isinstance(request, dict) else request, timeout=20,
+                              preexec_fn=(lambda: os.umask(umask)) if umask is not None else None)
         return done.returncode, done.stdout, done.stderr
 
     def calls_made(self):
@@ -434,6 +437,17 @@ class NetworkHelperTest(unittest.TestCase):
         (self.state / "off").touch()
         self.assertEqual(self.run_helper("internet-switch", "on")[0], 0)
         self.assertEqual(self.calls_made(), ["reload", "up eth0"])
+
+    def test_the_wired_drop_in_can_be_read_by_networkd_under_the_units_umask(self):
+        # systemd-networkd reads the drop-in as its own user; the switch and boot units run with UMask=0077.
+        self.wired()
+        dropin = self.networkd / "20-mun-wired.network.d" / "50-mun-internet.conf"
+        for words in (("internet-switch", "on"), ("internet-boot",)):
+            with self.subTest(words=words):
+                shutil.rmtree(self.networkd, ignore_errors=True)
+                self.assertEqual(self.run_helper(*words, umask=0o077)[0], 0)
+                modes = [stat.S_IMODE(path.stat().st_mode) for path in (self.networkd, dropin.parent, dropin)]
+                self.assertEqual(modes, [0o755, 0o755, 0o644])
 
     def test_at_boot_the_wired_links_come_up_only_with_the_answer(self):
         dropin = self.networkd / "20-mun-wired.network.d" / "50-mun-internet.conf"

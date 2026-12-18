@@ -310,6 +310,28 @@ read, and the next one is written on a line of its own, so a session is
 closed only once. A record that cannot be written is logged once, never
 stops a launch and never changes how one is refused.
 
+## Bounds and their reasons
+
+Every number a game meets on the console, what it protects, and what
+happens at it. A figure marked *provisional* is a laboratory figure, not
+a console specification: it is set from measurement on the console before
+a release says otherwise.
+
+| What | Bound | Why | At the bound | Set in |
+| --- | --- | --- | --- | --- |
+| The entry (the executable) | 64 MiB, a little-endian AArch64 ELF | It is copied into RAM before it runs, so nothing is executed from the medium and taking the medium out cannot pull code from under the game; the bound leaves the launch file system room for the rest of the session | `entry_too_large` (or `entry_not_executable`); nothing is copied | `services/mun-cardd/cardd.py` (`STAGE_MAX_BYTES`) |
+| The launch file system | 128 MiB in all, in RAM | It holds the entry's copy, the game's HOME, the session directory and the saves being written, for one session at a time, in the console's memory | A write that does not fit fails (`ENOSPC`) | `services/mun-launchd/deploy/run-mun-launch.mount` |
+| Memory, `linux-arm64-v0` / `linux-arm64-gl-v0` | 512 MiB / 2 GiB, the GPU's buffers included | *Provisional*: measured for a software-rendered 2D game; the console's own services and a margin must stay free while a game runs | The kernel's out-of-memory killer ends the game (`crashed`) | `services/mun-launchd/launchd.py` (`PROFILES`) |
+| Tasks | 32 / 64 | *Provisional*, as memory: it bounds what one game can start | A new thread or process fails (`EAGAIN`) | same |
+| The session's `/dev/shm` | 128 MiB / 512 MiB | Shared memory is RAM; it is bounded inside the memory ceiling | A write that does not fit fails (`ENOSPC`) | same |
+| Entries in the content | 65,536 | The content is untrusted input; this bounds the walk that names its edition | `edition_too_large` | `tools/mun-card/mun_card/edition.py` (`MAX_ENTRIES`) |
+| The manifest / the cover | 64 KiB / 1 MiB | Untrusted input, read whole before it is parsed | `manifest_too_large` / `cover_too_large` | `tools/mun-card/mun_card/validate.py` |
+| A save | 64 KiB of the game's JSON; 112 KiB as an envelope on the medium | [Saves](saves.md): one object, written whole, read back whole | `save_too_large` | `tools/mun-card/mun_card/saves.py` |
+| Directory saves | `max_bytes` as declared, 8 MiB at most, 8 units | [Saves](saves.md): copied and checked unit by unit at each save | `save_too_large` | `tools/mun-card/mun_card/validate.py` |
+| A MUN Shape package | 32 MiB of named files, 4 MiB a file | It is copied to RAM before the shell reads it | A block that would exceed it is dropped (`shape_budget`; [MUN Shape](shape.md)) | `tools/mun-card/mun_card/shape.py` |
+| A package file in the library | 64 GiB | A location is untrusted input: what is looked at is bounded | A larger file is not listed | `services/mun-cardd/library.py` (`PACKAGE_MAX_BYTES`) |
+| Packages in the library | 256 a location, 1,024 in all | Bounds what the library costs each client of the card service | The rest are not listed, and the journal says so | same (`MAX_PACKAGES`, `MAX_LIBRARY_PACKAGES`) |
+
 ## Limits
 
 - The game runs from a RAM copy; assets are not streamed from the card

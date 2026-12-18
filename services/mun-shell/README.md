@@ -536,8 +536,9 @@ its leaving. Its menu sounds play there too, MUN's under a dialog.
 
 A launch the launcher refuses, and an ejection or a giving back it
 refuses, are said in a dialog with the reason; the world stays as it was,
-so that either can be tried again, and a medium not ejected is said to be
-still in use.
+so that either can be tried again. A medium still in use is told why, as
+on Home ([Safe eject](#safe-eject)); a medium not ejected for another
+reason is also said to be still in use.
 
 A whole card the console refuses (a manifest it cannot read, a version
 longer than it accepts, a file system with errors) has no cover and no
@@ -1331,6 +1332,41 @@ dialogs comes from the game.
 on its socket): refused with a visible reason while a session uses the card,
 otherwise the card service flushes, unmounts and publishes `released`, and
 Home says "You can remove the card". The shell never touches the device.
+
+A release the card service refuses because the medium is still in use
+(`card_busy`) is worded from the `cause` and `pending` it sends
+([mun-cardd](../mun-cardd/README.md)), never from its sentence, on Home and
+on the stage alike:
+
+| The card service says | Shown (English) | Shown (Spanish) |
+| --- | --- | --- |
+| `cause: "reading"`, `pending: true` | The console is still reading the card. Wait for confirmation before removing it. | La consola sigue leyendo la tarjeta. Espera a que te avise antes de retirarla. |
+| `cause: "close_failed"` | The card couldn’t be ejected. Do not remove it. Try again in a moment. | No se pudo expulsar la tarjeta. No la retires. Vuelve a intentarlo en un momento. |
+| no cause, or one the shell does not know | The card is still in use. Do not remove it. | La tarjeta sigue en uso. No la retires. |
+| `game_busy` (a game of the library), whatever the cause | The game is still in use. | El juego sigue en uso. |
+
+Only the card's `released` state says that it can be taken out. The
+storage a game package is on has the same lines with its own words
+(`busyTexts` in `qml/I18n.qml`). An answer about an insertion that is no
+longer the card on screen (taken out, and another put in before the answer
+came) changes nothing on screen.
+
+A release that goes on by itself (`pending: true`) is shown as a wait: on
+the stage under the title "Ejecting…", for a game of the library under
+"The game is still open". The card's record says how it ends, and the
+wait, while it is still shown, gives way to it:
+
+- The same insertion `released`: "You can remove the card." on Home; on
+  the stage, "You can remove the card" with "The console is done with it.",
+  as the card's own panel says it, and the eject sound.
+- Its `release_failed` for that attempt or a later one: the refusal, as
+  if the release had been answered so (`close_failed`'s words, or
+  `unmount_failed`'s), also where nothing else is shown.
+- The card taken out or replaced: the wait goes, and nothing is said of it.
+
+The record may say how the release ended before the answer that it goes on
+arrives through the launcher: the answer then shows that end, not a wait.
+Only the wait is ever replaced, never another line or dialog.
 
 ## Controls
 

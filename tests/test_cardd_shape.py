@@ -394,6 +394,8 @@ class ShapeExportTests(unittest.TestCase):
             self.assertEqual(len(released), 1)
             self.assertFalse(released[0]["ok"])
             self.assertEqual(released[0]["error"]["code"], "card_busy")
+            self.assertEqual((released[0]["error"]["cause"], released[0]["error"]["pending"]), ("reading", True),
+                             "a read still running: the release goes on and ends by itself")
             self.assertNotIn(("umount", "c1"), h.mounter.log)
             staged = []
             h.manager.stage({"type": "stage", "slot": "c1", "insertion": card["insertion"], "serial": "NPT-game",

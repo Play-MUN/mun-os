@@ -63,7 +63,9 @@ for them by name:
 The start-up's scene is the first scene, so the idle clock starts with it
 and a boot that never reaches the dashboard goes dark at `off_after`. The
 first `dashboard` of a boot ends it, starts the idle clock again (the
-player has just turned the console on) and plays the greeting; later ones
+player has just turned the console on) and plays the greeting. If a game
+or another scene has already taken over, the first request ends only the
+boot scene and leaves the idle clock alone. That request and later ones
 answer `{"shown": false, "why": "done"}`. The welcome is not held until
 the panel sleeps: after `welcome_for` (5 to 10 s; 8 by default) the panel
 is dark, and at the idle deadline it is swept once (*Idle*). A file in the runtime directory
@@ -156,8 +158,8 @@ restarts and reboots, and wins over every scene. Only `enable` undoes it.
 
 ### Idle
 
-A trusted player action (`activity`, `enable`, and the first `dashboard`
-of a boot) restarts the idle clock.
+A trusted player action (`activity`, `enable`, or the first `dashboard`
+before a game or another scene takes over) restarts the idle clock.
 Scenes do not: a system that keeps sending pictures cannot keep the panel
 lit. After `dim_after` (30 s) the panel dims over `dim_ramp` (10 s) to 6, or
 to the player's level if that is lower; at `off_after` (120 s) it goes dark,

@@ -85,9 +85,8 @@ void FrontDisplay::resync()
 {
     // Home is on the TV and the service has not heard it (it was not there,
     // or went): asked again without a key press. Only the language and the
-    // dashboard go, never activity, so a panel the player turned off, or one
-    // dimmed or gone to sleep, stays as it is; and the service, which greets
-    // once a boot, takes a dashboard it already had as said.
+    // dashboard go. The service decides whether this is still the first
+    // greeting of the boot. It honours Off and ignores duplicates.
     if (m_dashboard != Dashboard::Untold || m_socket.state() != QLocalSocket::UnconnectedState)
         return;
     m_resyncMs = std::min(m_resyncMs * 2, kLookMs);

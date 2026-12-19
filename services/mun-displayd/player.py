@@ -32,7 +32,9 @@ for each scene:
   idle clock starts with it and off_after bounds a boot that never reaches
   the dashboard.
 - The dashboard (`dashboard`, from the shell when it is on the TV): the
-  first time in a boot the start-up's scene goes, the idle clock starts
+  first call ends the boot scene. A game or another scene that has taken
+  over keeps the panel and the idle clock in that case stays unchanged.
+  Otherwise the idle clock starts
   again (the player has just turned the console on) and GREETING plays:
   the mark, then the welcome, which stays welcome_for seconds from its
   first frame; then the panel goes dark until the next scene, and sleeps at
@@ -292,11 +294,17 @@ class Player:
 
     def dashboard(self, now: float) -> Dict[str, Any]:
         """The dashboard is on the TV. The first time in a boot the start-up's scene goes, the idle clock starts
-        again and GREETING plays, its welcome up for welcome_for seconds; later, nothing."""
+        again and GREETING plays unless another scene or game took over. Later calls do nothing."""
         if self.greeted:
             return {"shown": False, "why": "done"}
         self.greeted = True
         self._mark_greeted()
+        # A retry can arrive after launch or during the farewell. Consume
+        # it for this boot, without replacing newer content or waking it.
+        if (self.playing is not None or self.session is not None
+                or (self.content is not None and self.content.scope != BOOT_SCOPE)):
+            self.clear(BOOT_SCOPE, now)
+            return {"shown": False, "why": "done"}
         self.note_activity(now)
         replaces = self.content is not None and self.content.scope == BOOT_SCOPE
         steps = self._steps(GREETING, stands=self.p["welcome_for"])

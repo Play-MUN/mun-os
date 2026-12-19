@@ -23,8 +23,8 @@
 // the service answers any other request, and asked again on its own until it
 // is heard: 2 s after the service was found absent, then twice as long each
 // time up to every 30 s, with no key press. Only the language and the
-// dashboard go then, never activity: a panel the player turned off, or one
-// dimmed or gone to sleep, stays as it is.
+// dashboard go then. The first greeting can restart the idle clock.
+// The service honours Off and leaves a newer game or scene alone.
 //
 // The console's language (`setLanguage()`, main.cpp: at the shell's start,
 // then at every change of ShellSettings' language) is told once a change:

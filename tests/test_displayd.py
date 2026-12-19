@@ -715,6 +715,33 @@ class ConsoleMoments(unittest.TestCase):
         pl.tick(late + POLICY["off_after"])
         self.assertEqual(pl.panel.state, "off")
 
+    def test_a_late_first_dashboard_leaves_the_game_and_its_farewell_alone(self):
+        for moment in ("loading", "loading_only", "frame", "farewell", "active"):
+            with self.subTest(moment=moment):
+                pl, _ = console(self)
+                pl.start_up(100.0)
+                if moment in ("active", "loading"):
+                    pl.game("s1", True, 101.0)
+                if moment in ("loading", "loading_only", "farewell"):
+                    name, scope = ("goodGame", "farewell") if moment == "farewell" else ("loading", "s1")
+                    Path(pl.scenes, name + ".bin").write_bytes(scene(solid(4), solid(5)))
+                    self.assertTrue(pl.play(name, scope, 101.0)["shown"])
+                if moment == "frame":
+                    pl.session_open("s1", 101.0)
+                    pl.clear("boot", 101.0)
+                    self.assertTrue(pl.game_frame("s1", picture(6), 0, 101.0))
+                keep = None if moment == "active" else pl.content
+                clock = pl.activity
+                self.assertEqual(pl.dashboard(101.01), {"shown": False, "why": "done"})
+                self.assertIs(pl.content, keep)
+                self.assertEqual(pl.activity, clock)
+                pl.game("s1", False, 102.0)
+                pl.session_close("s1", 102.0)
+                if pl.content is not None:
+                    pl.clear(pl.content.scope, 102.0)
+                self.assertEqual(pl.dashboard(103.0), {"shown": False, "why": "done"})
+                self.assertIsNone(pl.content)
+
     def test_without_please_wait_the_start_up_holds_starting_up_and_without_either_nothing(self):
         pl, _ = console(self, have=("startingUp", "mark", "welcome"))
         self.assertEqual(pl.start_up(100.0), {"shown": True})

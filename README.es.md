@@ -93,12 +93,18 @@ microSD. La imagen la construyes tú. La [guía de MUN Dev](docs/es/mun-dev.md)
 recoge las pruebas en la placa y sus resultados.
 
 La imagen incluye el servicio de **[3MB1](docs/front-display.md)**
-(en inglés), la pantalla frontal opcional. Solo arranca si está presente
-el dispositivo SPI. En la Q6A hay que activar SPI 12 por separado.
-La consola virtual funciona sin el panel.
+(en inglés), la pantalla frontal opcional, y las escenas propias de la
+consola para ella, en el idioma de la consola (inglés o español): un
+momento de espera mientras la consola arranca, el logo de MUN y una
+bienvenida cuando Inicio está listo, una escena de carga mientras arranca
+un juego y una despedida cuando termina, un adiós cuando la consola se
+apaga y un barrido del panel cada 30 minutos mientras no se muestra nada. Los juegos dibujan lo
+suyo con su API. El servicio solo arranca si está presente el dispositivo
+SPI; en la Q6A hay que activar SPI 12 por separado. La consola virtual
+funciona sin el panel.
 
 **Siguen en desarrollo** las actualizaciones de juegos y del sistema,
-Universo, las escenas de 3MB1 y la consola montada. Consulta los planes
+Universo y la consola montada. Consulta los planes
 en [Arquitectura](docs/architecture.md) (en inglés).
 
 ## Abierto, y hacia dónde va

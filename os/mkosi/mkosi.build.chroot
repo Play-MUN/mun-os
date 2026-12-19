@@ -31,14 +31,20 @@ cp "$BUILDDIR/shell-behaviour/report.json" "$ART/shell-behaviour.json"
 python3 "$MUN/services/mun-shell/deploy/standby-frame.py" "$BUILDDIR/mun-shell/mun-shell" \
     "$BUILDDIR/mun-shell/standby-1920x1080.xrgb"
 sh "$MUN/services/mun-shell/deploy/stage.sh" "$MUN/services/mun-shell" "$BUILDDIR/mun-shell" "$DESTDIR"
-# The start-up's sound, when the host gave the build one (./mun dev build
-# --startup-sound): it is not part of this repository (NAME-AND-LOGO.txt),
-# so its digest is recorded. An image without it starts with no intro.
+# The start-up's sound: the repository's (services/mun-shell/startup.wav,
+# under its own terms: NAME-AND-LOGO.txt), or the one the host gave the build
+# in its place (./mun dev build --startup-sound). Its size, digest and origin
+# are recorded. An image without one starts with no intro.
+SOUND="$MUN/services/mun-shell/startup.wav"
+SOUND_SOURCE="this repository"
 if [ -f "$SRCDIR/assets/startup.wav" ]; then
-    install -D -m 0644 "$SRCDIR/assets/startup.wav" "$DESTDIR/usr/share/mun-shell/startup.wav"
-    printf '{"file": "/usr/share/mun-shell/startup.wav", "size": %s, "sha256": "%s", "source": "outside this repository"}\n' \
-        "$(stat -c %s "$SRCDIR/assets/startup.wav")" "$(sha256sum "$SRCDIR/assets/startup.wav" | cut -c1-64)" \
-        > "$ART/startup-sound.json"
+    SOUND="$SRCDIR/assets/startup.wav"
+    SOUND_SOURCE="given to the build"
+fi
+if [ -f "$SOUND" ]; then
+    install -D -m 0644 "$SOUND" "$DESTDIR/usr/share/mun-shell/startup.wav"
+    printf '{"file": "/usr/share/mun-shell/startup.wav", "size": %s, "sha256": "%s", "source": "%s"}\n' \
+        "$(stat -c %s "$SOUND")" "$(sha256sum "$SOUND" | cut -c1-64)" "$SOUND_SOURCE" > "$ART/startup-sound.json"
 fi
 sh "$MUN/services/mun-cardd/deploy/stage.sh" "$MUN/services/mun-cardd" "$MUN/tools/mun-card/mun_card" "$DESTDIR"
 sh "$MUN/services/mun-launchd/deploy/stage.sh" "$MUN/services/mun-launchd" "$DESTDIR"

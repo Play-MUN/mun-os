@@ -13,8 +13,8 @@
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "19c501258af098edbd04a4781bf205f8bd5dd3173d6ce28ccbfbd2cc350d2b47"
+      "reviewed": "2026-12-18",
+      "source_sha256": "370d812d2b299ad799acaa102b56504131c2d93a10962fcf65790940f2397fed"
     },
     {
       "translation": "SECURITY.es.md",
@@ -56,7 +56,7 @@
       "source": "docs/guides/create-game-card.md",
       "language": "es",
       "reviewed": "2026-12-16",
-      "source_sha256": "aae9b535453f8b5b53bdf20fcc89ed8040ba0e384c1208b7c6b493a6d2238db1"
+      "source_sha256": "08c5252ada855d5593f36169b84fb01937a3b183c8ef52bcb42ed5ebaf1e67ae"
     },
     {
       "translation": "docs/es/guides/port-a-game.md",

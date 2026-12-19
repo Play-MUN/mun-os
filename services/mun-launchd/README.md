@@ -17,15 +17,23 @@ saves: [docs/saves.md](../../docs/saves.md).
    says. Nothing has been prepared and the shell has not been stopped;
    the refusal is written to the launch record as a refused attempt, with
    no session (`launch_record.py`).
-   Once accepted, the launch asks the front display's service
-   ([mun-displayd](../mun-displayd/README.md)) for its loading scene, under
-   the session's id as scope (`front_display.py`): repeated until the game's
-   first picture for a profile whose picture the launcher can see, played
-   once otherwise. The scene is cleared with that scope when the first
-   picture is up, when that picture cannot be told, and when the session
-   ends, whatever its reason. This is one line written to the display
-   socket, never answered and never waited for; with no display service the
-   launcher says so once in its journal and the launch goes on unchanged.
+   Once accepted, the launch tells the front display's service
+   ([mun-displayd](../mun-displayd/README.md)) that a game is played
+   (`game`, for every session, whether or not the game draws on the panel:
+   panel care's sweep waits until the session ends), then asks for its
+   loading scene, under the session's id as scope (`front_display.py`):
+   repeated until the game's first picture for a profile whose picture the
+   launcher can see, played once otherwise. The scene is cleared with that
+   scope when the first picture is up, when that picture cannot be told,
+   and when the session ends, whatever its reason; then the launcher says
+   the game is over and a farewell plays once, unless the console is
+   shutting down: `goodGame` after a game that ended well (it exited, or
+   the player closed it with the system button), `seeYou` after any other
+   end. A launcher that restarts says the game it
+   adopts is played, and every session it finds ended is over. Each
+   request is one line written to the display socket, never answered and
+   never waited for; with no display service the launcher says so once in
+   its journal and the launch goes on unchanged.
 3. It creates `/run/mun/launch/<sid>/` (root:mun-game 0750, `work/`
    owned by the game user) and asks cardd, over the root-only control socket,
    to copy the entry there. cardd reads the file from its private mount

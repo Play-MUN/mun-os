@@ -5,9 +5,9 @@
 MUN™ OS's own work is Copyright 2026 Iván Moreno Mendoza, who develops MUN as
 Play MUN, and is licensed under the [Apache License 2.0](../LICENSE): the
 services, the card tools, the image build configuration, the laboratory, the
-example games, the MUN Shape samples and the reef's studio, the interface
-sounds, the tests and the documentation; not the MUN and Play MUN logos
-nor MUN's start-up (below). The
+example games, the MUN Shape samples and the reef's studio, the tests and
+the documentation; not the MUN and Play MUN logos, MUN's start-up, the
+interface sounds nor the front display's scenes (below). The
 licence lets anyone use, modify and redistribute it
 under its conditions; it does not transfer its ownership. Whoever
 redistributes it keeps its attribution notices, those in [NOTICE](../NOTICE)
@@ -83,15 +83,25 @@ unchanged, the logos go with MUN OS and its modified versions where their
 interface shows them, and a fork distributed to others takes its own name
 and logo; saying truthfully that a work is based on MUN OS is fine.
 
-## MUN's start-up
+## MUN's start-up, sounds and front display scenes
 
-MUN's start-up, the short intro MUN Shell plays as the console turns on, is
-not covered by the licence either: its source
-(`services/mun-shell/src/shortintro.*`, `shortintromark.h`, the logo it
-draws, and `shortintroitem.*`) and its sound. The sound is not part of this
-repository: an image carries it, as `/usr/share/mun-shell/startup.wav`,
-and an image built without it starts with no intro. Their terms are in the
-same [NAME-AND-LOGO.txt](../NAME-AND-LOGO.txt): the start-up goes with
-MUN OS and its modified versions, unmodified, where their interface shows
-it; its sound only within an official image, never on its own; and a fork
-presented as its own product replaces it.
+These are not covered by the licence either. They are Copyright 2026 Iván
+Moreno Mendoza, all rights reserved, except as
+[NAME-AND-LOGO.txt](../NAME-AND-LOGO.txt) allows:
+
+- MUN's start-up, the short intro MUN Shell plays as the console turns on:
+  its source (`services/mun-shell/src/shortintro.*`, `shortintromark.h`,
+  the logo it draws, and `shortintroitem.*`) and its sound,
+  `services/mun-shell/startup.wav`, which an image carries as
+  `/usr/share/mun-shell/startup.wav`;
+- the interface sounds MUN Shell plays, `services/mun-shell/sounds/`;
+- the scenes the console shows on its own on the front display,
+  `services/mun-displayd/scenes/`, which an image carries in
+  `/usr/share/mun/display/scenes/`.
+
+They go with MUN OS and its modified versions, unmodified, where their
+interface shows or plays them, so that whoever runs MUN OS sees and hears
+its start-up and sees the front display's scenes; never on their own nor
+in another product. A fork distributed to others as its own product
+replaces them. Earlier releases distributed the interface sounds under the
+Apache License 2.0; those copies keep that licence.

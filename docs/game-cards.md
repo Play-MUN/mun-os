@@ -23,7 +23,11 @@ belongs to the hardware integration, which is not selected yet.
   is 0755 and every file 0644, or 0755 when it is executable, whoever makes
   the card and under whatever umask: the same content yields the same bytes
   when the e2fsprogs version and configuration are the same too. Label
-  `MUNCARD`, 64 MiB unless a size is given.
+  `MUNCARD`. Unless a size is given, the image is as large as its content
+  plus room kept free for its saves: three envelopes of the size its saves
+  allow (the save, the previous one and the one being written) and 1 MiB;
+  the tool reads the free space of the image it made and makes it again
+  larger until that room is there.
 - Before mounting, the console requires a whole-image ext4 with a clean
   superblock: an image that needs journal recovery (`image_needs_recovery`)
   or is marked with errors (`image_has_errors`) is refused and never

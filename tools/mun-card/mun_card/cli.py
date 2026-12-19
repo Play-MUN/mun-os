@@ -126,12 +126,14 @@ def cmd_create(args: argparse.Namespace) -> int:
             # The game's menu and its front display are read by the validator: one it refuses is said here, before
             # an image is written, not when the console reads the card.
             validate_card(DirectorySource(staging))
-        info = image.create_image(destination, staging, args.size, label=f"{image.CARD_LABEL_PREFIX}")
+        info = image.create_image(destination, staging, args.size, label=f"{image.CARD_LABEL_PREFIX}",
+                                  saves_room_bytes=image.saves_room(saves["max_bytes"] if saves else None))
         if args.variant == "full":
             added = image.fill_to_capacity(destination)
             info["sha256"] = image.sha256_file(destination)
             print(f"  filled the last {added} blocks with debugfs; the filesystem is now full")
-    print(f"created {destination} ({args.size} MiB, variant {args.variant}, "
+    print(f"created {destination} ({info['size_mib']} MiB{'' if args.size else ', fitted to its content'}, "
+          f"variant {args.variant}, "
           f"{'earlier names: neptune.toml' if args.earlier_names else 'MUN names: mun.toml'})")
     print(f"  mke2fs: {info['version']} at {info['tool']}")
     print(f"  sha256: {info['sha256']}")
@@ -593,7 +595,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--saves-unit", action="append", default=[], metavar="PATTERN:CHECK",
                    help="a file name pattern that is one complete save, with its check (zlib-xml, zlib, xml, any); repeatable")
     p.add_argument("--saves-max-bytes", type=int, metavar="BYTES", help="bound on the sum of the saved files")
-    p.add_argument("--size", type=int, default=image.DEFAULT_SIZE_MIB, metavar="MIB")
+    p.add_argument("--size", type=int, default=None, metavar="MIB",
+                   help="the image's size; by default the content's, with room kept free for its saves")
     p.add_argument("--shape", metavar="DIR", help="a MUN Shape package folder, copied to content/mun-shape/ "
                    "(shape.json and the files it names); refused unless the console would use it whole")
     p.add_argument("--shape-partial", action="store_true",

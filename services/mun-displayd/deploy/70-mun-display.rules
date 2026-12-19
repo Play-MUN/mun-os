@@ -1,6 +1,8 @@
-# mun-displayd: the front display's SPI device, for its service's group alone
-# (deploy/mun-displayd.service). The Q6A's wiring: SPI 12, chip select 0.
+# mun-displayd: the front display's SPI device, for its service's user alone
+# (deploy/mun-displayd.service): the shell is in the service's group to reach
+# its control socket, and must not reach the panel itself. The Q6A's wiring:
+# SPI 12, chip select 0.
 # Once the device is ready, its group and mode applied, systemd is asked to
 # start the service: a start at boot that came before (the device not there
 # yet, or still root's) does not leave the console without its panel.
-SUBSYSTEM=="spidev", KERNEL=="spidev12.0", GROUP="mun-display", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="mun-displayd.service"
+SUBSYSTEM=="spidev", KERNEL=="spidev12.0", OWNER="mun-display", GROUP="mun-display", MODE="0600", TAG+="systemd", ENV{SYSTEMD_WANTS}+="mun-displayd.service"

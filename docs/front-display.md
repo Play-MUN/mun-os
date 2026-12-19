@@ -50,12 +50,15 @@ English scenes until it does. The MUN mark has no words.
   or its launch was cancelled. Nothing when the console is turning off.
 - **Turning off:** "See you soon!", then a sweep wipes it to dark, once
   the console's other services have stopped. It also shows on a panel that
-  had gone to sleep, and never holds the console up for more than six
-  seconds. A restart of the display's service alone shows nothing.
+  had gone to sleep. It plays for six seconds at most; the display's
+  service, asked whether the console is shutting down, waits up to one
+  second for the answer, and systemd stops it after ten seconds whatever it
+  is doing. A restart of the display's service alone shows nothing.
 - **Sleep:** two minutes after the player's last action the sweep crosses
   the panel and leaves it dark: it wipes away what is shown, and a panel
   that is already dark lights up for the sweep alone, unless a game is
-  played. The panel then stays dark until the player's next action.
+  played. The panel then stays dark until the player's next action, but
+  for panel care's sweep below.
 - **Panel care:** every 30 minutes, when no game is played and no scene is
   playing, a sweep crosses the panel from left to right. A dark panel
   lights up for it and goes dark again; a picture that stays comes back

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,8 +51,8 @@ class Overlay(unittest.TestCase):
         run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(work / "board.dtb"), str(work / "board.dts"))
         run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(work / "fd.dtbo"), str(PROFILE / postoutput.FRONT_DISPLAY))
         run("fdtoverlay", "-i", str(work / "board.dtb"), "-o", str(work / "merged.dtb"), str(work / "fd.dtbo"))
-        for node, prop, want in postoutput.FRONT_DISPLAY_CHECKS:
-            self.assertEqual(run("fdtget", "-t", "s", str(work / "merged.dtb"), node, prop), want, (node, prop))
+        for node, prop, kind, want in postoutput.FRONT_DISPLAY_CHECKS:
+            self.assertEqual(run("fdtget", "-t", kind, str(work / "merged.dtb"), node, prop), want, (node, prop))
         display = postoutput.FRONT_DISPLAY_BUS + "/display@0"
         self.assertEqual(run("fdtget", str(work / "merged.dtb"), display, "reg"), "0", "chip select 0: spidev12.0")
         # The udev rule and the unit name the device that bus and chip select make.
@@ -60,6 +61,59 @@ class Overlay(unittest.TestCase):
         # The board's tree is untouched: only the merged one has the device.
         failed = subprocess.run(["fdtget", str(work / "board.dtb"), display, "compatible"], capture_output=True)
         self.assertNotEqual(failed.returncode, 0)
+
+
+@unittest.skipUnless(all(shutil.which(t) for t in TOOLS), "the device tree compiler's tools are not installed")
+class TheBuildRefusesAWrongTree(unittest.TestCase):
+    """front_display_tree itself, on a board tree reduced to its target: the right overlay gives a tree beside the
+    board's; an overlay that would leave the bus off, or put another device, chip select or clock on it, stops the
+    build (die: exit 1) before anything is written to the boot partition."""
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work, True)
+        (self.work / "board.dts").write_text(BOARD)
+        subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(self.work / "board.dtb"),
+                        str(self.work / "board.dts")], check=True)
+        self.written = []
+
+        def mtools(tool, esp, *args):
+            # The boot partition stands in as a directory: mcopy ::board -> work file, work file -> ::path.
+            source, target = args[-2], args[-1]
+            if source.startswith("::"):
+                shutil.copy(self.work / "board.dtb", target)
+            else:
+                self.written.append(target)
+            return ""
+        patcher = unittest.mock.patch.object(postoutput, "mtools", mtools)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def build(self, replace=None):
+        source = (PROFILE / postoutput.FRONT_DISPLAY).read_text()
+        if replace:
+            assert source.count(replace[0]) == 1, replace
+            source = source.replace(*replace)
+        dts = self.work / f"overlay-{len(self.written)}-{abs(hash(replace))}.dts"
+        dts.write_text(source)
+        out = self.work / f"out-{abs(hash(replace))}"
+        out.mkdir()
+        return postoutput.front_display_tree("esp", out, "/mun-os/7/qcom/board.dtb", dts)
+
+    def test_the_right_overlay_is_written_beside_the_boards_tree(self):
+        self.assertEqual(self.build(), "/mun-os/7/qcom/board-front-display.dtb")
+        self.assertEqual(self.written, ["::/mun-os/7/qcom/board-front-display.dtb"])
+
+    def test_a_wrong_tree_stops_the_build_before_anything_is_written(self):
+        for wrong in (('status = "okay";', 'status = "disabled";'),
+                      ('compatible = "rohm,dh2228fv";', 'compatible = "spidev";'),
+                      ("reg = <0>;", "reg = <1>;"),
+                      ("spi-max-frequency = <10000000>;", "spi-max-frequency = <5000000>;")):
+            with self.subTest(wrong[1]):
+                with self.assertRaises(SystemExit) as ctx, unittest.mock.patch("sys.stderr"):
+                    self.build(wrong)
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertEqual(self.written, [], "nothing on the boot partition")
 
 
 class Entries(unittest.TestCase):

@@ -37,7 +37,11 @@ belongs to the hardware integration, which is not selected yet.
   file beside the destination is changed, and the tool's own directory goes
   when it is done. A destination that is
   a link or not a regular file is refused (`image_path`), and so is a file
-  system without hard links unless `--force` is given.
+  system without hard links unless `--force` is given. So is a destination
+  inside a directory the image is made from (`--content`, `--shape`), however
+  it is spelt and with or without `--force` (`image_in_content`): the image
+  would copy its own work and an earlier image into itself. Write it beside
+  them, for example `--content assets` and `build/demo.mun`.
 - Before mounting, the console requires a whole-image ext4 with a clean
   superblock: an image that needs journal recovery (`image_needs_recovery`)
   or is marked with errors (`image_has_errors`) is refused and never

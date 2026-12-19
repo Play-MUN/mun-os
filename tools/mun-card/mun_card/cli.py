@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -95,8 +96,27 @@ def _menu_entries(given):
     return tuple(entries)
 
 
+def _refuse_output_inside(destination: Path, inputs: "list[tuple[str, Optional[str]]]") -> None:
+    """image_in_content when `destination` would be inside a directory the image is made from (`--content`,
+    `--shape`): the run's own work and an earlier image there would be copied into the new one, and the edition
+    would change from one build to the next. Compared by identity (os.path.samefile on the destination's existing
+    ancestors), so a nested folder, a link, `..` or another spelling of the same directory is caught; checked
+    before anything is created, with or without --force."""
+    ancestors = [Path(os.path.realpath(destination)).parent]
+    ancestors += list(ancestors[0].parents)
+    for option, given in inputs:
+        if not given or not Path(given).is_dir():
+            continue
+        for ancestor in ancestors:
+            if ancestor.exists() and os.path.samefile(ancestor, given):
+                raise CardError("image_in_content",
+                                f"El paquete no puede escribirse dentro de {option} {given}: se copiaría en sí mismo",
+                                f"{destination}; escríbelo fuera, por ejemplo: {option} assets build/demo.mun")
+
+
 def cmd_create(args: argparse.Namespace) -> int:
     destination = card_path(args.name, writing=True)
+    _refuse_output_inside(destination, [("--content", args.content), ("--shape", args.shape)])
     if destination.exists() and not args.force:
         raise CardError("image_exists", f"{destination} ya existe; usa --force para sobrescribir")
     # Built in a directory of this run's own beside the destination, and published at the end in one operation

@@ -152,6 +152,61 @@ class Publication(unittest.TestCase):
         self.assertNeighboursUntouched()
         self.assertNoLeftovers()
 
+    def test_an_image_written_inside_its_own_content_is_refused_before_anything_is_made(self):
+        # The image would copy into itself the run's own work and an earlier image, and the edition would change
+        # from one build to the next. However the directory is spelt, with or without --force, any size.
+        content = self.dir / "assets"
+        (content / "deeper").mkdir(parents=True)
+        (content / "sprite").write_bytes(b"identical sprite")
+        game = self.dir / "demo"
+        game.write_bytes(b"example")
+        alias = self.dir / "alias"
+        alias.symlink_to(content, target_is_directory=True)
+        earlier = content / "demo.mun"
+        earlier.write_bytes(b"an earlier output, kept\n")
+        before = {p.relative_to(self.dir): (p.read_bytes() if p.is_file() else None) for p in content.rglob("*")}
+        inside = (content / "demo.mun", content / "deeper" / "demo.mun", alias / "demo.mun",
+                  self.dir / "assets" / "deeper" / ".." / "demo.mun")
+        for destination in inside:
+            for extra in ((), ("--force",), ("--size", "16", "--force")):
+                with self.subTest(destination=str(destination.relative_to(self.dir)), extra=extra):
+                    err = io.StringIO()
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                        status = cli.main(["create", str(destination), "--title", "Audit", "--variant", "game-gl",
+                                           "--game", str(game), "--content", str(content), *extra])
+                    said = err.getvalue()
+                    self.assertEqual(status, 1, said)
+                    self.assertIn("image_in_content", said, "refused for that reason")
+                    self.assertIn("build/demo.mun", said, "with a way that works")
+                    self.assertEqual(earlier.read_bytes(), b"an earlier output, kept\n")
+                    now = {p.relative_to(self.dir): p.read_bytes() for p in content.rglob("*") if p.is_file()}
+                    self.assertEqual(set(p.relative_to(self.dir) for p in content.rglob("*")), set(before),
+                                     "nothing made in the content, no workspace either")
+                    self.assertEqual(now, {k: v for k, v in before.items() if v is not None})
+        self.assertFalse((self.dir / "deeper").exists())
+        alias.unlink()
+
+    def test_an_image_beside_its_content_has_one_edition_build_after_build(self):
+        content = self.dir / "assets"
+        content.mkdir()
+        (content / "sprite").write_bytes(b"identical sprite")
+        game = self.dir / "demo"
+        game.write_bytes(b"example")
+        out = self.dir / "build"
+        out.mkdir()
+        editions = []
+        for extra in ((), ("--force",), ("--size", "16", "--force"), ("--size", "16", "--force")):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(["create", str(out / "demo.mun"), "--title", "Audit", "--variant", "game-gl",
+                                           "--game", str(game), "--content", str(content), *extra]), 0)
+            editions.append(image.sha256_file(out / "demo.mun"))
+        self.assertEqual(editions[0], editions[1], "a rebuild at the computed size is the same image")
+        self.assertEqual(editions[2], editions[3], "and at a given size")
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["demo.mun"])
+        shutil.rmtree(out)
+        shutil.rmtree(content)
+        game.unlink()
+
     def test_a_destination_that_is_a_link_or_a_directory_is_never_written_through(self):
         target = self.dir / "elsewhere"
         target.write_bytes(b"the link's target\n")

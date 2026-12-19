@@ -42,6 +42,10 @@ SAVES_SLACK = 1024 * 1024
 SAVES_DIRECTORIES = 10
 FIT_GROWTH = 1.25
 FIT_ATTEMPTS = 8
+# The `full` laboratory variant (fill_to_capacity): blocks kept back from its first, large write for that file's
+# extent blocks, and a bound on its writes, far above the few dozen a fill takes.
+FILL_KEEP = 64
+FILL_WRITES = 4096
 
 
 def find_tool(name: str) -> str:
@@ -98,21 +102,34 @@ def saves_inodes(directory_saves: bool = False) -> int:
     return SAVES_DIRECTORIES + SAVE_COPIES * files + 1
 
 
-def _free(image_file: Path) -> Tuple[int, int]:
-    """(bytes an unprivileged writer may use, free inodes) of an image, from `dumpe2fs -h`; CardError when the
-    tool fails or does not say them all."""
+def _counts(image_file: Path) -> Dict[str, int]:
+    """The superblock's free blocks, reserved blocks, block size and free inodes of an image, from `dumpe2fs -h`;
+    CardError when the tool fails or does not say them all."""
     result = subprocess.run([find_tool("dumpe2fs"), "-h", str(image_file)], capture_output=True, text=True,
                             check=False)
     fields = dict(line.split(":", 1) for line in result.stdout.splitlines() if ":" in line)
     try:
         if result.returncode != 0:
             raise ValueError(result.returncode)
-        free, reserved, block, inodes = (int(fields[name].strip()) for name in
-                                         ("Free blocks", "Reserved block count", "Block size", "Free inodes"))
+        return {name: int(fields[name].strip())
+                for name in ("Free blocks", "Reserved block count", "Block size", "Free inodes")}
     except (KeyError, ValueError):
         raise CardError("mke2fs_failed", "No se pudo leer el espacio libre de la imagen",
                         (result.stderr or result.stdout).strip()[:200])
-    return max(0, free - reserved) * block, inodes
+
+
+def _free(image_file: Path) -> Tuple[int, int]:
+    """(bytes an unprivileged writer may use, free inodes) of an image (_counts)."""
+    counts = _counts(image_file)
+    return max(0, counts["Free blocks"] - counts["Reserved block count"]) * counts["Block size"], counts["Free inodes"]
+
+
+def _out_of_room(error: CardError) -> bool:
+    """Whether mke2fs failed because the tree did not fit (blocks or inodes), the one failure a larger size
+    mends; any other is the tool's own and is said as it is."""
+    return error.code == "mke2fs_failed" and any(
+        sign in (error.detail or "") for sign in ("Could not allocate block", "Could not allocate inode",
+                                                    "No space left on device"))
 
 
 def _available_bytes(image_file: Path) -> int:
@@ -146,21 +163,24 @@ def build_image(work: Path, staging: Path, size_mib: Optional[int] = None, label
     room = saves_room() if saves_room_bytes is None else saves_room_bytes
     inodes = saves_inodes() if saves_inodes_needed is None else saves_inodes_needed
     size = max(MIN_SIZE_MIB, -(-(_staged_bytes(staging) + room) * 9 // 8 // (1024 * 1024)))
+    last, tried = "", size
     for attempt in range(FIT_ATTEMPTS):
         trial = work / f"trial-{attempt}"
         try:
             info = _make_image(trial, staging, size, label)
         except CardError as error:
-            if error.code != "mke2fs_failed":
+            if not _out_of_room(error):
                 raise
+            last = f"; mke2fs: {error.detail}"
         else:
             free_bytes, free_inodes = _free(trial)
             if free_bytes >= room and free_inodes >= inodes:
                 return trial, dict(info, size_mib=str(size))
             trial.unlink()
-        size = int(size * FIT_GROWTH) + 1
+            last = f"; libres {free_bytes} bytes y {free_inodes} inodos de {room} y {inodes}"
+        tried, size = size, int(size * FIT_GROWTH) + 1
     raise CardError("image_size", "No se encontró un tamaño de imagen con sitio para las partidas",
-                    f"probado hasta {size} MiB")
+                    f"probado hasta {tried} MiB{last}")
 
 
 def publish(built: Path, destination: Path, replace: bool) -> None:
@@ -411,7 +431,7 @@ VARIANTS = {
     "symlink": "content/ es un enlace simbólico fuera de la tarjeta",
     "cover-too-big": "Portada PNG de 2048×2048",
     "cover-near-limit": "Portada PNG válida de ruido, unos 3 KiB por debajo del límite de 1 MiB",
-    "full": "Tarjeta válida casi llena: un relleno en content/ deja menos de 16 KiB libres, para provocar falta de espacio al guardar",
+    "full": "Tarjeta válida llena: un relleno en content/ y debugfs no dejan ningún bloque libre, para provocar falta de espacio al guardar",
     "cover-not-png": "cover.png no es un PNG",
     "game-without-entry": "kind = game sin content.entry",
     "game": "Juego: kind = game con content.entry apuntando a un ejecutable proporcionado (--game)",
@@ -683,32 +703,44 @@ FULL_FILLER_BYTES = 57290000   # what mke2fs -d still accepts on the 64 MiB imag
 
 
 def fill_to_capacity(destination: Path) -> int:
-    """Consume the blocks mke2fs leaves free, so the first save hits ENOSPC.
+    """Take every free block of the image, so the first save meets ENOSPC, and make sure of it: the blocks it
+    added, or CardError (image_size) when it could not leave the file system without a free block.
 
-    `mke2fs -d` refuses a tree that does not fit but keeps a margin of a few
-    dozen blocks; debugfs can allocate those one file at a time until the
-    filesystem is genuinely full. Returns the number of blocks it managed to add.
-    Used only by the `full` variant; a lab tool, not a card feature.
+    debugfs allocates as root, so it takes the blocks reserved for root too, as the card service, which writes
+    the saves, would. It writes most of the free space as one large file, keeping back FILL_KEEP blocks for that
+    file's own extent blocks, then halves its requests down to single blocks for what is left. Each write is
+    judged by the free count dumpe2fs reads after it, never by debugfs's status, which is 0 also when it could
+    not allocate. Used only by the `full` variant; a lab tool, not a card feature.
     """
     debugfs = find_tool("debugfs")
-    dumpe2fs = find_tool("dumpe2fs")
-    with tempfile.NamedTemporaryFile("wb", suffix=".blk", delete=False) as block:
-        block.write(b"MUN-FILL" * 128)   # exactly one 1 KiB block
-        block_path = block.name
-    added = 0
-    try:
-        for index in range(4096):
-            result = subprocess.run([debugfs, "-w", "-R", f'write {block_path} content/fill-{index:04d}.bin', str(destination)],
-                                    capture_output=True, text=True, check=False)
-            if result.returncode != 0 or "Could not allocate" in (result.stderr + result.stdout):
+    added, want = 0, 0
+    with tempfile.TemporaryDirectory(prefix="mun-fill-") as tmp:
+        source = Path(tmp) / "fill.bin"
+        for index in range(FILL_WRITES):
+            counts = _counts(destination)
+            free, block = counts["Free blocks"], counts["Block size"]
+            if free == 0:
+                return added
+            if not want:
+                want = free - FILL_KEEP if free > 2 * FILL_KEEP else max(1, free // 2)
+            with open(source, "wb") as out:
+                # Non-zero data: a file of zeros may be written with holes, which take no block.
+                pattern = b"MUN-FILL" * (block // 8)
+                for _ in range(want):
+                    out.write(pattern)
+            subprocess.run([debugfs, "-w", "-R", f"write {source} content/fill-{index:04d}.bin", str(destination)],
+                           capture_output=True, check=False)
+            taken = free - _counts(destination)["Free blocks"]
+            if taken > 0:
+                added, want = added + taken, 0
+            elif want == 1:
                 break
-            added += 1
-            free = subprocess.run([dumpe2fs, "-h", str(destination)], capture_output=True, text=True, check=False).stdout
-            for line in free.splitlines():
-                if line.startswith("Free blocks:") and int(line.split(":")[1]) == 0:
-                    return added
-    finally:
-        os.unlink(block_path)
+            else:
+                want //= 2
+    free = _counts(destination)["Free blocks"]
+    if free:
+        raise CardError("image_size", "La variante full no pudo dejar la imagen sin bloques libres",
+                        f"{destination}: quedan {free} bloques libres tras añadir {added}")
     return added
 
 

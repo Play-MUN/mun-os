@@ -42,6 +42,15 @@ class Publication(unittest.TestCase):
             status = cli.main(["create", str(self.dest), "--title", title, *extra])
         return status, err.getvalue()
 
+    def game(self):
+        """A game-gl card's executable, outside the destination's directory, which holds only what the test
+        put there."""
+        elsewhere = Path(tempfile.mkdtemp(prefix="publish-game-"))
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        game = elsewhere / "sample"
+        game.write_bytes(b"\x7fELF")
+        return game
+
     def assertNeighboursUntouched(self):
         for name, data in self.neighbours.items():
             self.assertEqual((self.dir / name).read_bytes(), data, name)
@@ -107,6 +116,65 @@ class Publication(unittest.TestCase):
                     self.assertEqual(self.dest.read_bytes(), earlier, "the earlier image as it was")
                     self.assertNeighboursUntouched()
                     self.assertNoLeftovers()
+
+    def test_a_saves_declaration_the_console_would_refuse_never_becomes_or_replaces_a_package(self):
+        game = self.game()
+        gl = ("--variant", "game-gl", "--game", str(game))
+        self.assertEqual(self.create(*gl)[0], 0)
+        earlier = self.dest.read_bytes()
+        # Each outside the rules of docs/saves.md (validate.directory_saves), or an option group left incomplete.
+        refused = {
+            "max_bytes under 1 KiB": ("--saves-directory", "slot", "--saves-unit", "*.sav:any", "--saves-max-bytes", "1023"),
+            "max_bytes over 8 MiB": ("--saves-directory", "slot", "--saves-unit", "*.sav:any",
+                                     "--saves-max-bytes", str(8 * 1024 * 1024 + 1)),
+            "max_bytes zero": ("--saves-directory", "slot", "--saves-unit", "*.sav:any", "--saves-max-bytes", "0"),
+            "nine folders": ("--saves-directory", "/".join("a" * 9), "--saves-unit", "*.sav:any",
+                             "--saves-max-bytes", "4096"),
+            "an empty directory": ("--saves-directory", "", "--saves-unit", "*.sav:any", "--saves-max-bytes", "4096"),
+            "a unit without its check": ("--saves-directory", "slot", "--saves-unit", "*.sav", "--saves-max-bytes", "4096"),
+            "an unknown check": ("--saves-directory", "slot", "--saves-unit", "*.sav:crc", "--saves-max-bytes", "4096"),
+            "no directory": ("--saves-unit", "*.sav:any", "--saves-max-bytes", "4096"),
+            "no unit": ("--saves-directory", "slot", "--saves-max-bytes", "4096"),
+            "no max_bytes": ("--saves-directory", "slot", "--saves-unit", "*.sav:any"),
+            "only the unit": ("--saves-unit", "*.sav:any"),
+            "only max_bytes": ("--saves-max-bytes", "4096"),
+        }
+        for what, saves in refused.items():
+            for extra in ((), ("--size", "16"), ("--front-display",)):
+                with self.subTest(what=what, extra=extra):
+                    status, said = self.create("--force", *gl, *saves, *extra, title="Another")
+                    self.assertEqual(status, 1, said)
+                    self.assertIn("error [", said, "it says why")
+                    self.assertEqual(self.dest.read_bytes(), earlier, "the earlier package as it was")
+                    self.assertNeighboursUntouched()
+                    self.assertNoLeftovers()
+        with self.subTest("a variant that is not a game-gl card"):
+            status, said = self.create("--force", "--saves-directory", "slot", "--saves-unit", "*.sav:any",
+                                       "--saves-max-bytes", "4096", title="Another")
+            self.assertEqual(status, 1, said)
+            self.assertEqual(self.dest.read_bytes(), earlier)
+        with self.subTest("no package where there was none"):
+            self.dest.unlink()
+            status, said = self.create(*gl, *refused["max_bytes under 1 KiB"])
+            self.assertEqual(status, 1, said)
+            self.assertFalse(self.dest.exists())
+            self.assertNoLeftovers()
+
+    def test_directory_saves_at_their_bounds_are_made_with_their_room_kept_free(self):
+        game = self.game()
+        # The bounds of docs/saves.md: max_bytes from 1 KiB to 8 MiB, eight folders at most.
+        for directory, max_bytes in (("slot", 1024), ("slot", 8 * 1024 * 1024), ("/".join("a" * 8), 4096)):
+            with self.subTest(directory=directory, max_bytes=max_bytes):
+                status, said = self.create("--force", "--variant", "game-gl", "--game", str(game),
+                                           "--saves-directory", directory, "--saves-unit", "*.sav:zlib",
+                                           "--saves-max-bytes", str(max_bytes))
+                self.assertEqual(status, 0, said)
+                free_bytes, free_inodes = image._free(self.dest)
+                self.assertGreaterEqual(free_bytes, image.saves_room(max_bytes), "room for three of its saves")
+                self.assertGreaterEqual(free_inodes, image.saves_inodes(directory_saves=True))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(cli.main(["inspect", "--json", str(self.dest)]), 0, "the console reads it")
 
     def test_a_run_after_a_failure_creates_the_image(self):
         with unittest.mock.patch.object(image, "_free", side_effect=CardError("mke2fs_failed", "injected")):

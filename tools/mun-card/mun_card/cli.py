@@ -8,13 +8,14 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from . import convert, edition, ext4, image, shape, shapetools
 from . import package as game_package
 from .errors import CardError
 from .source import DebugfsSource, DirectorySource
 from .validate import COVER_MAX_BYTES, MENU_ICONS, validate_card
+from .validate import directory_saves as validate_directory_saves
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CARD_ROOT = REPO_ROOT / ".local" / "gamecards"
@@ -114,9 +115,37 @@ def _refuse_output_inside(destination: Path, inputs: "list[tuple[str, Optional[s
                                 f"{destination}; escríbelo fuera, por ejemplo: {option} assets build/demo.mun")
 
 
+def _directory_saves_option(args: argparse.Namespace) -> Optional[Dict[str, Any]]:
+    """The game's directory saves from --saves-directory, --saves-unit and --saves-max-bytes (docs/saves.md): all
+    three or none, a game-gl card's only, and held to the rules the console reads them by
+    (validate.directory_saves) before anything is made. A declaration the console would refuse never becomes a
+    package, so it never replaces one either, with or without --force, whatever the size."""
+    given = {"--saves-directory": args.saves_directory is not None, "--saves-unit": bool(args.saves_unit),
+             "--saves-max-bytes": args.saves_max_bytes is not None}
+    if not any(given.values()):
+        return None
+    missing = [option for option, present in given.items() if not present]
+    if missing:
+        raise CardError("manifest_field",
+                        "Las partidas de directorio necesitan --saves-directory, --saves-unit y --saves-max-bytes",
+                        "falta " + ", ".join(missing))
+    if args.variant != "game-gl":
+        raise CardError("manifest_field", "Solo una tarjeta --variant game-gl declara partidas de directorio",
+                        f"variante {args.variant}")
+    if any(":" not in unit for unit in args.saves_unit):
+        # No default check: "any" accepts a torn file, so it must be chosen, not implied.
+        raise CardError("manifest_field", "--saves-unit necesita PATRÓN:COMPROBACIÓN", ", ".join(args.saves_unit))
+    pairs = [unit.rsplit(":", 1) for unit in args.saves_unit]
+    saves = {"directory": args.saves_directory, "units": [p[0] for p in pairs],
+             "checks": [p[1] for p in pairs], "max_bytes": args.saves_max_bytes}
+    validate_directory_saves(saves)
+    return saves
+
+
 def cmd_create(args: argparse.Namespace) -> int:
     destination = card_path(args.name, writing=True)
     _refuse_output_inside(destination, [("--content", args.content), ("--shape", args.shape)])
+    saves = _directory_saves_option(args)
     if destination.exists() and not args.force:
         raise CardError("image_exists", f"{destination} ya existe; usa --force para sobrescribir")
     # Built in a directory of this run's own beside the destination, and published at the end in one operation
@@ -125,16 +154,6 @@ def cmd_create(args: argparse.Namespace) -> int:
             image.private_workspace(destination) as work:
         staging = Path(tmp) / "card"
         staging.mkdir()
-        saves = None
-        if args.saves_directory:
-            if not args.saves_unit or not args.saves_max_bytes:
-                raise CardError("manifest_field", "--saves-directory necesita --saves-unit y --saves-max-bytes")
-            if any(":" not in unit for unit in args.saves_unit):
-                # No default check: "any" accepts a torn file, so it must be chosen, not implied.
-                raise CardError("manifest_field", "--saves-unit necesita PATRÓN:COMPROBACIÓN", ", ".join(args.saves_unit))
-            pairs = [unit.rsplit(":", 1) for unit in args.saves_unit]
-            saves = {"directory": args.saves_directory, "units": [p[0] for p in pairs],
-                     "checks": [p[1] for p in pairs], "max_bytes": args.saves_max_bytes}
         spec = image.CardSpec(variant=args.variant, title=args.title, card_id=args.card_id,
                               version=args.version, naming="earlier" if args.earlier_names else "mun")
         game = image.GameFiles(binary=Path(args.game) if args.game else None,
@@ -155,7 +174,7 @@ def cmd_create(args: argparse.Namespace) -> int:
         if args.variant == "full":
             added = image.fill_to_capacity(built)
             info["sha256"] = image.sha256_file(built)
-            print(f"  filled the last {added} blocks with debugfs; the filesystem is now full")
+            print(f"  filled the last {added} blocks with debugfs; no free block is left")
         image.publish(built, destination, replace=args.force)
     print(f"created {destination} ({info['size_mib']} MiB{'' if args.size else ', fitted to its content'}, "
           f"variant {args.variant}, "

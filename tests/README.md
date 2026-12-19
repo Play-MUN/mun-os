@@ -17,10 +17,10 @@ the four together are `make test`:
 
 | Target | Modules | Checks | About |
 | --- | --- | --- | --- |
-| `make check-card` | 11 | the card tool: manifests, images, editions, MUN Shape packages | 105 s |
+| `make check-card` | 14 | the card tool: manifests, images, editions, MUN Shape packages | 105 s |
 | `make check-services` | 38 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
 | `make check-shell` | 4, and the shell's host tests in C++ and JavaScript | what the shell's checks rest on, its display rules and its interface logic | 3 s, its C++ tests once built |
-| `make check-host` | 23, and the documentation check | the image composition, `./mun dev`, the laboratory tool, staging, this repository's own rules | 55 s |
+| `make check-host` | 24, and the documentation check | the image composition, `./mun dev`, the laboratory tool, staging, this repository's own rules | 55 s |
 
 The times are of one ARM64 laptop in December 2026, for comparison with
 each other; the whole `make check` took 6 min there. These are the quick

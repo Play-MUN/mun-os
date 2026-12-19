@@ -1,9 +1,11 @@
 """Host-side tests for the Game Card v0 format: parser, validator, images."""
 
+import argparse
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -557,6 +559,40 @@ class DirectorySavesManifestTests(unittest.TestCase):
                              "--saves-directory", ".Sample/save", "--saves-unit", "*.sav", "--saves-max-bytes", "4096"])
         self.assertNotEqual(code, 0)
         self.assertFalse((tmp / "x.img").exists())
+
+
+class ShownWordsTests(unittest.TestCase):
+    """What the tools print for a person says games and game packages, never the retired product names; the
+    technical names games and tools depend on (mun-card, [card], card variants) stay."""
+    RETIRED = re.compile(r"\bGame\s+Cards?\b|\bMUN\s+Disks?\b", re.IGNORECASE)
+
+    def helps(self, parser):
+        """The help of `parser` and of every command under it, as argparse renders them."""
+        found = [parser.format_help()]
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    found += self.helps(child)
+        return found
+
+    def test_no_help_of_the_tools_names_a_retired_product(self):
+        from mun_card import cli
+        sys.path.insert(0, str(ROOT / "vm"))
+        self.addCleanup(sys.path.remove, str(ROOT / "vm"))
+        import mundev
+        import munvm
+        parsers = {"mun-card": cli.build_parser(), "./mun dev": mundev.build_parser(), "./mun get": mundev.get_parser(),
+                   "./mun play": mundev.play_parser(), "./mun vm": munvm.build_parser()}
+        for name, parser in parsers.items():
+            for text in self.helps(parser):
+                with self.subTest(name, help=text.splitlines()[0]):
+                    self.assertIsNone(self.RETIRED.search(text), text)
+        # The entry point's own usage, and mun-card's help through it and through its own launcher.
+        for command in (["./mun", "--help"], ["./mun", "card", "--help"], ["tools/mun-card/mun-card", "--help"]):
+            with self.subTest(" ".join(command)):
+                shown = subprocess.run([sys.executable, "-B", *command], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                self.assertIsNone(self.RETIRED.search(shown.stdout + shown.stderr), shown.stdout)
 
 
 class MenuOptionTests(unittest.TestCase):

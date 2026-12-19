@@ -236,7 +236,18 @@ class FrontDisplayDeployTests(unittest.TestCase):
         rule = (self.DEPLOY / "70-mun-display.rules").read_text()
         # The device is the service user's alone: the shell is in the group for the socket, not for the panel.
         self.assertIn('KERNEL=="spidev12.0", OWNER="mun-display", GROUP="mun-display", MODE="0600"', rule)
-        self.assertNotRegex(rule, r'MODE="06[1-7]0"')
+        # Every assignment of a spidev device's owner, group or mode, in this rule or any other the image carries,
+        # is that one: udev applies the last it reads, so a second line or a later file that widened it would win.
+        rules = sorted(ROOT.glob("services/*/deploy/*.rules")) + sorted((ROOT / "os").rglob("*.rules"))
+        self.assertIn(self.DEPLOY / "70-mun-display.rules", rules)
+        for path in rules:
+            for line in path.read_text().splitlines():
+                if line.lstrip().startswith("#") or "spidev" not in line:
+                    continue
+                assigned = dict(re.findall(r'\b(MODE|OWNER|GROUP)\s*:?=\s*"([^"]*)"', line))
+                if assigned:
+                    self.assertEqual(assigned, {"OWNER": "mun-display", "GROUP": "mun-display", "MODE": "0600"},
+                                     f"{path.relative_to(ROOT)}: {line}")
         # Started by the device once it is ready (systemd.device, SYSTEMD_WANTS), not only at boot: a start that
         # came before the device, or before its group, does not leave the console without its panel.
         self.assertIn('TAG+="systemd", ENV{SYSTEMD_WANTS}+="mun-displayd.service"', rule)

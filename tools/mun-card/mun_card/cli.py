@@ -1,4 +1,4 @@
-"""mun-card: create, inspect and hash lab Game Card images on the host (macOS or Linux)."""
+"""mun-card: create, inspect and hash game packages and laboratory card images on the host (macOS or Linux)."""
 
 import argparse
 import contextlib

@@ -4,7 +4,10 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
+import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / "os" / "mkosi" / "mkosi.profiles" / "q6a-dev"
 TOOLS = ("dtc", "fdtoverlay", "fdtget")
+MTOOLS = ("mformat", "mmd", "mcopy", "mdir", "mtype")
 
 loader = importlib.machinery.SourceFileLoader("q6a_postoutput", str(PROFILE / "mkosi.postoutput"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -137,6 +141,71 @@ class Entries(unittest.TestCase):
         source = (PROFILE / "mkosi.postoutput").read_text()
         for tool in TOOLS:
             self.assertIn(f'"{tool}"', source)
+
+
+@unittest.skipUnless(all(shutil.which(t) for t in TOOLS + MTOOLS), "the device tree compiler or mtools is not installed")
+class TheStepOnABootPartition(unittest.TestCase):
+    """The step itself (main()) on a disk image made for the test: a GPT that names one EFI system partition, a FAT
+    file system on it holding the one entry mkosi writes, a kernel that starts as an EFI executable and the board's
+    tree (the reduced one above). Nothing is booted."""
+
+    def test_every_entry_points_at_the_merged_tree_and_keeps_the_rest(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        disk, lba = root / "mun-os.raw", 2048
+        with disk.open("wb") as f:
+            f.truncate(lba * 512 + (128 << 20))
+            f.seek(512)
+            f.write(b"EFI PART")
+            f.seek(512 + 72)
+            f.write(struct.pack("<QII", 2, 1, 128))      # the entries' table at LBA 2: one entry of 128 bytes
+            f.seek(1024)
+            f.write(postoutput.ESP_TYPE)
+            f.seek(1024 + 32)
+            f.write(struct.pack("<Q", lba))              # its first LBA
+        esp = f"{disk}@@{lba * 512}"
+        postoutput.mtools("mformat", esp, "-F", "-T", str(128 << 11), "::")
+        for folder in ("loader", "loader/entries", "boot"):
+            postoutput.mtools("mmd", esp, f"::/{folder}")
+        (root / "board.dts").write_text(BOARD)
+        postoutput.tool("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(root / "board.dtb"), str(root / "board.dts"))
+        (root / "kernel").write_bytes(b"MZ" + bytes(62))
+        options = ["rw", postoutput.DEFAULT_ARG, *postoutput.QUIET]
+        base = "mun-os-7.0.11-7-qcom.conf"
+        (root / base).write_text("title Base\nlinux /boot/kernel\ninitrd /boot/initrd\ndevicetree /boot/board.dtb\n"
+                                 f"options {' '.join(options)}\n")
+        for name, folder in ((base, "loader/entries"), ("kernel", "boot"), ("board.dtb", "boot")):
+            postoutput.mtools("mcopy", esp, str(root / name), f"::/{folder}/{name}")
+        (root / "mun").symlink_to(ROOT, target_is_directory=True)   # as the builder mounts the repository
+        with unittest.mock.patch.dict(os.environ, {"OUTPUTDIR": str(root), "SRCDIR": str(root)}), \
+                unittest.mock.patch("sys.stdout"):
+            postoutput.main()
+
+        listed = {name.rsplit("/", 1)[-1] for name in postoutput.mtools("mdir", esp, "-b", "::/loader/entries").split()}
+        expected = {base[:-len(".conf")] + suffix + ".conf": variant
+                    for variant in postoutput.VARIANTS for suffix in (variant[0],)}
+        # GNU mtools on some hosts lists a "+" of a long name as the "_" of its short one; the image's own names
+        # are read from the built image, not from this host's tools.
+        as_listed = {name.replace("+", "_"): name for name in listed}
+        self.assertEqual(set(as_listed), {name.replace("+", "_") for name in expected})
+        for order, (name, (suffix, title, taken, added)) in enumerate(expected.items(), start=1):
+            with self.subTest(title):
+                body = postoutput.mtools("mtype", esp, f"::/loader/entries/{as_listed[name.replace('+', '_')]}")
+                self.assertEqual(re.findall(r"(?m)^title (.*)$", body), [title])
+                self.assertEqual(re.findall(r"(?m)^sort-key (.*)$", body), [f"mun-{order}"])
+                self.assertEqual(re.findall(r"(?m)^devicetree (.*)$", body), ["/boot/board-front-display.dtb"])
+                self.assertEqual(re.findall(r"(?m)^linux (.*)$", body), ["/boot/kernel"])
+                self.assertEqual(re.findall(r"(?m)^initrd (.*)$", body), ["/boot/initrd"])
+                # The base entry's arguments without those the variant takes out, then those it adds.
+                self.assertEqual(re.findall(r"(?m)^options (.*)$", body),
+                                 [" ".join([a for a in options if a not in taken] + list(added))])
+        loader = postoutput.mtools("mtype", esp, "::/loader/loader.conf")
+        self.assertEqual(loader.split("\n")[:3], ["timeout 0", f"default {base}", "console-mode keep"])
+        postoutput.mtools("mcopy", esp, "::/boot/board.dtb", str(root / "kept.dtb"))
+        self.assertEqual((root / "kept.dtb").read_bytes(), (root / "board.dtb").read_bytes(), "the board's tree kept")
+        postoutput.mtools("mcopy", esp, "::/boot/board-front-display.dtb", str(root / "merged.dtb"))
+        for node, prop, kind, want in postoutput.FRONT_DISPLAY_CHECKS:
+            self.assertEqual(postoutput.tool("fdtget", "-t", kind, str(root / "merged.dtb"), node, prop).strip(), want)
 
 
 if __name__ == "__main__":

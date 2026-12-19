@@ -28,6 +28,15 @@ class ComponentTests(unittest.TestCase):
             self.assertIn(f"\ncheck-{name}:", makefile)
             self.assertIn(f"scripts/check_component.py {name}\n", makefile)
 
+    def test_the_readme_counts_the_modules_this_file_lists(self):
+        # tests/README.md's table gives each target's number of modules: the one this file holds, not a figure
+        # copied once and left behind.
+        table = (ROOT / "tests" / "README.md").read_text(encoding="utf-8")
+        for name, modules in COMPONENTS.items():
+            row = next((line for line in table.splitlines() if line.startswith(f"| `make check-{name}` |")), None)
+            self.assertIsNotNone(row, name)
+            self.assertEqual(row.split("|")[2].strip().split(",")[0], str(len(modules)), row)
+
     def test_the_runner_refuses_a_component_it_does_not_know(self):
         runner = [sys.executable, "-B", str(ROOT / "scripts/check_component.py")]
         unknown = subprocess.run([*runner, "no-such-component"], capture_output=True, text=True)

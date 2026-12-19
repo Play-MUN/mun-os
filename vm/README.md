@@ -107,9 +107,9 @@ qcow2 build.
   process counts). A `qemu.pid` left behind by a host that went down, whose
   number now belongs to another process, is therefore not a running guest:
   `start` goes ahead, and `stop` removes the file and says so.
-- A console left alone on its menus turns itself off: after one hour
+- A console left alone on its menus turns itself off: after two hours
   without input by default (Settings › System › Auto power off: Never, or
-  after 1, 3 or 6 hours), QEMU exiting with it. The time does not count
+  after 1, 2, 3 or 6 hours), QEMU exiting with it. The time does not count
   while a game runs. An experiment that leaves a guest idle for longer sets
   it to Never first.
 

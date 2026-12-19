@@ -580,6 +580,42 @@ class InputTests(unittest.TestCase):
         for font in (ROOT / "services" / "mun-shell" / "fonts").glob("*.ttf"):
             self.assertTrue((font.parent / f"{font.stem.split('-')[0]}-OFL.txt").is_file(), font.name)
 
+    def test_every_statement_of_the_terms_names_the_same_exceptions(self):
+        # NAME-AND-LOGO.txt is the reference: what it keeps outside the Apache License is named the same way
+        # wherever MUN OS states its licence, so that no distributed text grants what the terms reserve.
+        terms = (ROOT / "NAME-AND-LOGO.txt").read_text()
+        reserved = terms.split("except as these terms allow:", 1)[1].split("These are their terms:", 1)[0]
+        bullets = [item for item in reserved.split("\n- ")[1:]]
+        paths = set(re.findall(r"services/[\w./*-]*\w(?:\.\*|\*\.\w+)?", reserved))
+        # The categories a reader recognises, in the words of each language; the terms list them one per item.
+        english = (("logos",), ("start-up",), ("interface sounds",), ("front display's scenes",))
+        spanish = (("logotipos",), ("arranque",), ("sonidos de la interfaz",), ("escenas de la pantalla frontal",))
+        self.assertEqual(len(bullets), len(english), "one category per reserved item: name a new one here too")
+        for bullet, words in zip(bullets, english):
+            self.assertTrue(any(word in " ".join(bullet.split()) for word in words), (words, bullet))
+        for path in paths:
+            self.assertTrue(list(ROOT.glob(path)), f"{path}: the terms name files the source must hold")
+        notice = (ROOT / "NOTICE").read_text()
+        self.assertEqual(set(re.findall(r"services/[\w./*-]*\w(?:\.\*|\*\.\w+)?", notice)), paths,
+                         "NOTICE, which every image and download carries, lists exactly what the terms reserve")
+        earlier = {"en": "Earlier releases distributed the interface sounds under the Apache License 2.0",
+                   "es": "Las versiones anteriores distribuyeron los sonidos de la interfaz con la Apache License 2.0"}
+        self.assertIn(earlier["en"], " ".join(notice.split()), "copies already given keep their licence")
+        for name, language, words in (("README.md", "en", english), ("CONTRIBUTING.md", "en", english),
+                                      ("docs/licensing.md", "en", english), ("README.es.md", "es", spanish),
+                                      ("CONTRIBUTING.es.md", "es", spanish)):
+            text = (ROOT / name).read_text()
+            self.assertIn("NAME-AND-LOGO.txt", text, name)
+            self.assertIn(earlier[language], " ".join(text.split()), name)
+            own = "own work" if language == "en" else "obra propia"
+            statements = [" ".join(paragraph.split()) for paragraph in text.split("\n\n")
+                          if own in " ".join(paragraph.split()) and "Apache License" in paragraph]
+            self.assertTrue(statements, f"{name} states the licence of MUN OS's own work")
+            for statement in statements:
+                for category in words:
+                    self.assertTrue(any(word in statement for word in category),
+                                    f"{name}: a statement of the licence leaves out {category[0]}: {statement[:90]}")
+
     def test_every_input_states_its_distribution_conditions(self):
         for entry in (self.inputs["debian"], self.inputs["builder"]):
             self.assertTrue(entry.get("license"))

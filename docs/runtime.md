@@ -308,7 +308,9 @@ the first two. The record is bounded: past 256 KiB the file becomes
 alone. A line cut short by a loss of power is skipped when the record is
 read, and the next one is written on a line of its own, so a session is
 closed only once. A record that cannot be written is logged once, never
-stops a launch and never changes how one is refused.
+stops a launch and never changes how one is refused. *Reset console*
+deletes both files, with the rest of the system's history
+([mun-reset](../services/mun-reset/README.md)).
 
 ## Bounds and their reasons
 

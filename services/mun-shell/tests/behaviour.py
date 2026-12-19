@@ -5090,7 +5090,8 @@ def front_display_cases(shell: Shell, checks: Checks):
     """What the shell tells the front display's service (frontdisplay.qml, src/frontdisplay.h), against a
     stand-in that answers every request: the console's language at the start (the settings file says es), then
     once for each change of it (to en) and not for another setting's change nor the same language again; with a
-    dashboard told as the scene is made, the language goes first, so the greeting is in it."""
+    dashboard told as the scene is made, the language goes first, so the greeting is in it. A service that starts
+    after the dashboard is on the TV hears both on its own; where there is none, nothing waits on it."""
     for name, dashboard in (("front-language", False), ("front-language-dashboard", True)):
         heard = []
 
@@ -5115,6 +5116,44 @@ def front_display_cases(shell: Shell, checks: Checks):
             checks.expect(name, "the language before the dashboard told at once, so the greeting is in it",
                           ("dashboard", None) in heard and ("language", "es") in heard
                           and heard.index(("language", "es")) < heard.index(("dashboard", None)), heard)
+
+    # The service starts after Home is on the TV (udev starts it once its device is there; systemd starts it again
+    # 2 s after a failure), or not at all: the shell tells it the language and the dashboard on its own, with no key
+    # press, and sends nothing that would wake a panel or undo the player's Off.
+    for name, late in (("front-late-service", 1.0), ("front-absent-service", None)):
+        heard, started = [], []
+
+        def answer(service, message, heard=heard):
+            heard.append((message.get("op"), message.get("language")))
+            service.push({"ok": True, "off": True, "level": 6})
+
+        path = shell.work / f"{name}.sock"
+
+        def start(path=path, answer=answer, started=started):
+            started.append(Service(path, [[], [], [], []], answer))
+        timer = threading.Timer(late, start) if late is not None else None
+        if timer:
+            timer.start()
+        try:
+            output = shell.run(name, "frontdisplay.qml", {"dashboard": True, "steps": [{"wait": 7000}]},
+                               settings="[interface]\nlanguage=es\n", env={"MUN_DISPLAYD_SOCKET": str(path)},
+                               timeout=40)
+        finally:
+            if timer:
+                timer.cancel()
+            for service in started:
+                service.close()
+        ops = [op for op, _ in heard]
+        checks.expect(name, "the scene ran to its end, the shell never waiting on the service", "FRONT done" in output,
+                      output[-2000:])
+        if late is None:
+            checks.expect(name, "nothing heard where there is no service", heard == [], heard)
+            continue
+        checks.expect(name, "the dashboard told once the service is there, the language before it, with no key press",
+                      ops.count("dashboard") == 1 and ("language", "es") in heard
+                      and heard.index(("language", "es")) < heard.index(("dashboard", None)), heard)
+        checks.expect(name, "no activity, enable, level or off: a panel the player turned off stays off",
+                      not set(ops) & {"activity", "enable", "level", "off"}, heard)
 
 
 def main(argv=None) -> int:

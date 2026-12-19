@@ -63,7 +63,9 @@ for them by name:
 The start-up's scene is the first scene, so the idle clock starts with it
 and a boot that never reaches the dashboard goes dark at `off_after`. The
 first `dashboard` of a boot ends it, starts the idle clock again (the
-player has just turned the console on) and plays the greeting; later ones
+player has just turned the console on) and plays the greeting. If a game
+or another scene has already taken over, the first request ends only the
+boot scene and leaves the idle clock alone. That request and later ones
 answer `{"shown": false, "why": "done"}`. The welcome is not held until
 the panel sleeps: after `welcome_for` (5 to 10 s; 8 by default) the panel
 is dark, and at the idle deadline it is swept once (*Idle*). A file in the runtime directory
@@ -156,8 +158,8 @@ restarts and reboots, and wins over every scene. Only `enable` undoes it.
 
 ### Idle
 
-A trusted player action (`activity`, `enable`, and the first `dashboard`
-of a boot) restarts the idle clock.
+A trusted player action (`activity`, `enable`, or the first `dashboard`
+before a game or another scene takes over) restarts the idle clock.
 Scenes do not: a system that keeps sending pictures cannot keep the panel
 lit. After `dim_after` (30 s) the panel dims over `dim_ramp` (10 s) to 6, or
 to the player's level if that is lower; at `off_after` (120 s) it goes dark,
@@ -236,7 +238,10 @@ the next boot. They are read before anything is lit.
 | The file cannot be read, or holds a level past 20 | Dark until the player enables the display | `status`: `"preferences": "unknown"` |
 
 The shell is expected to tell the player on the TV when a change was not
-kept.
+kept. *Reset console* deletes the preferences and the kept language
+(`/var/lib/mun/display/language`) before the service starts: the display
+is lit again at the normal level, its scenes in their own files until the
+console's language is chosen ([mun-reset](../mun-reset/README.md)).
 
 ## Panel care
 
@@ -265,7 +270,11 @@ static check slower than a minute.
   dimmed level, and goes dark again, without starting the idle clock.
   While a game or a scene plays it waits, and sweeps once it is over. Not
   under the player's Off. The `sweep` request is decoration for
-  transitions; it never wakes the panel or delays sleep.
+  transitions; it never wakes the panel or delays sleep. A known limit:
+  a sweep that came due during a long game can be spent on the moment the
+  game ends, when the farewell scene is about to play, and is then not
+  seen until the next one, `sweep_every` later. The farewell is never
+  delayed for it.
 
 ## Device errors
 

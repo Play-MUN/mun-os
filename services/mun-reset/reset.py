@@ -66,6 +66,18 @@ PLAN: Tuple[Tuple[str, str], ...] = (
     # The controllers paired over Bluetooth (BlueZ, services/mun-bluetooth):
     # each has to be paired again.
     ("var/lib/bluetooth", "contents"),
+    # The front display's own settings (services/mun-displayd): the language
+    # its scenes are in, the player's Off and brightness, and a write of
+    # either cut short. It starts again as the first time: lit, at the
+    # normal level, its scenes in their own files until a language is said.
+    ("var/lib/mun/display/language", "file"),
+    ("var/lib/mun/display/language.part", "file"),
+    ("var/lib/mun/display/preferences.json", "file"),
+    ("var/lib/mun/display/preferences.json.part", "file"),
+    # The launcher's record of launches, refused and accepted, and the part
+    # it rotated out (services/mun-launchd): the system's history too.
+    ("var/lib/mun/launchd/launches.jsonl", "file"),
+    ("var/lib/mun/launchd/launches.jsonl.1", "file"),
     # The system's history: which cards and games were used, errors.
     ("var/log/journal", "contents"),
     # The record of boots and sessions.

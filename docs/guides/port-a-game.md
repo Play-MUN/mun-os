@@ -66,8 +66,12 @@ under `content/`, read-only during play; the game finds it at
     --content ~/mygame-data --title "My Game" --id org.example.mygame --version 1.0.0
 ```
 
-The card, with the data on it, stays in `.local/`. Never commit game data you
-have no right to distribute.
+The data may nest folders up to 64 levels below `content/`; a deeper folder,
+even an empty one, is refused before anything is copied (`edition_too_large`),
+as the console would refuse it
+([bounds](../runtime.md#bounds-and-their-reasons)). The card, with the data on
+it, stays in `.local/`. Never commit game data you have no right to
+distribute.
 
 ## Its saves
 

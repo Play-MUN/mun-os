@@ -2137,9 +2137,13 @@ def read_package(path: Path, scratch: Path) -> dict:
 
 
 def validate_mount(mount: Path) -> dict:
-    """Validate a mounted card and attach the cover bytes (already size-checked)."""
+    """Validate a mounted card, hold its content to the bounds every edition is read within, and attach the cover
+    bytes (already size-checked). A whole medium plays before its edition is read (_start_edition): content the
+    console would never name an edition of (edition_too_large) is refused here, before it can be chosen, as a
+    package of the library is when its edition is read."""
     source = DirectorySource(mount)
     info = validate_card(source).to_dict()
+    card_edition.check_tree(mount, info["root"])
     if info.get("cover"):
         data = source.read(info["cover"], COVER_MAX_BYTES)
         info["cover_data"] = base64.b64encode(data[:COVER_MAX_BYTES]).decode("ascii")

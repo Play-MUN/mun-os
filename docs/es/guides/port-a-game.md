@@ -69,8 +69,12 @@ inglés):
     --content ~/mygame-data --title "My Game" --id org.example.mygame --version 1.0.0
 ```
 
-La tarjeta, con los datos dentro, se queda en `.local/`. No hagas nunca
-commit de datos de juego que no tengas derecho a distribuir.
+Los datos pueden anidar carpetas hasta 64 niveles por debajo de `content/`;
+una carpeta más profunda, aunque esté vacía, se rechaza antes de copiar nada
+(`edition_too_large`), como la rechazaría la consola
+([límites](../../runtime.md#bounds-and-their-reasons), en inglés). La
+tarjeta, con los datos dentro, se queda en `.local/`. No hagas nunca commit de
+datos de juego que no tengas derecho a distribuir.
 
 ## Sus partidas
 

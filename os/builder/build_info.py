@@ -144,8 +144,8 @@ def main(argv: list) -> int:
     for recipe in recipes:
         if recipe["name"] in games:
             games[recipe["name"]]["recipe"] = recipe
-    # The start-up's sound, when the build was given one: not part of the
-    # source, so its digest says which one the image carries.
+    # The start-up's sound the image carries, the repository's or one given
+    # to the build in its place: its digest and origin say which.
     startup_file = out / "startup-sound.json"
     startup_sound = json.loads(startup_file.read_text()) if startup_file.is_file() \
         else "not in this image: built without one, the console starts with no intro"

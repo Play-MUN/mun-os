@@ -11,6 +11,10 @@ Documentation=file:///opt/mun/displayd/README.md
 ConditionPathExists=/dev/spidev12.0
 After=systemd-udevd.service
 Before=mun-shell.service mun-launchd.service
+# Stopped before D-Bus at a shutdown, so it can still ask systemd whether the
+# console is shutting down (the goodbye, control.py); it does not need D-Bus
+# otherwise, and does not pull it in.
+After=dbus.service
 
 [Service]
 Type=simple
@@ -18,9 +22,11 @@ User=mun-display
 Group=mun-display
 # The control socket in its own runtime directory, where /run/mun/display.sock
 # leads (tmpfiles.conf), the sessions' endpoints beside it, the player's
-# preferences in its state directory. The front display's own scenes are
-# still to be designed: none is installed, so no saver either; panel care
-# still dims and moves what stays, and the panel sleeps.
+# preferences and the console's language in its state directory. The
+# console's own scenes are installed in /usr/share/mun/display/scenes
+# (deploy/stage.sh); none of them is a saver, so there is none: panel care
+# still dims and moves what stays, sweeps the panel every sweep_every when
+# nothing is played, and the panel sleeps.
 ExecStart=/usr/bin/python3 -B /opt/mun/displayd/displayd.py --socket /run/mun-display/display.sock --run /run/mun-display --state /var/lib/mun/display --scenes /usr/share/mun/display/scenes --group mun-display --policy saver=
 # A device error it cannot clear ends it (status 1) with the panel dark if it
 # could be made so; it comes back dark, at most one start every two seconds.
@@ -28,13 +34,17 @@ ExecStart=/usr/bin/python3 -B /opt/mun/displayd/displayd.py --socket /run/mun-di
 Restart=on-failure
 RestartSec=2
 RestartPreventExitStatus=3
+# At a shutdown it plays the goodbye first, at most six seconds; a stop that
+# takes longer than this is cut short.
+TimeoutStopSec=10
 Environment=PYTHONUNBUFFERED=1
 RuntimeDirectory=mun-display
 RuntimeDirectoryMode=0755
 # Kept across a restart of the service: the player's Off for this boot
 # (run/off, when the state directory cannot keep it) lasts until the console
-# is turned off, as Settings say; sessions' sockets left there are removed
-# when the service starts (games.py).
+# is turned off, as Settings say; the game being played (run/game), so a
+# restart during a game keeps care's sweep away (player.py); sessions'
+# sockets left there are removed when the service starts (games.py).
 RuntimeDirectoryPreserve=yes
 StateDirectory=mun/display
 StateDirectoryMode=0750

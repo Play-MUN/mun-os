@@ -78,7 +78,8 @@ not at all, and `inspect` prints them.
 Requires Python 3.9+ and e2fsprogs (`brew install e2fsprogs`, keg-only; the
 tool finds `mke2fs`, `debugfs` and `dumpe2fs` through `brew --prefix`, no
 PATH changes).
-Images are 64 MiB ext4 by default, built with `mke2fs -d` from a temporary
+Images are ext4, as large as their content plus room for their saves unless
+`--size` gives a size ([the package format](../../docs/game-cards.md)), built with `mke2fs -d` from a temporary
 staging tree, fixed timestamps, null UUID and fixed hash seed. An image does
 not depend on who packages it: every entry belongs to user and group 0,
 every directory is 0755 and every file 0644, or 0755 when its owner may

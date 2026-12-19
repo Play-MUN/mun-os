@@ -20,7 +20,8 @@ POLICY: Dict[str, Any] = {
     "region_after": 20.0, "region_level": 8, "region_pixels": 64, "region_dim": 0.5,
     "shift_every": 30.0,
     "sample_every": 0.5,
-    "sweep_time": 1.6, "sleep_sweep": 1, "sweep_every": 0.0,
+    "sweep_time": 1.6, "sleep_sweep": 1, "sweep_every": 1800.0,
+    "welcome_for": 8.0,      # the greeting's welcome stays up this long, then the panel goes dark (player.py)
     "retries": 3, "retry_delay": 0.05,
 }
 
@@ -40,8 +41,9 @@ RANGES: Dict[str, Tuple[type, float, float]] = {
     "shift_every": (float, 0.0, 600.0),   # 0: never shift
     "sample_every": (float, 1 / FPS, 2.0),
     "sweep_time": (float, 0.1, 10.0),
-    "sleep_sweep": (int, 0, 1),
-    "sweep_every": (float, 0.0, 3600.0),  # 0: only transitions sweep
+    "sleep_sweep": (int, 0, 1),           # 1: the sweep at the idle deadline, over a picture or a dark panel
+    "sweep_every": (float, 0.0, 3600.0),  # care's sweep when nothing is played (player.py); 0: never
+    "welcome_for": (float, 5.0, 10.0),    # seconds from the welcome's first frame
     "retries": (int, 0, 10),              # 0: a device error stops the service at once
     "retry_delay": (float, 0.0, 1.0),
 }

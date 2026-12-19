@@ -28,8 +28,8 @@ import MUN.Shell
 // whatever it does. powerOff() brings the black back while the system shuts
 // down.
 //
-// The start-up's sound comes with the image, not with MUN OS's source
-// (SystemSounds reads it from a file: src/systemsounds.h). Without it there
+// The start-up's sound is a file the image carries (services/mun-shell/
+// startup.wav; SystemSounds reads it: src/systemsounds.h). Without it there
 // is no intro: the screen stays black until the system is ready, or kReady
 // after the start, and Home comes in. The intro never holds the console
 // back beyond its own 5 s.

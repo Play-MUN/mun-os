@@ -22,7 +22,7 @@
     "host": [
       "test_board_diag", "test_board_firmware_wait", "test_board_report", "test_bundle", "test_check_complete", "test_components",
       "test_deploy", "test_foundation", "test_hook_safety", "test_host", "test_lab_card_replace",
-      "test_lab_qemu_options", "test_lab_socket_dir", "test_lab_stale_pid", "test_mundev", "test_os",
+      "test_lab_qemu_options", "test_lab_socket_dir", "test_lab_stale_pid", "test_mundev", "test_os", "test_q6a_front_display",
       "test_recipes", "test_settings_page", "test_sources", "test_vm", "test_vulkan_cache", "test_windows_channel",
       "test_windows_other_account"
     ]

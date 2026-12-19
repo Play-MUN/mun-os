@@ -99,7 +99,7 @@ from policy import parse_policy
 from preferences import Preferences
 from scenes import load_scene
 
-DEVICE = "/dev/spidev12.0"  # the Q6A laboratory wiring; another board passes --device
+DEVICE = "/dev/spidev12.0"  # the Q6A's wiring (q6a-dev's front-display.dts); another board passes --device
 SCENES = "/usr/share/mun/display/scenes"
 SOCKET = "/run/mun/display.sock"
 GROUP = "mun-display"

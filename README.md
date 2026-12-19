@@ -93,7 +93,7 @@ scene while a game starts and a farewell when it ends, a goodbye
 when the console turns off, and a sweep across the panel every 30
 minutes while nothing is shown.
 Games draw their own through its API. The service starts only when the
-SPI device is present; on the Q6A you need to enable SPI 12 separately.
+SPI device is present; the Q6A image enables SPI 12 for it.
 The virtual console runs without the panel.
 
 **Still in development** are game and system updates, Universe and the

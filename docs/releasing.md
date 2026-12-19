@@ -30,7 +30,7 @@ its checks green and `make check-complete` passing locally (`make check`
 with no test skipped for a tool that is not installed). On a pull request
 the checks named `make check (ubuntu-24.04)` and `make check (macos-15)`,
 which the branch rules require, run that same recipe. It covers the host
-tools only (Git, e2fsprogs, a C compiler): the shell built with Qt, its
+tools only (Git, e2fsprogs, a C compiler, the device tree compiler): the shell built with Qt, its
 sound test and its behaviour harness are the separate `shell` check, which
 fails without its packages instead of skipping. Note the full hash of the
 resulting commit on `main`; the tag goes on it at the end.

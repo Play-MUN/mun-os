@@ -9,10 +9,13 @@ installs the service, its unit, user and group, the udev rule for the
 panel's SPI device, the link to its control socket (`deploy/`) and the
 scenes (`scenes/`, in `/usr/share/mun/display/scenes`). It starts only
 where that device is, `/dev/spidev12.0` (the Q6A's SPI 12): a virtual
-console, or a board without the panel or without SPI 12 enabled, runs as
-without the panel. None of the scenes is a saver, so the service runs with
+console, or a board without SPI 12 enabled, runs as without the panel. The
+Q6A image has that device whether the panel is wired or not, since SPI
+cannot tell: on a Q6A without the panel the service runs and what it sends
+reaches nothing. None of the scenes is a saver, so the service runs with
 none; panel care still dims, moves, sweeps and puts the panel to sleep.
-Enabling SPI 12 on the Q6A is not part of the image yet.
+The Q6A image enables SPI 12 on the 40-pin header for it
+([front-display.dts](../../os/mkosi/mkosi.profiles/q6a-dev/front-display.dts)).
 
 ## Files
 

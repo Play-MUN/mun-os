@@ -23,7 +23,14 @@ firmware starts the default at once, and a key held at power-on (the space
 bar) shows the menu. The partition must keep room for the diagnostic dump
 (/usr/lib/mun/board-diag) or the build fails.
 
-Python's standard library and mtools only, both in the builder.
+Every entry starts with the board's device tree and the front display's
+overlay applied to it (front-display.dts: SPI 12 on the 40-pin header, for
+the display's service), written beside the board's own as BOARD-front-display.dtb;
+the board's own stays as it was. The result is checked before any entry
+points to it.
+
+Python's standard library, mtools and the device tree compiler's tools
+(dtc, fdtoverlay, fdtget), all in the builder.
 """
 import os
 import re
@@ -41,6 +48,15 @@ DEFAULT_ARG = "initcall_blacklist=simpledrm_platform_driver_init"
 QUIET = ("quiet", "loglevel=3", "systemd.show_status=false", "rd.systemd.show_status=false",
          "rd.udev.log_level=3", "vt.global_cursor_default=0")
 LOUD = ("console=tty1",)
+# The front display's overlay, and what the merged tree must say (front-display.dts).
+FRONT_DISPLAY = "front-display.dts"
+FRONT_DISPLAY_BUS = "/soc@0/geniqup@ac0000/spi@a90000"
+# (node, property, fdtget type, value): the bus enabled, and on it the device spidev binds at chip select 0, at the
+# clock the panel was validated with.
+FRONT_DISPLAY_CHECKS = ((FRONT_DISPLAY_BUS, "status", "s", "okay"),
+                        (FRONT_DISPLAY_BUS + "/display@0", "compatible", "s", "rohm,dh2228fv"),
+                        (FRONT_DISPLAY_BUS + "/display@0", "reg", "u", "0"),
+                        (FRONT_DISPLAY_BUS + "/display@0", "spi-max-frequency", "u", "10000000"))
 # board-diag needs 64 MiB free plus what it writes (5 boots of up to 4 MiB).
 MIN_FREE = 96 * 1024 * 1024
 VARIANTS = (
@@ -87,6 +103,41 @@ def mtools(tool: str, image: str, *args: str) -> str:
     return result.stdout
 
 
+def tool(*args: str) -> str:
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode:
+        die(f"{' '.join(args)}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def with_devicetree(text: str, path: str) -> str:
+    """The entry `text` with its one devicetree line pointing at `path`."""
+    return re.sub(r"(?m)^devicetree \S+$", f"devicetree {path}", text, count=1)
+
+
+def front_display_source(srcdir: Path) -> Path:
+    """build.sh mounts the repository as mun under mkosi's SRCDIR, also for the post-output script."""
+    return srcdir / "mun" / "os" / "mkosi" / "mkosi.profiles" / "q6a-dev" / FRONT_DISPLAY
+
+
+def front_display_tree(esp: str, work: Path, board: str, source: Path) -> str:
+    """The board's tree `board` (a path on the boot partition) with the overlay `source` applied, written
+    beside it; its path on the boot partition. The build fails if the overlay does not apply or the merged tree
+    does not say what FRONT_DISPLAY_CHECKS say."""
+    base, overlay, merged = work / "board.dtb", work / "front-display.dtbo", work / "merged.dtb"
+    mtools("mcopy", esp, "-o", f"::{board}", str(base))
+    tool("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", str(overlay), str(source))
+    tool("fdtoverlay", "-i", str(base), "-o", str(merged), str(overlay))
+    for node, prop, kind, want in FRONT_DISPLAY_CHECKS:
+        got = tool("fdtget", "-t", kind, str(merged), node, prop).strip()
+        if got != want:
+            die(f"the merged device tree says {node} {prop} = {got!r}, not {want!r}")
+    path = board[:-len(".dtb")] + "-front-display.dtb"
+    mtools("mcopy", esp, "-o", str(merged), f"::{path}")
+    print(f"q6a-dev postoutput: {path}: the board's tree with {source.name}")
+    return path
+
+
 def main() -> None:
     image = Path(os.environ.get("OUTPUTDIR", ".")) / "mun-os.raw"
     if not image.is_file():
@@ -117,6 +168,8 @@ def main() -> None:
             if local.read_bytes()[:len(magic)] != magic:
                 die(f"{path} on the boot partition is not {what}")
             local.unlink()
+        source = front_display_source(Path(os.environ.get("SRCDIR", ".")))
+        text = with_devicetree(text, front_display_tree(esp, Path(work), devicetree[0], source))
         for order, (suffix, title, taken, added) in enumerate(VARIANTS, start=1):
             args = [a for a in options[0].split() if a not in taken] + list(added)
             lines = [line for line in text.splitlines() if not line.startswith(("title ", "options ", "sort-key "))]

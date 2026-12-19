@@ -100,7 +100,7 @@ bienvenida cuando Inicio está listo, una escena de carga mientras arranca
 un juego y una despedida cuando termina, un adiós cuando la consola se
 apaga y un barrido del panel cada 30 minutos mientras no se muestra nada. Los juegos dibujan lo
 suyo con su API. El servicio solo arranca si está presente el dispositivo
-SPI; en la Q6A hay que activar SPI 12 por separado. La consola virtual
+SPI; la imagen de la Q6A activa SPI 12 para él. La consola virtual
 funciona sin el panel.
 
 **Siguen en desarrollo** las actualizaciones de juegos y del sistema,

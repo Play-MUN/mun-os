@@ -3,8 +3,15 @@
 **Experimental.** 3MB1 is an optional 256 × 64 yellow OLED with 16 grey
 levels. The image includes [mun-displayd](../services/mun-displayd/README.md)
 and the console's own scenes. The service starts only when
-`/dev/spidev12.0` is present. The Q6A build does not enable SPI 12
-automatically.
+`/dev/spidev12.0` is present. The Q6A image enables SPI 12 on the 40-pin
+header for it: an overlay of the board's device tree, applied when the
+image is built
+([front-display.dts](../os/mkosi/mkosi.profiles/q6a-dev/front-display.dts)),
+that every boot entry starts with. It reserves pins 19, 21, 23 and 24 of
+the header for the panel, at chip select 0, which nothing else may share.
+SPI cannot tell whether a panel answers, so the device is there on every
+Q6A and says nothing about the panel: a Q6A without it boots and plays the
+same, the service runs, and what it sends reaches nothing.
 
 ## What the console shows on its own
 

@@ -6,6 +6,7 @@ mount and no root. e2fsprogs on macOS is keg-only in Homebrew; the tools are
 located explicitly rather than through PATH changes.
 """
 
+import contextlib
 import hashlib
 import os
 import re
@@ -18,7 +19,7 @@ import tempfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from . import saves as save_files
 from . import validate
@@ -34,6 +35,11 @@ MIN_SIZE_MIB = 8
 # again larger, FIT_GROWTH at a time, until that room is there: the rule is checked, not estimated.
 SAVE_COPIES = 3
 SAVES_SLACK = 1024 * 1024
+# Inodes too, not only bytes: a save needs files and directories to exist, and a content of many small files can
+# leave the bytes but no inode free. SAVES_DIRECTORIES for the save directory, the game's directory in it and the
+# directories a directory save may name (8 components, launchd's bound), and SAVE_COPIES of each file a save may
+# hold at once (one envelope, or FILES_PAYLOAD_MAX_FILES files of directory saves), and one damaged file set aside.
+SAVES_DIRECTORIES = 10
 FIT_GROWTH = 1.25
 FIT_ATTEMPTS = 8
 
@@ -85,40 +91,112 @@ def _staged_bytes(staging: Path) -> int:
     return total
 
 
-def _available_bytes(image_file: Path) -> int:
-    """Free blocks an unprivileged writer may use, times the block size (`dumpe2fs -h`)."""
-    out = subprocess.run([find_tool("dumpe2fs"), "-h", str(image_file)], capture_output=True, text=True,
-                         check=False).stdout
-    fields = dict(line.split(":", 1) for line in out.splitlines() if ":" in line)
+def saves_inodes(directory_saves: bool = False) -> int:
+    """The inodes a card keeps free for its saves (SAVES_DIRECTORIES, then SAVE_COPIES of every file a save may
+    hold at once, and one damaged file)."""
+    files = save_files.FILES_PAYLOAD_MAX_FILES if directory_saves else 1
+    return SAVES_DIRECTORIES + SAVE_COPIES * files + 1
+
+
+def _free(image_file: Path) -> Tuple[int, int]:
+    """(bytes an unprivileged writer may use, free inodes) of an image, from `dumpe2fs -h`; CardError when the
+    tool fails or does not say them all."""
+    result = subprocess.run([find_tool("dumpe2fs"), "-h", str(image_file)], capture_output=True, text=True,
+                            check=False)
+    fields = dict(line.split(":", 1) for line in result.stdout.splitlines() if ":" in line)
     try:
-        free, reserved, block = (int(fields[name].strip()) for name in
-                                 ("Free blocks", "Reserved block count", "Block size"))
+        if result.returncode != 0:
+            raise ValueError(result.returncode)
+        free, reserved, block, inodes = (int(fields[name].strip()) for name in
+                                         ("Free blocks", "Reserved block count", "Block size", "Free inodes"))
     except (KeyError, ValueError):
-        raise CardError("mke2fs_failed", "No se pudo leer el espacio libre de la imagen", out.strip()[:200])
-    return max(0, free - reserved) * block
+        raise CardError("mke2fs_failed", "No se pudo leer el espacio libre de la imagen",
+                        (result.stderr or result.stdout).strip()[:200])
+    return max(0, free - reserved) * block, inodes
+
+
+def _available_bytes(image_file: Path) -> int:
+    return _free(image_file)[0]
+
+
+@contextlib.contextmanager
+def private_workspace(destination: Path) -> Iterator[Path]:
+    """A directory of this invocation's own beside `destination`, on its file system, under a name no one else
+    holds (mkdtemp), removed whole when done. Every trial and partial image lives in it: nothing beside the
+    destination is created or removed under a name another file may have."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", suffix=".mun-card", dir=destination.parent))
+    try:
+        yield work
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def build_image(work: Path, staging: Path, size_mib: Optional[int] = None, label: str = CARD_LABEL_PREFIX,
+                saves_room_bytes: Optional[int] = None, saves_inodes_needed: Optional[int] = None
+                ) -> Tuple[Path, Dict[str, str]]:
+    """An ext4 image populated from `staging`, built in the private directory `work` (private_workspace), and
+    what create_image returns of it: `size_mib` MiB; with no size, the smallest of the sizes it tries (from the
+    content, FIT_GROWTH larger each time) that keeps `saves_room_bytes` (saves_room()) and `saves_inodes_needed`
+    inodes (saves_inodes()) free. Its digest is read back from the built file. Nothing is published."""
+    if size_mib is not None:
+        built = work / "image"
+        return built, dict(_make_image(built, staging, size_mib, label), size_mib=str(size_mib))
+    room = saves_room() if saves_room_bytes is None else saves_room_bytes
+    inodes = saves_inodes() if saves_inodes_needed is None else saves_inodes_needed
+    size = max(MIN_SIZE_MIB, -(-(_staged_bytes(staging) + room) * 9 // 8 // (1024 * 1024)))
+    for attempt in range(FIT_ATTEMPTS):
+        trial = work / f"trial-{attempt}"
+        try:
+            info = _make_image(trial, staging, size, label)
+        except CardError as error:
+            if error.code != "mke2fs_failed":
+                raise
+        else:
+            free_bytes, free_inodes = _free(trial)
+            if free_bytes >= room and free_inodes >= inodes:
+                return trial, dict(info, size_mib=str(size))
+            trial.unlink()
+        size = int(size * FIT_GROWTH) + 1
+    raise CardError("image_size", "No se encontró un tamaño de imagen con sitio para las partidas",
+                    f"probado hasta {size} MiB")
+
+
+def publish(built: Path, destination: Path, replace: bool) -> None:
+    """Make the finished image `built` (in a private_workspace beside `destination`) the destination, in one
+    operation of the file system. With `replace`, a rename over it: an earlier destination is replaced whole, or
+    left as it was. Without, a hard link, which fails if anything has taken the name since it was looked at
+    (image_exists): a second look would leave a race. A file system without hard links is refused, with --force
+    as the way. A destination that is a link or not a regular file is never written through."""
+    destination = Path(destination)
+    if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+        raise CardError("image_path", "El destino existe y no es un archivo normal", str(destination))
+    if replace:
+        os.replace(built, destination)
+        return
+    try:
+        os.link(built, destination)
+    except FileExistsError:
+        raise CardError("image_exists", f"{destination} ya existe; usa --force para sobrescribir")
+    except OSError as error:
+        raise CardError("image_path", "El sistema de archivos del destino no admite enlaces; usa --force",
+                        f"{destination}: {error.strerror or error}")
+    os.unlink(built)
 
 
 def create_image(destination: Path, staging: Path, size_mib: Optional[int] = None,
-                 label: str = CARD_LABEL_PREFIX, saves_room_bytes: Optional[int] = None) -> Dict[str, str]:
-    """Build `destination` as an ext4 image populated from `staging`, `size_mib` MiB; with no size, the
-    smallest of the sizes it tries (from the content, FIT_GROWTH larger each time) that keeps
-    `saves_room_bytes` free (saves_room() when not given). The returned "size_mib" says which."""
-    if size_mib is None:
-        room = saves_room() if saves_room_bytes is None else saves_room_bytes
-        size = max(MIN_SIZE_MIB, -(-(_staged_bytes(staging) + room) * 9 // 8 // (1024 * 1024)))
-        for _ in range(FIT_ATTEMPTS):
-            try:
-                info = _make_image(destination, staging, size, label)
-            except CardError as error:
-                if error.code != "mke2fs_failed":
-                    raise
-            else:
-                if _available_bytes(destination) >= room:
-                    return dict(info, size_mib=str(size))
-            size = int(size * FIT_GROWTH) + 1
-        raise CardError("image_size", "No se encontró un tamaño de imagen con sitio para las partidas",
-                        f"probado hasta {size} MiB")
-    return dict(_make_image(destination, staging, size_mib, label), size_mib=str(size_mib))
+                 label: str = CARD_LABEL_PREFIX, saves_room_bytes: Optional[int] = None,
+                 saves_inodes_needed: Optional[int] = None, replace: bool = True) -> Dict[str, str]:
+    """build_image in a private_workspace, then publish it as `destination` (`replace`: over an earlier one;
+    without, never over a file that is there). Every fallible step comes before the image is published, so a
+    failure leaves an earlier `destination` and whatever lies beside it as they were. The returned "size_mib"
+    says which size it got."""
+    destination = Path(destination)
+    with private_workspace(destination) as work:
+        built, info = build_image(work, staging, size_mib, label, saves_room_bytes, saves_inodes_needed)
+        publish(built, destination, replace)
+    return info
 
 
 def _make_image(destination: Path, staging: Path, size_mib: int, label: str) -> Dict[str, str]:
@@ -154,7 +232,11 @@ def _make_image(destination: Path, staging: Path, size_mib: int, label: str) -> 
         partial.unlink()
         raise
     partial.replace(destination)
-    return {"tool": mke2fs, "version": tool_version(mke2fs), "sha256": sha256_file(destination)}
+    try:
+        digest = sha256_file(destination)
+    except OSError as error:
+        raise CardError("image_path", "No se pudo leer la imagen creada", f"{destination}: {error.strerror or error}")
+    return {"tool": mke2fs, "version": tool_version(mke2fs), "sha256": digest}
 
 
 FIXED_EPOCH = 1700000000

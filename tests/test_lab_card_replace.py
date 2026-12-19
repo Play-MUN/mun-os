@@ -90,7 +90,7 @@ class CardToolTests(Fixture):
     def test_a_guest_cannot_attach_a_card_while_it_is_replaced(self):
         self.assertEqual(self.create("collect")[0], 0)
         refused = []
-        real = image.create_image
+        real = image.build_image   # what the command runs while it holds the reservation
 
         def attach_meanwhile(*args, **kwargs):
             # The reservation's pid is this test's own process, standing in
@@ -102,7 +102,7 @@ class CardToolTests(Fixture):
                     vm.registry_claim("collect")
                 refused.append(str(ctx.exception))
             return real(*args, **kwargs)
-        with patch.object(image, "create_image", attach_meanwhile):
+        with patch.object(image, "build_image", attach_meanwhile):
             self.assertEqual(self.create("collect", "--force")[0], 0)
         self.assertEqual(len(refused), 1)
         self.assertIn("being replaced", refused[0])

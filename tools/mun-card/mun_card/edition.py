@@ -197,7 +197,12 @@ def of_mount(mount: Path, manifest_name: str, root: str, entry: Optional[str], c
 
 # ---------------------------------------------------------- an unmounted image
 
-_LS = re.compile(r"^\s*(\d+)\s+(\d+)\s+\((\d+)\)\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+\S+\s+(.*)$")
+# A line of `debugfs ls -l`: inode, mode, (type), uid, gid, size, date, time, then one space and the name as it is,
+# spaces at its start included.
+_LS = re.compile(r"^\s*(\d+)\s+(\d+)\s+\((\d+)\)\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+\S+ (.*)$")
+# debugfs's own line on stderr, at every run; anything else there is what went wrong (with status 0 for a path it
+# does not find).
+_BANNER = re.compile(r"^debugfs \d+\.\d+")
 _LINK = re.compile(r'Fast link dest: "(.*)"\s*$', re.M)
 
 
@@ -205,13 +210,18 @@ def of_image(image: Path, debugfs: str, manifest_name: str, root: str, entry: Op
              cover: Optional[str]) -> str:
     """The edition of an image file, read without mounting it (the host tool)."""
     def run(request: str) -> subprocess.CompletedProcess:
-        return subprocess.run([debugfs, "-R", request, str(image)], capture_output=True, check=False)  # nosec B603
+        result = subprocess.run([debugfs, "-R", request, str(image)], capture_output=True, check=False)  # nosec B603
+        said = [line for line in result.stderr.decode("utf-8", "replace").splitlines()
+                if line.strip() and not _BANNER.match(line)]
+        if result.returncode != 0 or said:
+            raise _unreadable("; ".join(said) or f"debugfs: {result.returncode}")
+        return result
 
-    def chunks(path: str) -> Iterator[bytes]:
-        result = run(f'cat "/{path}"')
-        if result.returncode != 0:
-            raise _unreadable(result.stderr.decode("utf-8", "replace").strip())
-        yield result.stdout
+    def chunks(path: str, size: Optional[int] = None) -> Iterator[bytes]:
+        data = run(f'cat "/{path}"').stdout
+        if size is not None and len(data) != size:
+            raise _unreadable(f"{path}: {len(data)} de {size} bytes")
+        yield data
 
     def walk() -> Iterator[tuple]:
         yield (root, "dir", False, 0, None, None)
@@ -219,8 +229,6 @@ def of_image(image: Path, debugfs: str, manifest_name: str, root: str, entry: Op
         while pending:
             base = pending.pop()
             result = run(f'ls -l "/{base}"')
-            if result.returncode != 0:
-                raise _unreadable(result.stderr.decode("utf-8", "replace").strip())
             for line in result.stdout.decode("utf-8", "surrogateescape").splitlines():
                 match = _LS.match(line)
                 if not match:
@@ -230,7 +238,8 @@ def of_image(image: Path, debugfs: str, manifest_name: str, root: str, entry: Op
                     continue
                 # What debugfs's listing and its quoted requests cannot carry
                 # exactly: said, never guessed. The console reads any name.
-                if name != name.strip() or '"' in name or any(ord(c) < 32 for c in name):
+                # A name it escapes (a byte it does not print as it is, "\\xc3") or a backslash it may stand for.
+                if name != name.strip() or '"' in name or "\\" in name or any(ord(c) < 32 for c in name):
                     raise _unreadable(f"{base}/{name!r}: la herramienta no puede leer este nombre sin montar la imagen")
                 path = f"{base}/{name}"
                 kind = mode & 0o170000
@@ -238,7 +247,7 @@ def of_image(image: Path, debugfs: str, manifest_name: str, root: str, entry: Op
                     pending.append(path)
                     yield (path, "dir", False, 0, None, None)
                 elif kind == 0o100000:
-                    yield (path, "file", bool(mode & 0o111), size, lambda path=path: chunks(path), None)
+                    yield (path, "file", bool(mode & 0o111), size, lambda path=path, size=size: chunks(path, size), None)
                 elif kind == 0o120000:
                     text = run(f'stat "/{path}"').stdout.decode("utf-8", "surrogateescape")
                     target = _LINK.search(text)

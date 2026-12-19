@@ -73,7 +73,10 @@ PATH` (relative to the game's `HOME`), one `--saves-unit PATTERN:CHECK` per
 file name pattern that is a complete save by itself (`zlib-xml`, `zlib`,
 `xml` or `any`; the check is never implied), and `--saves-max-bytes BYTES`
 (1 KiB to 8 MiB for the sum of the files). The four fields go together or
-not at all, and `inspect` prints them.
+not at all, and `inspect` prints them. The three options go together too:
+`create` refuses a group left incomplete, or a value the console would
+refuse, before it makes the image, so such a declaration never becomes a
+package nor replaces one, with or without `--force`.
 
 Requires Python 3.9+ and e2fsprogs (`brew install e2fsprogs`, keg-only; the
 tool finds `mke2fs`, `debugfs` and `dumpe2fs` through `brew --prefix`, no

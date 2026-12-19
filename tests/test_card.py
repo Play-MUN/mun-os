@@ -13,6 +13,7 @@ import unittest
 import unittest.mock
 import zlib
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
@@ -706,7 +707,7 @@ class TemplateEditTests(unittest.TestCase):
 
 
 class ImageTests(unittest.TestCase):
-    def build(self, variant: str, size: int = 8) -> Path:
+    def build(self, variant: str, size: Optional[int] = 8) -> Path:
         tmp = Path(tempfile.mkdtemp(prefix="cardimg-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         staging = tmp / "stage"
@@ -736,14 +737,29 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(len(lines), 5); self.assertTrue(all(len(l.split("  ")[0]) == 64 for l in lines))
 
     def test_full_variant_leaves_no_free_block_and_still_validates(self):
+        for size in (64, None):
+            with self.subTest(size=size):
+                img = self.build("full", size=size)
+                self.assertGreater(image.fill_to_capacity(img), 0, "mke2fs leaves a margin; debugfs takes it")
+                dumpe2fs = image.find_tool("dumpe2fs")
+                text = subprocess.run([dumpe2fs, "-h", str(img)], capture_output=True, text=True).stdout
+                free = next(int(l.split(":")[1]) for l in text.splitlines() if l.startswith("Free blocks:"))
+                self.assertEqual(free, 0, "a save of any size must hit ENOSPC on this card, the fitted one too")
+                info = validate_card(DebugfsSource(img, image.find_tool("debugfs")))
+                self.assertEqual(info.kind, "test")
+
+    def test_full_variant_that_could_not_fill_the_image_says_so(self):
         img = self.build("full", size=64)
-        self.assertGreater(image.fill_to_capacity(img), 0, "mke2fs leaves a margin; debugfs takes it")
-        dumpe2fs = image.find_tool("dumpe2fs")
-        text = subprocess.run([dumpe2fs, "-h", str(img)], capture_output=True, text=True).stdout
-        free = next(int(l.split(":")[1]) for l in text.splitlines() if l.startswith("Free blocks:"))
-        self.assertEqual(free, 0, "a save of any size must hit ENOSPC on this card")
-        info = validate_card(DebugfsSource(img, image.find_tool("debugfs")))
-        self.assertEqual(info.kind, "test")
+        # A debugfs that allocates nothing and still exits 0, as debugfs does when it cannot allocate.
+        idle = img.parent / "debugfs"
+        idle.write_text("#!/bin/sh\nexit 0\n")
+        idle.chmod(0o755)
+        real = image.find_tool
+        with unittest.mock.patch.object(image, "find_tool", lambda name: str(idle) if name == "debugfs" else real(name)):
+            with self.assertRaises(CardError) as caught:
+                image.fill_to_capacity(img)
+        self.assertEqual(caught.exception.code, "image_size")
+        self.assertIn("bloques libres", caught.exception.detail)
 
     def test_valid_image_is_clean_ext4_and_inspects_unchanged(self):
         dest = self.build("valid")

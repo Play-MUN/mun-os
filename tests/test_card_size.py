@@ -98,6 +98,35 @@ class FittedSize(unittest.TestCase):
             with self.assertRaises(image.CardError):
                 image._free(self.tmp / "whatever.img")
 
+    def test_a_failure_a_larger_size_cannot_mend_is_said_as_it_is(self):
+        tried = []
+
+        def failing(destination, staging, size, label):
+            tried.append(size)
+            raise image.CardError("mke2fs_failed", "mke2fs no pudo crear la imagen", "Input/output error")
+        with unittest.mock.patch.object(image, "_make_image", failing):
+            with self.assertRaises(image.CardError) as caught:
+                image.create_image(self.tmp / "io.img", self.staged(0))
+        self.assertEqual(len(tried), 1, "not retried at larger sizes")
+        self.assertEqual((caught.exception.code, caught.exception.detail), ("mke2fs_failed", "Input/output error"))
+
+    def test_running_out_of_room_at_every_size_names_the_last_size_tried_and_why(self):
+        tried = []
+        full = "Could not allocate block in ext2 filesystem while populating file system"
+
+        def failing(destination, staging, size, label):
+            tried.append(size)
+            raise image.CardError("mke2fs_failed", "mke2fs no pudo crear la imagen", full)
+        with unittest.mock.patch.object(image, "_make_image", failing):
+            with self.assertRaises(image.CardError) as caught:
+                image.create_image(self.tmp / "room.img", self.staged(0))
+        self.assertEqual(len(tried), image.FIT_ATTEMPTS)
+        # Each size FIT_GROWTH larger than the one before it.
+        self.assertEqual(tried[1:], [int(size * image.FIT_GROWTH) + 1 for size in tried[:-1]])
+        self.assertEqual(caught.exception.code, "image_size")
+        self.assertIn(f"probado hasta {tried[-1]} MiB", caught.exception.detail)
+        self.assertIn(full, caught.exception.detail)
+
     def test_a_given_size_is_kept(self):
         staging = self.staged(0)
         info = image.create_image(self.tmp / "given.img", staging, 32)

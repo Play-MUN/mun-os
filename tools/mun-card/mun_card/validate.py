@@ -276,6 +276,12 @@ def save_format(info) -> str:
     return SAVE_FORMATS.get(naming or "earlier", SAVE_FORMATS["earlier"])
 
 
+def directory_saves(saves: Dict[str, Any], kind: str = "game"):
+    """A [saves] table's directory saves as the console reads them (docs/saves.md), for a tool about to write one:
+    (directory, units, checks, max_bytes), or CardError with the reason the console would give."""
+    return _directory_saves(saves, kind)
+
+
 def _directory_saves(saves: Dict[str, Any], kind: str):
     """[saves] directory/units/checks/max_bytes, all or nothing (docs/saves.md)."""
     keys = ("directory", "units", "checks", "max_bytes")

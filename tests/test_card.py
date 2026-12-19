@@ -20,7 +20,9 @@ sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
 from mun_card import ext4, image, minitoml  # noqa: E402
 from mun_card.errors import CardError, ERROR_CODES  # noqa: E402
 from mun_card.source import DebugfsSource, DirectorySource  # noqa: E402
-from mun_card.validate import MANIFEST_NAMES, validate_card  # noqa: E402
+from mun_card.validate import MANIFEST_NAMES, MAX_SAVE_DIRECTORY_SEGMENTS, validate_card  # noqa: E402
+sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
+import save_units  # noqa: E402
 
 # The manifest a new card carries (docs/game-cards.md); the earlier name is tested apart.
 MANIFEST = MANIFEST_NAMES["mun"]
@@ -518,6 +520,24 @@ class DirectorySavesManifestTests(unittest.TestCase):
                     self.edit(staging, old, new)
                     with self.assertRaises(CardError):
                         validate_card(DirectorySource(staging))
+
+    def test_a_save_directory_the_launcher_would_refuse_is_refused_here(self):
+        # Eight folders are what the launcher takes (save_units.SAVE_DIRECTORY_SEGMENTS); a ninth would pass this
+        # validator and be refused at launch as not runnable.
+        for depth, accepted in ((8, True), (9, False)):
+            with self.subTest(depth=depth):
+                staging = self.staged()
+                self.edit(staging, 'directory = ".Sample/save"', 'directory = "%s"' % "/".join("abcdefghi"[:depth]))
+                if accepted:
+                    self.assertEqual(validate_card(DirectorySource(staging)).saves_directory.count("/"), depth - 1)
+                    self.assertIsNotNone(save_units.directory_saves_spec({
+                        "saves_directory": "/".join("abcdefghi"[:depth]), "saves_units": ["*.sav"],
+                        "saves_checks": ["zlib"], "saves_max_bytes": 1024}))
+                else:
+                    with self.assertRaises(CardError) as ctx:
+                        validate_card(DirectorySource(staging))
+                    self.assertEqual(ctx.exception.code, "path_unsafe")
+        self.assertEqual(MAX_SAVE_DIRECTORY_SEGMENTS, save_units.SAVE_DIRECTORY_SEGMENTS, "one rule, both sides")
 
     def test_all_or_nothing(self):
         staging = self.staged()

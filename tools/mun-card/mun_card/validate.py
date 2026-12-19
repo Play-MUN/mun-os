@@ -106,6 +106,9 @@ _UNIT_PATTERN = re.compile(r"[A-Za-z0-9._*-]{1,64}")
 SAVE_CHECKS = ("zlib-xml", "zlib", "xml", "any")
 DIRECTORY_SAVES_MAX_BYTES = 8 * 1024 * 1024
 MAX_SAVE_UNITS = 8
+# The folders in saves.directory, at most: what the launcher takes (services/mun-launchd/save_units.py), so a
+# package this validator accepts is never refused at launch for it.
+MAX_SAVE_DIRECTORY_SEGMENTS = 8
 
 
 @dataclass
@@ -290,6 +293,8 @@ def _directory_saves(saves: Dict[str, Any], kind: str):
     if not directory or len(directory) > 255 or directory.startswith("/") or any(
             part in ("", ".", "..") or not _HOME_SEGMENT.fullmatch(part) for part in parts):
         raise CardError("path_unsafe", "saves.directory debe ser una ruta relativa al directorio del juego", directory)
+    if len(parts) > MAX_SAVE_DIRECTORY_SEGMENTS:
+        raise CardError("path_unsafe", f"saves.directory tiene más de {MAX_SAVE_DIRECTORY_SEGMENTS} carpetas", directory)
     units = saves["units"]
     checks = saves["checks"]
     if not isinstance(units, list) or not units or len(units) > MAX_SAVE_UNITS \

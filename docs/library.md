@@ -229,9 +229,10 @@ many games it has, not that a slot is empty.
 - No catalogue is shipped, so every package is `local`.
 - The library does not yet support apps as a separate type, deleting
   a game or save, or moving saves.
-- The host tool reads an image without mounting it and cannot read
-  exactly a name that begins or ends with a space or holds a quote or a
-  control character: it says so instead of computing an edition. The
-  console, which mounts, reads any name.
+- The host tool reads an image without mounting it, through debugfs: it
+  reads every name byte for byte and gets the edition the console gets.
+  When debugfs's answer is not whole (a line that is not an entry, a file
+  shorter than listed), it refuses the image (`source_unreadable`) rather
+  than compute an edition from part of it.
 - *Reset console* does not know the library or the save store: it deletes
   neither, and still refuses while a medium is in the reader.

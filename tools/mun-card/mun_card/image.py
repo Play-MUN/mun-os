@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
+from . import edition
 from . import saves as save_files
 from . import validate
 from .errors import CardError
@@ -426,6 +427,8 @@ def copy_content_tree(source: Path, content: Path) -> int:
     the number of files copied. Lab packaging, not a card feature."""
     if not source.is_dir():
         raise CardError("content_dir_missing", "El directorio de contenido no existe", str(source))
+    # What the console would refuse to read is refused before a file is copied: too deep, too many entries.
+    edition.check_tree(source, ".", named="content")
     count = 0
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)

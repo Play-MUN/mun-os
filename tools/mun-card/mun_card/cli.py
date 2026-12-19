@@ -145,6 +145,10 @@ def cmd_create(args: argparse.Namespace) -> int:
         image.stage_card(staging, spec, game, art, saves)
         if args.shape:
             _stage_shape(staging, Path(args.shape), args.shape_partial)
+        if args.variant == "game-gl":
+            # The content as it will be on the card, the game's executable in it, held to the bounds the console
+            # reads an edition within: an image it would refuse is never made.
+            edition.check_tree(staging, "content")
         if args.menu or args.front_display:
             # The game's menu and its front display are read by the validator: one it refuses is said here, before
             # an image is written, not when the console reads the card.

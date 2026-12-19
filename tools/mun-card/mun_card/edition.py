@@ -40,9 +40,13 @@ from typing import Callable, Generator, Iterator, Optional, Tuple
 from .errors import CardError
 
 FORMAT = "mun-edition/1"
-# A card is untrusted input: the walk is bounded in entries; its bytes are
-# bounded by the medium.
+# A card is untrusted input. The walk is bounded in entries, in directory levels below content.root (the root is
+# level 0: a directory at level 64 may hold files, a directory at level 65 is refused, even empty) and in the bytes
+# of the paths it keeps to sort them (65,536 paths of 256 bytes each); its bytes are bounded by the medium. Every
+# reader of a card holds it to the same bounds (of_mount, of_image, check_tree), so what one refuses, all refuse.
 MAX_ENTRIES = 65536
+MAX_DEPTH = 64
+MAX_PATH_BYTES = 16 * 1024 * 1024
 CHUNK = 256 * 1024
 
 Entry = Tuple[str, str, bool, int, Callable[[], Iterator[bytes]], Optional[bytes]]
@@ -50,6 +54,28 @@ Entry = Tuple[str, str, bool, int, Callable[[], Iterator[bytes]], Optional[bytes
 
 def _unreadable(detail: str) -> CardError:
     return CardError("source_unreadable", "No se pudo leer la tarjeta", detail)
+
+
+def _too_large(message: str, detail: str) -> CardError:
+    return CardError("edition_too_large", message, detail)
+
+
+def _too_deep(path: str) -> CardError:
+    return _too_large(f"El contenido tiene más de {MAX_DEPTH} niveles de carpetas", path[:240])
+
+
+def _bounded(entries: Iterator[tuple], check: Callable[[], None]) -> Iterator[tuple]:
+    """`entries` held to MAX_ENTRIES and MAX_PATH_BYTES (their paths' bytes together), `check` called before each.
+    The walks hold MAX_DEPTH themselves, where a directory is met."""
+    total = 0
+    for count, entry in enumerate(entries):
+        if count >= MAX_ENTRIES:
+            raise _too_large("El contenido tiene demasiadas entradas", f"más de {MAX_ENTRIES}")
+        check()
+        total += len(entry[0].encode("utf-8", "surrogateescape"))
+        if total > MAX_PATH_BYTES:
+            raise _too_large("Las rutas del contenido son demasiado largas en conjunto", f"más de {MAX_PATH_BYTES} bytes")
+        yield entry
 
 
 def _digest(chunks: Iterator[bytes], check: Callable[[], None]) -> str:
@@ -68,25 +94,21 @@ def _compose(manifest: bytes, root: str, named: "list[tuple[str, Optional[str]]]
              read: Callable[[str], Iterator[bytes]], check: Callable[[], None]) -> str:
     """`entries`: (path, kind, executable, size, chunks, link target) for
     everything under `root`, `root` itself included, in any order."""
-    lines = []      # (the path's bytes, its line)
-    for count, (path, kind, executable, size, chunks, target) in enumerate(entries):
-        if count >= MAX_ENTRIES:
-            raise CardError("edition_too_large", "El contenido tiene demasiadas entradas", f"más de {MAX_ENTRIES}")
-        check()
+    # Each entry is kept as its path's bytes and what its line holds before and after the path, the line put
+    # together only when it is hashed: the path is kept once, not twice.
+    lines = []      # (the path's bytes, the line's head, the line's tail)
+    for path, kind, executable, size, chunks, target in _bounded(entries, check):
         raw = path.encode("utf-8", "surrogateescape")
-        # The path with its length before it: a name may hold spaces and
-        # line ends, and no name can then be read as another line's fields.
-        name = str(len(raw)).encode() + b":" + raw
         if kind == "dir":
-            line = b"d " + name
+            head, tail = b"d ", b""
         elif kind == "file":
-            line = b"f " + name + (b" x " if executable else b" - ") + str(size).encode() \
+            head, tail = b"f ", (b" x " if executable else b" - ") + str(size).encode() \
                 + b" " + _digest(chunks(), check).encode()
         elif kind == "symlink":
-            line = b"l " + name + b" " + hashlib.sha256(target or b"").hexdigest().encode()
+            head, tail = b"l ", b" " + hashlib.sha256(target or b"").hexdigest().encode()
         else:
-            line = b"o " + name
-        lines.append((raw, line))
+            head, tail = b"o ", b""
+        lines.append((raw, head, tail))
     # Sorted on the whole path, as bytes: the order in which a reader meets
     # the entries (a directory's own order, a sorted listing) never shows.
     # Sorting on a part of it, up to a first space, left names that differ
@@ -97,8 +119,10 @@ def _compose(manifest: bytes, root: str, named: "list[tuple[str, Optional[str]]]
     out = hashlib.sha256()
     out.update(FORMAT.encode() + b"\n")
     out.update(b"manifest " + hashlib.sha256(manifest).hexdigest().encode() + b"\n")
-    for _, line in lines:
-        out.update(line + b"\n")
+    for raw, head, tail in lines:
+        # The path with its length before it: a name may hold spaces and
+        # line ends, and no name can then be read as another line's fields.
+        out.update(head + str(len(raw)).encode() + b":" + raw + tail + b"\n")
     # What the manifest names outside the content: `named` is ("entry", path)
     # then ("cover", path), in that order.
     for label, path in named:
@@ -139,6 +163,67 @@ def _file_chunks(dir_fd: int, name: str) -> Iterator[bytes]:
         os.close(fd)
 
 
+def _walk_mount(top: int, root: str, named: Optional[str] = None) -> Generator[tuple, None, None]:
+    """The entries under `root` beneath the directory `top`, `root` itself first, for _compose; their paths begin
+    with `named` instead when it is given (a tree about to be copied in as `named`).
+
+    Depth first, holding open only the directories on the way down from `root`: each is opened from its parent,
+    following no link, listed once and closed when its last child is done. That is one opening per directory and
+    at most MAX_DEPTH + 1 directories open, whatever the shape of the tree: a walk that reopened each directory
+    from the top cost the square of its depth, and one that held every directory it had found open ran out of
+    descriptors on a wide tree. A listing stops at MAX_ENTRIES names, before a directory of more is kept whole.
+    A file is read while its directory is open: _compose reads it as it is met.
+    """
+    listed = 0
+
+    def listing(fd: int) -> list:
+        nonlocal listed
+        names = []
+        with os.scandir(fd) as found:
+            for item in found:
+                listed += 1
+                if listed >= MAX_ENTRIES:
+                    raise _too_large("El contenido tiene demasiadas entradas", f"más de {MAX_ENTRIES}")
+                names.append(item.name)
+        names.sort(reverse=True)    # taken from the end: in order
+        return names
+
+    name = root if named is None else named
+    yield (name, "dir", False, 0, None, None)
+    path_of: "list[tuple[int, str, list]]" = []     # the open directories, `root` first: (fd, path, names left)
+    try:
+        fd = _open_beneath(top, root, os.O_RDONLY | os.O_DIRECTORY)
+        path_of.append((fd, name, []))
+        path_of[-1] = (fd, name, listing(fd))
+        while path_of:
+            fd, base, names = path_of[-1]
+            if not names:
+                path_of.pop()
+                os.close(fd)
+                continue
+            name = names.pop()
+            info = os.lstat(name, dir_fd=fd)
+            path = f"{base}/{name}"
+            if stat.S_ISDIR(info.st_mode):
+                # Its level is the number of directories open above it, `root` being level 0.
+                if len(path_of) > MAX_DEPTH:
+                    raise _too_deep(path)
+                yield (path, "dir", False, 0, None, None)
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                path_of.append((child, path, []))
+                path_of[-1] = (child, path, listing(child))
+            elif stat.S_ISREG(info.st_mode):
+                yield (path, "file", bool(info.st_mode & 0o111), info.st_size,
+                       lambda fd=fd, name=name: _file_chunks(fd, name), None)
+            elif stat.S_ISLNK(info.st_mode):
+                yield (path, "symlink", False, 0, None, os.fsencode(os.readlink(name, dir_fd=fd)))
+            else:
+                yield (path, "other", False, 0, None, None)
+    finally:
+        for fd, _, _ in path_of:
+            os.close(fd)
+
+
 def of_mount(mount: Path, manifest_name: str, root: str, entry: Optional[str], cover: Optional[str],
              check: Callable[[], None] = lambda: None) -> str:
     """The edition of a card mounted at `mount`. `root`, `entry` and `cover`
@@ -153,34 +238,6 @@ def of_mount(mount: Path, manifest_name: str, root: str, entry: Optional[str], c
         with os.fdopen(_open_beneath(top, manifest_name, os.O_RDONLY), "rb") as handle:
             manifest = handle.read()
 
-        def walk() -> Generator[tuple, None, None]:
-            # One directory open at a time, whatever the tree holds: a directory found is opened when its turn
-            # comes, beneath the mount and following no link, and closed once listed. Holding every one until
-            # the walk ended failed on a content of more directories than the process may open (the card
-            # service's limit is the default 1,024). _compose reads each file as it is met, while its directory
-            # is still open.
-            yield (root, "dir", False, 0, None, None)
-            pending = [root]
-            while pending:
-                base = pending.pop()
-                fd = _open_beneath(top, base, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    for name in sorted(os.listdir(fd)):
-                        info = os.lstat(name, dir_fd=fd)
-                        path = f"{base}/{name}"
-                        if stat.S_ISDIR(info.st_mode):
-                            pending.append(path)
-                            yield (path, "dir", False, 0, None, None)
-                        elif stat.S_ISREG(info.st_mode):
-                            yield (path, "file", bool(info.st_mode & 0o111), info.st_size,
-                                   lambda fd=fd, name=name: _file_chunks(fd, name), None)
-                        elif stat.S_ISLNK(info.st_mode):
-                            yield (path, "symlink", False, 0, None, os.fsencode(os.readlink(name, dir_fd=fd)))
-                        else:
-                            yield (path, "other", False, 0, None, None)
-                finally:
-                    os.close(fd)
-
         def read_named(path: str) -> Iterator[bytes]:
             directory, _, name = path.rpartition("/")
             fd = _open_beneath(top, directory, os.O_RDONLY | os.O_DIRECTORY) if directory else os.dup(top)
@@ -189,30 +246,76 @@ def of_mount(mount: Path, manifest_name: str, root: str, entry: Optional[str], c
             finally:
                 os.close(fd)
 
-        entries = walk()
+        entries = _walk_mount(top, root)
         return _compose(manifest, root, [("entry", entry), ("cover", cover)], entries, read_named, check)
     except OSError as exc:
         raise _unreadable(str(exc))
     finally:
         if entries is not None:
-            entries.close()   # a walk stopped early (a card that left, too many entries) closes its directory
+            entries.close()   # a walk stopped early (a card that left, a bound passed) closes its directories
+        os.close(top)
+
+
+def check_tree(mount: Path, root: str, check: Callable[[], None] = lambda: None, named: Optional[str] = None) -> None:
+    """Hold the content under `root` of a mounted card, or of a tree about to become one, to the bounds every
+    edition is read within (MAX_ENTRIES, MAX_DEPTH, MAX_PATH_BYTES), without reading its files: edition_too_large
+    when an edition of it would be refused. For a card that plays before its edition is read (a whole medium),
+    and for the tool, before it copies a tree in (as `named`) and before it makes an image the console would
+    refuse."""
+    try:
+        top = os.open(mount, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError as exc:
+        raise _unreadable(str(exc))
+    entries = _walk_mount(top, root, named)
+    try:
+        for _ in _bounded(entries, check):
+            pass
+    except OSError as exc:
+        raise _unreadable(str(exc))
+    finally:
+        entries.close()
         os.close(top)
 
 
 # ---------------------------------------------------------- an unmounted image
 
-# A line of `debugfs ls -l`: inode, mode, (type), uid, gid, size, date, time, then one space and the name as it is,
-# spaces at its start included.
+# A line of `debugfs ls -l`: inode, mode, (type), uid, gid, size, date, time, then one space and the name.
+# debugfs prints a name's printable ASCII as it is and every other byte, the backslash among them, as \xNN
+# (debugfs/ls.c, print_filename), so a listing is ASCII and a name, spaces at its ends included, reads back byte
+# for byte (_listed_name).
 _LS = re.compile(r"^\s*(\d+)\s+(\d+)\s+\((\d+)\)\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+\S+ (.*)$")
+_ESCAPED = re.compile(r"\\x([0-9a-fA-F]{2})")
 # debugfs's own line on stderr, at every run; anything else there is what went wrong (with status 0 for a path it
 # does not find).
 _BANNER = re.compile(r"^debugfs \d+\.\d+")
-_LINK = re.compile(r'Fast link dest: "(.*)"\s*$', re.M)
+_FAST_LINK = b'Fast link dest: "'
+
+
+def _listed_name(text: str) -> Optional[bytes]:
+    """A name as debugfs's listing prints it, back to its bytes; None for text debugfs would not have printed
+    (a byte outside printable ASCII, a backslash that begins no \\xNN)."""
+    parts = _ESCAPED.split(text)
+    out = bytearray()
+    for index, part in enumerate(parts):
+        if index % 2:
+            out.append(int(part, 16))
+        elif "\\" in part or not all(32 <= ord(c) < 127 for c in part):
+            return None
+        else:
+            out += part.encode("ascii")
+    return bytes(out)
 
 
 def of_image(image: Path, debugfs: str, manifest_name: str, root: str, entry: Optional[str],
              cover: Optional[str]) -> str:
-    """The edition of an image file, read without mounting it (the host tool)."""
+    """The edition of an image file, read without mounting it (the host tool): of_mount's for the same image.
+
+    Below `root`, every entry is reached by its inode (debugfs's <N>), so no name is ever written into a request,
+    and names are read from the listing byte for byte. What debugfs says is taken whole or not at all: a listing
+    line that is not an entry, a listing without its "." and "..", a name it would not have printed, a file of
+    another size than listed or a link whose target is not as long as the link is an incomplete read, and is
+    refused (source_unreadable), never turned into the edition of what was read. `root`, the manifest and the
+    entry and cover named outside `root` are paths the validator has already held to plain names."""
     def run(request: str) -> subprocess.CompletedProcess:
         result = subprocess.run([debugfs, "-R", request, str(image)], capture_output=True, check=False)  # nosec B603
         said = [line for line in result.stderr.decode("utf-8", "replace").splitlines()
@@ -221,45 +324,67 @@ def of_image(image: Path, debugfs: str, manifest_name: str, root: str, entry: Op
             raise _unreadable("; ".join(said) or f"debugfs: {result.returncode}")
         return result
 
-    def chunks(path: str, size: Optional[int] = None) -> Iterator[bytes]:
-        data = run(f'cat "/{path}"').stdout
+    def cat(where: str, size: Optional[int], what: str) -> bytes:
+        data = run(f"cat {where}").stdout
         if size is not None and len(data) != size:
-            raise _unreadable(f"{path}: {len(data)} de {size} bytes")
-        yield data
+            raise _unreadable(f"{what}: {len(data)} de {size} bytes")
+        return data
+
+    def named(path: str) -> Iterator[bytes]:
+        yield cat(f'"/{path}"', None, path)
+
+    def listing(where: str, base: str) -> "list[tuple[int, int, int, bytes]]":
+        try:
+            text = run(f"ls -l {where}").stdout.decode("ascii")
+        except UnicodeDecodeError:
+            raise _unreadable(f"{base}: el listado de debugfs no es el que escribe")
+        rows, dots = [], set()
+        for line in text.split("\n"):
+            if not line:
+                continue
+            match = _LS.match(line)
+            name = _listed_name(match.group(7)) if match else None
+            if match is None or name is None:
+                raise _unreadable(f"{base}: una línea del listado no es una entrada: {line[:80]!r}")
+            if name in (b".", b".."):
+                dots.add(name)
+                continue
+            rows.append((int(match.group(1)), int(match.group(2), 8), int(match.group(6)), name))
+        if dots != {b".", b".."}:
+            raise _unreadable(f"{base}: el listado está incompleto")
+        return rows
+
+    def link_target(inode: int, size: int, path: str) -> bytes:
+        text = run(f"stat <{inode}>").stdout
+        at = text.find(_FAST_LINK)
+        if at < 0:
+            return cat(f"<{inode}>", size, path)     # a target too long for the inode is kept in a block
+        start = at + len(_FAST_LINK)
+        # The target is printed as it is, quotes and line ends included: it is cut by the link's own length.
+        if text[start + size:start + size + 1] != b'"':
+            raise _unreadable(f"{path}: no se pudo leer el destino del enlace")
+        return text[start:start + size]
 
     def walk() -> Iterator[tuple]:
         yield (root, "dir", False, 0, None, None)
-        pending = [root]
+        pending = [(f'"/{root}"', root, 0)]     # (debugfs's way to the directory, its path, its level)
         while pending:
-            base = pending.pop()
-            result = run(f'ls -l "/{base}"')
-            for line in result.stdout.decode("utf-8", "surrogateescape").splitlines():
-                match = _LS.match(line)
-                if not match:
-                    continue
-                mode, size, name = int(match.group(2), 8), int(match.group(6)), match.group(7)
-                if name in (".", ".."):
-                    continue
-                # What debugfs's listing and its quoted requests cannot carry
-                # exactly: said, never guessed. The console reads any name.
-                # A name it escapes (a byte it does not print as it is, "\\xc3") or a backslash it may stand for.
-                if name != name.strip() or '"' in name or "\\" in name or any(ord(c) < 32 for c in name):
-                    raise _unreadable(f"{base}/{name!r}: la herramienta no puede leer este nombre sin montar la imagen")
-                path = f"{base}/{name}"
+            where, base, level = pending.pop()
+            for inode, mode, size, name in listing(where, base):
+                path = f"{base}/{name.decode('utf-8', 'surrogateescape')}"
                 kind = mode & 0o170000
                 if kind == 0o040000:
-                    pending.append(path)
+                    if level >= MAX_DEPTH:
+                        raise _too_deep(path)
+                    pending.append((f"<{inode}>", path, level + 1))
                     yield (path, "dir", False, 0, None, None)
                 elif kind == 0o100000:
-                    yield (path, "file", bool(mode & 0o111), size, lambda path=path, size=size: chunks(path, size), None)
+                    yield (path, "file", bool(mode & 0o111), size,
+                           lambda inode=inode, size=size, path=path: iter((cat(f"<{inode}>", size, path),)), None)
                 elif kind == 0o120000:
-                    text = run(f'stat "/{path}"').stdout.decode("utf-8", "surrogateescape")
-                    target = _LINK.search(text)
-                    if not target:
-                        raise _unreadable(f"{path}: no se pudo leer el destino del enlace")
-                    yield (path, "symlink", False, 0, None, target.group(1).encode("utf-8", "surrogateescape"))
+                    yield (path, "symlink", False, 0, None, link_target(inode, size, path))
                 else:
                     yield (path, "other", False, 0, None, None)
 
-    manifest = next(chunks(manifest_name))
-    return _compose(manifest, root, [("entry", entry), ("cover", cover)], walk(), chunks, lambda: None)
+    manifest = cat(f'"/{manifest_name}"', None, manifest_name)
+    return _compose(manifest, root, [("entry", entry), ("cover", cover)], walk(), named, lambda: None)

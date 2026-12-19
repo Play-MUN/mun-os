@@ -661,7 +661,7 @@ class AlteredSaveUnits(AlteredBehaviour):
 
     def test_the_declaration(self):
         self.each_seen({
-            "a ninth segment": ("len(segments) > 8", "len(segments) > 9", "declaration: nine segments"),
+            "a ninth segment": ("SAVE_DIRECTORY_SEGMENTS = 8", "SAVE_DIRECTORY_SEGMENTS = 9", "declaration: nine segments"),
             "the directory above": (' or p in (".", "..") for p in segments', " for p in segments", "declaration: the directory above"),
             "a segment that only starts well": ("not _SEGMENT.fullmatch(p)", "not _SEGMENT.match(p)", "declaration: a directory with a space"),
             "a longer segment": ('_SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,128}")', '_SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,129}")',

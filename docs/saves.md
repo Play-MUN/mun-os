@@ -152,7 +152,7 @@ are saves:
 ```toml
 [saves]
 location = "saves"
-directory = ".mygame/save"           # relative to the game's HOME
+directory = ".mygame/save"           # relative to the game's HOME, 8 folders at most
 units = ["*.sav", "screen-*.zsc"]     # file name patterns in that directory, "*" the only wildcard
 checks = ["zlib-xml", "zlib"]         # one completeness check per pattern
 max_bytes = 8388608                   # bound on the sum of the saved files, 1 KiB to 8 MiB

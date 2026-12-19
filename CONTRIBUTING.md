@@ -206,8 +206,9 @@ In detail:
 
 ## Rights and sign-off
 
-MUN OS's own work is licensed under the [Apache License 2.0](LICENSE), and
-so are contributions to it: as section 5 of the licence states, what you
+MUN OS's own work is licensed under the [Apache License 2.0](LICENSE), except
+the logos, MUN's start-up, the interface sounds and the front display's
+scenes (below), and so are contributions to it: as section 5 of the licence states, what you
 intentionally submit for inclusion is under its terms, with no additional
 conditions, unless you explicitly say otherwise. Your contribution remains
 yours; you license it, you do not transfer it.
@@ -218,7 +219,12 @@ that you wrote the change or otherwise have the right to submit it under the
 project's licence. Submit only what you may license this way. Code, fonts,
 images or other material from elsewhere keep their own terms: say where they
 come from and under which licence, so [licensing](docs/licensing.md) can
-list them. The MUN and Play MUN names and logos are not licensed.
+list them. The MUN and Play MUN names and logos, MUN's start-up (its intro's
+source and its sound), the interface sounds and the front display's scenes
+are not licensed under it: they are all rights reserved except as
+[NAME-AND-LOGO.txt](NAME-AND-LOGO.txt) allows. Earlier releases distributed
+the interface sounds under the Apache License 2.0; those copies keep that
+licence.
 
 ## What stays out of Git
 

@@ -4,6 +4,8 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 
+#include <algorithm>
+
 namespace {
 const QString kSocket = QStringLiteral("/run/mun/display.sock");
 const QString kDashboard = QStringLiteral("dashboard");
@@ -12,6 +14,11 @@ constexpr int kReplyMs = 2000;     // a service that does not answer in this tim
 constexpr int kActivityMs = 1000;  // at most one activity a second
 constexpr int kLookMs = 30000;     // an absent service is looked for, for activity, at most this often
 constexpr int kQueueMax = 8;       // requests waiting; more are dropped (Settings asks again on its own)
+// A dashboard the service has not heard is asked again on its own: first as
+// long after the service was found absent as systemd takes to start it again
+// after a failure (RestartSec= in mun-displayd.service), then twice as long
+// each time, up to kLookMs.
+constexpr int kResyncFirstMs = 2000;
 }
 
 FrontDisplay::FrontDisplay(QObject *parent)
@@ -31,6 +38,9 @@ FrontDisplay::FrontDisplay(QObject *parent)
         m_socket.abort();
         lost();
     });
+    m_resync.setSingleShot(true);
+    m_resyncMs = kResyncFirstMs;
+    connect(&m_resync, &QTimer::timeout, this, &FrontDisplay::resync);
     refresh();
 }
 
@@ -40,6 +50,7 @@ FrontDisplay::~FrontDisplay()
     // after the members its handlers use. Stop listening to it first.
     m_socket.disconnect(this);
     m_timeout.stop();
+    m_resync.stop();
 }
 
 void FrontDisplay::refresh()
@@ -68,6 +79,22 @@ void FrontDisplay::dashboard()
         return;
     m_dashboard = Dashboard::Untold;
     ask({{QStringLiteral("op"), kDashboard}});
+}
+
+void FrontDisplay::resync()
+{
+    // Home is on the TV and the service has not heard it (it was not there,
+    // or went): asked again without a key press. Only the language and the
+    // dashboard go, never activity, so a panel the player turned off, or one
+    // dimmed or gone to sleep, stays as it is; and the service, which greets
+    // once a boot, takes a dashboard it already had as said.
+    if (m_dashboard != Dashboard::Untold || m_socket.state() != QLocalSocket::UnconnectedState)
+        return;
+    m_resyncMs = std::min(m_resyncMs * 2, kLookMs);
+    if (!m_languageTold && !m_language.isEmpty() && !queued(kLanguage))
+        tellLanguage();
+    if (!queued(kDashboard))
+        ask({{QStringLiteral("op"), kDashboard}});
 }
 
 void FrontDisplay::setLanguage(const QString &language)
@@ -177,9 +204,11 @@ void FrontDisplay::answered(const QJsonObject &request, const QJsonObject &reply
     } else if (!m_languageTold && !m_language.isEmpty() && !queued(kLanguage)) {
         tellLanguage();
     }
-    if (op == kDashboard)
+    if (op == kDashboard) {
         m_dashboard = Dashboard::Told;
-    else if (m_dashboard == Dashboard::Untold && !queued(kDashboard))
+        m_resync.stop();
+        m_resyncMs = kResyncFirstMs;
+    } else if (m_dashboard == Dashboard::Untold && !queued(kDashboard))
         ask({{QStringLiteral("op"), kDashboard}});
     if (!reply.value(QStringLiteral("ok")).toBool()) {
         qWarning("front display: %s refused: %s", qPrintable(op),
@@ -209,6 +238,8 @@ void FrontDisplay::lost()
     // A service that comes back may be another run, which could not keep the
     // language: it hears it again with its first answer.
     m_languageTold = false;
+    if (m_dashboard == Dashboard::Untold && !m_resync.isActive())
+        m_resync.start(m_resyncMs);
     if (m_available) {
         m_available = false;
         emit changed();

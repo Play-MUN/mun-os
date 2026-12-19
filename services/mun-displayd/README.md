@@ -268,7 +268,11 @@ static check slower than a minute.
   dimmed level, and goes dark again, without starting the idle clock.
   While a game or a scene plays it waits, and sweeps once it is over. Not
   under the player's Off. The `sweep` request is decoration for
-  transitions; it never wakes the panel or delays sleep.
+  transitions; it never wakes the panel or delays sleep. A known limit:
+  a sweep that came due during a long game can be spent on the moment the
+  game ends, when the farewell scene is about to play, and is then not
+  seen until the next one, `sweep_every` later. The farewell is never
+  delayed for it.
 
 ## Device errors
 

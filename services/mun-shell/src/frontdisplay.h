@@ -18,8 +18,13 @@
 //
 // The dashboard on the TV (`dashboard()`) is told once a start of the shell:
 // the service ends the console's start-up scene and greets once a boot, and
-// takes the rest as said. Asked while the service is not there, it is told
-// as soon as the service answers any other request.
+// takes the rest as said. Asked while the service is not there (it starts
+// late, or systemd starts it again after a failure), it is told as soon as
+// the service answers any other request, and asked again on its own until it
+// is heard: 2 s after the service was found absent, then twice as long each
+// time up to every 30 s, with no key press. Only the language and the
+// dashboard go then, never activity: a panel the player turned off, or one
+// dimmed or gone to sleep, stays as it is.
 //
 // The console's language (`setLanguage()`, main.cpp: at the shell's start,
 // then at every change of ShellSettings' language) is told once a change:
@@ -99,6 +104,7 @@ private:
     void lost();
     bool queued(const QString &op) const;
     void tellLanguage();
+    void resync();
 
     QString m_path;
     QLocalSocket m_socket;
@@ -108,6 +114,8 @@ private:
     QTimer m_timeout;
     QElapsedTimer m_lastActivity;
     QElapsedTimer m_lastLoss;    // when the service was last found absent or gone
+    QTimer m_resync;             // asks again for a dashboard the service has not heard (resync())
+    int m_resyncMs = 0;          // the next wait of m_resync: kResyncFirstMs, doubling up to kLookMs
     // Whether this start of the shell has shown the dashboard, and whether
     // the service has heard it.
     enum class Dashboard { NotShown, Untold, Told };

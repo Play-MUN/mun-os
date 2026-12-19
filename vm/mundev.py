@@ -1091,7 +1091,7 @@ while time.time() < deadline and card is None:
     if card is None:
         time.sleep(2)
 if card is None:
-    print(json.dumps({"ok": False, "why": "the card never became a valid game card"}))
+    print(json.dumps({"ok": False, "why": "the medium never became a valid game"}))
     raise SystemExit(1)
 def launch(card):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -1347,7 +1347,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--build", help="build to check (default: the latest, or the bundle's)")
     p.add_argument("--bundle", help="install this bundle first (address as for ./mun get)")
     p.add_argument("--guest", default="smoke", help="guest name (default smoke)")
-    p.add_argument("--card", default="collect", help="game card to play (default collect)")
+    p.add_argument("--card", default="collect", help="the game to play (default collect)")
     p.add_argument("--motion", action="store_true",
                    help="the card's MUN Shape has motion (collect-reef): the shell must say it plays it")
     p.add_argument("--wait", type=int, default=1500, help="seconds to wait for the guest (emulated hosts are slow)")

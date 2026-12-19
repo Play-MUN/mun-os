@@ -124,6 +124,24 @@ class EditionTests(unittest.TestCase):
             edition.of_image(image_file, image.find_tool("debugfs"), "mun.toml", "content", None, "cover.png")
         self.assertRegex(self.of(staging), r"^[0-9a-f]{64}$", "the console, which mounts, reads it")
 
+    @unittest.skipUnless(have_e2fsprogs(), "e2fsprogs is not installed")
+    def test_a_name_the_listing_escapes_or_trims_is_refused_never_hashed_as_another(self):
+        # debugfs lists "été" as "\\xc3\\xa9t\\xc3\\xa9" and loses a leading space; a read of the name it printed
+        # finds nothing, with status 0. Two images that differ only in such a file must not get one edition.
+        for name in ("été", " leading"):
+            editions = []
+            for data in (b"one", b"two"):
+                with self.subTest(name=name, data=data):
+                    staging = self.staged()
+                    (staging / "content" / name).write_bytes(data)
+                    target = staging.parent / f"{len(editions)}.img"
+                    image.create_image(target, staging)
+                    with self.assertRaises(CardError) as ctx:
+                        edition.of_image(target, image.find_tool("debugfs"), "mun.toml", "content", None, "cover.png")
+                    self.assertEqual(ctx.exception.code, "source_unreadable")
+                    editions.append(self.of(staging))
+            self.assertNotEqual(editions[0], editions[1], "the console's reader tells them apart")
+
     def test_a_link_is_named_never_followed(self):
         staging = self.staged()
         (staging / "content" / "out").symlink_to("/etc")

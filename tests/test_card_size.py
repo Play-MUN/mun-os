@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,47 @@ class FittedSize(unittest.TestCase):
         info = image.create_image(self.tmp / "big.img", staging)
         self.assertGreater(int(info["size_mib"]), 100)
         self.assertGreaterEqual(image._available_bytes(self.tmp / "big.img"), image.saves_room())
+
+    def test_inodes_are_kept_free_too_not_only_bytes(self):
+        # A content of many small files can leave the bytes and no inode: the size grows until both are there.
+        staging = self.staged(0)
+        target = self.tmp / "inodes.img"
+        real, seen = image._free, []
+
+        def no_inode_at_first(path):
+            free_bytes, free_inodes = real(path)
+            seen.append(free_inodes)
+            return (free_bytes, 0 if len(seen) == 1 else free_inodes)
+        with unittest.mock.patch.object(image, "_free", no_inode_at_first):
+            info = image.create_image(target, staging)
+        self.assertEqual(len(seen), 2, "a first size without inodes is not kept")
+        self.assertGreaterEqual(image._free(target)[1], image.saves_inodes())
+        self.assertGreater(int(info["size_mib"]), image.MIN_SIZE_MIB)
+        self.assertEqual(image.saves_inodes(), image.SAVES_DIRECTORIES + image.SAVE_COPIES + 1)
+        self.assertEqual(image.saves_inodes(directory_saves=True),
+                         image.SAVES_DIRECTORIES + image.SAVE_COPIES * saves.FILES_PAYLOAD_MAX_FILES + 1)
+
+    def test_a_failure_leaves_the_earlier_image_as_it_was(self):
+        target = self.tmp / "kept.img"
+        image.create_image(target, self.staged(0))
+        before = target.read_bytes()
+        failing = unittest.mock.patch.object(image, "_free", side_effect=image.CardError("mke2fs_failed", "x"))
+        for name, destination in (("replaced", target), ("first", self.tmp / "absent.img")):
+            with self.subTest(name), failing:
+                with self.assertRaises(image.CardError):
+                    image.create_image(destination, self.staged(1024 * 1024))
+        self.assertEqual(target.read_bytes(), before, "the earlier image is not replaced")
+        self.assertFalse((self.tmp / "absent.img").exists(), "no image where there was none")
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.suffix in (".fit", ".part")), [])
+
+    def test_dumpe2fs_failing_is_a_failure_even_with_its_fields(self):
+        tool = self.tmp / "dumpe2fs"
+        tool.write_text("#!/bin/sh\nprintf 'Free blocks: 999999\\nReserved block count: 0\\nBlock size: 4096\\n"
+                        "Free inodes: 999999\\n'\nexit 1\n")
+        tool.chmod(0o755)
+        with unittest.mock.patch.object(image, "find_tool", lambda name: str(tool)):
+            with self.assertRaises(image.CardError):
+                image._free(self.tmp / "whatever.img")
 
     def test_a_given_size_is_kept(self):
         staging = self.staged(0)

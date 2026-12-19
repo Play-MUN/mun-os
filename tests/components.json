@@ -2,7 +2,7 @@
   "about": "Which component each test module of tests/ checks. `make check-NAME` runs one component's modules; `make check` runs them all, and tests/test_components.py fails when a module is in none or in two.",
   "components": {
     "card": [
-      "test_card", "test_card_size", "test_convert_names", "test_edition", "test_image_inspect", "test_image_ownership",
+      "test_card", "test_card_publish", "test_card_size", "test_convert_names", "test_edition", "test_image_inspect", "test_image_ownership",
       "test_package_name", "test_shape", "test_shape_export", "test_shape_motion", "test_shape_png", "test_shape_preview",
       "test_shape_replace"
     ],

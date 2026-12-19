@@ -35,7 +35,7 @@ import re
 import stat
 import subprocess
 from pathlib import Path
-from typing import Callable, Iterator, List, Optional, Tuple
+from typing import Callable, Generator, Iterator, Optional, Tuple
 
 from .errors import CardError
 
@@ -148,32 +148,38 @@ def of_mount(mount: Path, manifest_name: str, root: str, entry: Optional[str], c
         top = os.open(mount, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError as exc:
         raise _unreadable(str(exc))
-    held: List[int] = []
+    entries: Optional[Generator[tuple, None, None]] = None
     try:
         with os.fdopen(_open_beneath(top, manifest_name, os.O_RDONLY), "rb") as handle:
             manifest = handle.read()
 
-        def walk() -> Iterator[tuple]:
+        def walk() -> Generator[tuple, None, None]:
+            # One directory open at a time, whatever the tree holds: a directory found is opened when its turn
+            # comes, beneath the mount and following no link, and closed once listed. Holding every one until
+            # the walk ended failed on a content of more directories than the process may open (the card
+            # service's limit is the default 1,024). _compose reads each file as it is met, while its directory
+            # is still open.
             yield (root, "dir", False, 0, None, None)
-            pending = [(root, _open_beneath(top, root, os.O_RDONLY | os.O_DIRECTORY))]
-            held.extend(fd for _, fd in pending)
+            pending = [root]
             while pending:
-                base, fd = pending.pop()
-                for name in sorted(os.listdir(fd)):
-                    info = os.lstat(name, dir_fd=fd)
-                    path = f"{base}/{name}"
-                    if stat.S_ISDIR(info.st_mode):
-                        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
-                        held.append(child)
-                        pending.append((path, child))
-                        yield (path, "dir", False, 0, None, None)
-                    elif stat.S_ISREG(info.st_mode):
-                        yield (path, "file", bool(info.st_mode & 0o111), info.st_size,
-                               lambda fd=fd, name=name: _file_chunks(fd, name), None)
-                    elif stat.S_ISLNK(info.st_mode):
-                        yield (path, "symlink", False, 0, None, os.fsencode(os.readlink(name, dir_fd=fd)))
-                    else:
-                        yield (path, "other", False, 0, None, None)
+                base = pending.pop()
+                fd = _open_beneath(top, base, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    for name in sorted(os.listdir(fd)):
+                        info = os.lstat(name, dir_fd=fd)
+                        path = f"{base}/{name}"
+                        if stat.S_ISDIR(info.st_mode):
+                            pending.append(path)
+                            yield (path, "dir", False, 0, None, None)
+                        elif stat.S_ISREG(info.st_mode):
+                            yield (path, "file", bool(info.st_mode & 0o111), info.st_size,
+                                   lambda fd=fd, name=name: _file_chunks(fd, name), None)
+                        elif stat.S_ISLNK(info.st_mode):
+                            yield (path, "symlink", False, 0, None, os.fsencode(os.readlink(name, dir_fd=fd)))
+                        else:
+                            yield (path, "other", False, 0, None, None)
+                finally:
+                    os.close(fd)
 
         def read_named(path: str) -> Iterator[bytes]:
             directory, _, name = path.rpartition("/")
@@ -183,15 +189,13 @@ def of_mount(mount: Path, manifest_name: str, root: str, entry: Optional[str], c
             finally:
                 os.close(fd)
 
-        return _compose(manifest, root, [("entry", entry), ("cover", cover)], walk(), read_named, check)
+        entries = walk()
+        return _compose(manifest, root, [("entry", entry), ("cover", cover)], entries, read_named, check)
     except OSError as exc:
         raise _unreadable(str(exc))
     finally:
-        for fd in held:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+        if entries is not None:
+            entries.close()   # a walk stopped early (a card that left, too many entries) closes its directory
         os.close(top)
 
 

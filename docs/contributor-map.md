@@ -65,6 +65,6 @@ check `Stage.qml`. If focus moves to another game, start with
 
 | What | About | Where |
 | --- | --- | --- |
-| The repository | 8 MiB of files, history included in a few more | what Git holds |
+| The repository | about 38 MiB of files, half of them the front display's scenes and the start-up's sound (`git ls-files -z \| xargs -0 cat \| wc -c` measures it); history adds more | what Git holds |
 | The installed system | 700 MiB on the console's root file system; a download of about 450 MB | an image build's output |
 | Local artefacts | about 450 MB per build, plus the builder's cached images, consoles, cards and sources | `.local/`, ignored by Git, never published from there |

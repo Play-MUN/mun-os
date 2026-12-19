@@ -70,6 +70,6 @@ Consulta [el diseño de la interfaz](../../services/mun-shell/README.md#the-stag
 
 | Qué | Cuánto | Dónde |
 | --- | --- | --- |
-| El repositorio | 8 MiB de archivos, y unos pocos más con el historial | lo que guarda Git |
+| El repositorio | unos 38 MiB de archivos, la mitad las escenas de la pantalla frontal y el sonido de arranque (`git ls-files -z \| xargs -0 cat \| wc -c` lo mide); el historial añade más | lo que guarda Git |
 | El sistema instalado | 700 MiB en el sistema de archivos raíz de la consola; una descarga de unos 450 MB | lo que produce una build de la imagen |
 | Los artefactos locales | unos 450 MB por build, más las imágenes en caché del builder, consolas, tarjetas y fuentes | `.local/`, que Git ignora y desde donde nunca se publica nada |

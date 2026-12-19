@@ -1,5 +1,7 @@
 """State-machine tests for mun-cardd with injected platform pieces (no udev, no root)."""
 
+import hashlib
+import shutil
 import sys
 from unittest.mock import Mock, patch
 import os
@@ -709,6 +711,50 @@ class StagingCopyTests(unittest.TestCase):
         with self.assertRaises(CardError) as ctx:
             cardd._copy_bounded(self.src / "game", self.dest, 1, lambda: 2)   # card generation moved on
         self.assertEqual(ctx.exception.code, "card_removed")
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
+
+
+class StageCopyIsWhole(unittest.TestCase):
+    """The executable's copy is published only whole: a write that takes part of a chunk is written again, one
+    that takes nothing fails, and a copy that is not the entry byte for byte is never published."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.src = self.tmp / "content"; self.src.mkdir()
+        self.dest = self.tmp / "session"; self.dest.mkdir()
+        # An AArch64 ELF header, then 3 MiB of bytes that differ: more than one chunk of the copy.
+        self.entry = (b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\0" * 8 + (2).to_bytes(2, "little")
+                      + (183).to_bytes(2, "little") + bytes(range(256)) * (3 * 4096))
+        (self.src / "game").write_bytes(self.entry)
+
+    def copy(self):
+        return cardd._copy_bounded(self.src / "game", self.dest, 1, lambda: 1)
+
+    def test_writes_that_take_part_of_a_chunk_still_give_the_whole_entry(self):
+        real = os.write
+        with patch.object(cardd.os, "write", lambda fd, data: real(fd, bytes(data[:4096]))):
+            reply = self.copy()
+        self.assertEqual((self.dest / "game").read_bytes(), self.entry)
+        self.assertEqual((reply["size"], reply["sha256"]), (len(self.entry), hashlib.sha256(self.entry).hexdigest()))
+
+    def test_a_write_that_takes_nothing_fails_and_publishes_nothing(self):
+        real, calls = os.write, []
+
+        def first_part_then_nothing(fd, data):
+            calls.append(len(data))
+            return real(fd, bytes(data[:4096])) if len(calls) == 1 else 0
+        with patch.object(cardd.os, "write", first_part_then_nothing):
+            with self.assertRaises(OSError):
+                self.copy()
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [], "no game and no game.part")
+
+    def test_a_copy_that_is_not_the_entry_is_not_published(self):
+        # A write that says it took everything and kept only part: what reading the copy back catches.
+        real = os.write
+        with patch.object(cardd.os, "write", lambda fd, data: (real(fd, bytes(data[:4096])), len(data))[1]):
+            with self.assertRaises(OSError):
+                self.copy()
         self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
 
 

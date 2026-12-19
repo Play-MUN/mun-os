@@ -1456,6 +1456,30 @@ class CardManager:
             running.done.wait(wait)
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    """Write all of `data`: a write may take only part of it (a full or limited file system), and what it did not
+    take is written again; one that takes nothing is an error. A failing write raises as it does."""
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError(errno.EIO, "a write took nothing")
+        view = view[written:]
+
+
+def _check_copy(path: Path, size: int, sha256: str) -> None:
+    """The copy at `path` is exactly `size` bytes with digest `sha256`, read back, or OSError: only a copy that is
+    the source's, byte for byte, is ever published as `game`."""
+    digest = hashlib.sha256()
+    read = 0
+    with open(path, "rb") as copy:
+        while chunk := copy.read(1 << 20):
+            read += len(chunk)
+            digest.update(chunk)
+    if read != size or digest.hexdigest() != sha256:
+        raise OSError(errno.EIO, f"the copy is not the entry: {read} of {size} bytes")
+
+
 def _copy_bounded(source: Path, dest_dir: Path, generation: int, current_generation: Callable[[], int]) -> dict:
     """Copy one regular file (no symlinks, size-capped) and publish it atomically as `game`."""
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -1491,12 +1515,13 @@ def _copy_bounded(source: Path, dest_dir: Path, generation: int, current_generat
                 if copied > STAGE_MAX_BYTES:
                     raise CardError("entry_too_large", "El ejecutable supera el tamaño permitido")
                 digest.update(chunk)
-                os.write(out, chunk)
+                _write_all(out, chunk)
             os.fsync(out)
         finally:
             os.close(out)
         if current_generation() != generation:
             raise CardError("card_removed", "La tarjeta se retiró durante la preparación")
+        _check_copy(part, copied, digest.hexdigest())
         os.chmod(part, 0o555)
         os.replace(part, final)   # published only now, complete and read-only
         return {"ok": True, "path": str(final), "size": copied, "sha256": digest.hexdigest()}

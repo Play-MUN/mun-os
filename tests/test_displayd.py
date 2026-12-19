@@ -1276,9 +1276,36 @@ class Goodbye(unittest.TestCase):
                 loop, sent = self.loop(pl, lambda stopping=stopping: stopping)
                 loop.stop.append(why)
                 self.assertEqual(loop._finish(), 0)
-                goodbye = [solid(level) for level in CONSOLE_LEVELS["powerOff"]]
-                self.assertEqual([f for f in sent if f in goodbye] == goodbye, played, first_levels(sent))
+                self.assertEqual(self.goodbye_played(sent), played, first_levels(sent))
                 self.assertEqual((pl.content, pl.panel.state, bus.lit), (None, "off", False), "dark at the end")
+
+    def goodbye_played(self, sent):
+        """The goodbye was played: its first frame was up, and what followed in the loop was its own frames in its
+        order. The loop runs on the real clock, so a late wake may skip a frame, as playback does on the console;
+        every frame in order is the player's own test, on a clock it is given
+        (test_it_plays_once_in_the_consoles_language_and_ends_dark)."""
+        goodbye = [solid(level) for level in CONSOLE_LEVELS["powerOff"]]
+        shown = [frame for frame in sent if frame in goodbye]
+        if not shown or shown[0] != goodbye[0]:
+            return False
+        order = [goodbye.index(frame) for frame in shown]
+        self.assertEqual(order, sorted(order), "its frames in their order, none twice out of turn")
+        return True
+
+    def test_late_wakes_skip_frames_never_the_start_or_the_dark_end(self):
+        # Every wake of the loop a frame late: the goodbye still starts on its first frame and ends dark, in bound.
+        pl, bus = self.goodbye_console()
+        pl.start_up(time.monotonic())
+        loop, sent = self.loop(pl, lambda: True)
+        loop.stop.append("SIGTERM")
+        real_sleep = time.sleep
+        with unittest.mock.patch.object(control.time, "sleep", lambda seconds: real_sleep(seconds + 1 / panel.FPS)):
+            t0 = time.monotonic()
+            self.assertEqual(loop._finish(), 0)
+            took = time.monotonic() - t0
+        self.assertTrue(self.goodbye_played(sent), first_levels(sent))
+        self.assertEqual((pl.content, pl.panel.state, bus.lit), (None, "off", False))
+        self.assertLess(took, control.GOODBYE_MAX)
 
     def test_it_never_holds_up_the_stop_beyond_its_bound(self):
         pl, bus = self.goodbye_console()

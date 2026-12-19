@@ -234,7 +234,9 @@ class FrontDisplayDeployTests(unittest.TestCase):
         # The player's Off for this boot lives in the runtime directory (displayd.py, --run): kept across a restart.
         self.assertRegex(unit, r"(?m)^RuntimeDirectoryPreserve=yes$")
         rule = (self.DEPLOY / "70-mun-display.rules").read_text()
-        self.assertIn('KERNEL=="spidev12.0", GROUP="mun-display", MODE="0660"', rule)
+        # The device is the service user's alone: the shell is in the group for the socket, not for the panel.
+        self.assertIn('KERNEL=="spidev12.0", OWNER="mun-display", GROUP="mun-display", MODE="0600"', rule)
+        self.assertNotRegex(rule, r'MODE="06[1-7]0"')
         # Started by the device once it is ready (systemd.device, SYSTEMD_WANTS), not only at boot: a start that
         # came before the device, or before its group, does not leave the console without its panel.
         self.assertIn('TAG+="systemd", ENV{SYSTEMD_WANTS}+="mun-displayd.service"', rule)

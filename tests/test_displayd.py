@@ -950,6 +950,43 @@ class Language(unittest.TestCase):
         self.assertEqual(pl.content.frames, 3, "followed in this run all the same")
 
 
+class ConsoleReset(unittest.TestCase):
+    """Settings › System › Reset console (services/mun-reset) brings the display back to its first start: lit, at
+    the normal level, the start-up's scene from its own file, whatever the player had set."""
+
+    def test_after_a_reset_the_display_starts_as_it_did_the_first_time(self):
+        sys.path.insert(0, str(ROOT / "services" / "mun-reset"))
+        self.addCleanup(sys.path.remove, str(ROOT / "services" / "mun-reset"))
+        import reset
+        from preferences import keep_language, read_language
+        shipped = ROOT / "services" / "mun-displayd" / "scenes"
+        english = (shipped / "pleaseWait.bin").read_bytes()
+        self.assertNotEqual(english, (shipped / "pleaseWait.es.bin").read_bytes())
+        for off, level in ((True, 6), (False, 20)):
+            with self.subTest(off=off, level=level):
+                root = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, root, True)
+                state, run = root / "var/lib/mun/display", root / "run/mun-display"
+                state.mkdir(parents=True)
+                run.mkdir(parents=True)
+                language, marker = str(state / "language"), str(run / "off")
+                preferences = Preferences(str(state / "preferences.json"), marker, POLICY["contrast"])
+                self.assertEqual(keep_language(language, "es"), "kept")
+                self.assertEqual(preferences.save(off, level), "kept")
+                reset.write_mark(root)
+                self.assertTrue(reset.apply(root, log=lambda line: None))
+                os.unlink(marker) if os.path.exists(marker) else None     # /run goes with the restart
+                self.assertEqual(preferences.load(), {"off": False, "contrast": POLICY["contrast"], "known": True})
+                self.assertIsNone(read_language(language))
+                pl = Player(Panel(Bus(), POLICY["contrast"]), str(shipped), validate(dict(POLICY)), preferences,
+                            sleep=lambda seconds: None, language_file=language)
+                pl.panel.off()
+                pl.start_up(100)
+                self.assertFalse(pl.off)
+                self.assertEqual(pl.level, POLICY["contrast"], "the normal level, 12")
+                self.assertEqual(pl.content.data, english, "the start-up's scene in its own file, not the Spanish one")
+
+
 class MissingScenes(unittest.TestCase):
     """A scene the console does not carry: nothing visible, said once in the journal, never an error."""
 

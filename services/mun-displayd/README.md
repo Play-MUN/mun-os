@@ -236,7 +236,10 @@ the next boot. They are read before anything is lit.
 | The file cannot be read, or holds a level past 20 | Dark until the player enables the display | `status`: `"preferences": "unknown"` |
 
 The shell is expected to tell the player on the TV when a change was not
-kept.
+kept. *Reset console* deletes the preferences and the kept language
+(`/var/lib/mun/display/language`) before the service starts: the display
+is lit again at the normal level, its scenes in their own files until the
+console's language is chosen ([mun-reset](../mun-reset/README.md)).
 
 ## Panel care
 

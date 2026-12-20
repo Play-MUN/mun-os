@@ -703,9 +703,9 @@ class Player:
             return
         if not self._advance(c, now):
             return
-        if s is not None and self.sweep is None and not self.sleeping and not s.free(now):
-            # Every datagram wakes the loop (displayd.py): a game sending faster than the rate its hello gave
-            # gets one picture a slot (Session), the newest when its slot comes. A sweep has its own clock.
+        if s is not None and not s.free(now):
+            # A sweep over a game still carries its pixels. An incoming frame cannot advance either
+            # picture before the session's next slot. Expiry and the idle deadline were checked above.
             return
         source = c.frame(c.index)
         if self._watch(c, source, now):
@@ -840,14 +840,18 @@ class Player:
             return max(0.0, wait if owed is None else min(wait, owed))
         if c.kind == "care":
             return max(0.0, self.sweep_due - now)   # its own clock: the idle deadlines are past on a dark panel
-        if self.sweep is not None or self.sleeping:
-            wait = self.sweep_due - now
-        elif s is not None and c.kind == "game":
-            # Its next slot after a picture (a newer frame may be waiting), its frame's expiry; else a look now
-            # and then for care and the dimming.
-            wait = s.next_at - now if s.next_at is not None and s.next_at > now else 0.1
+        sweeping = self.sweep is not None or self.sleeping
+        if s is not None and c.kind == "game":
+            # Wait for the next slot even if a sweep was due sooner. Once free, follow the sweep's
+            # clock or check for care and dimming. An expiry can always take the picture down sooner.
+            if s.next_at is not None and s.next_at > now:
+                wait = s.next_at - now
+            else:
+                wait = self.sweep_due - now if sweeping else 0.1
             if s.expires is not None:
                 wait = min(wait, s.expires - now)
+        elif sweeping:
+            wait = self.sweep_due - now
         elif c.kind != "hold" or c.index < c.frames - 1:
             # A held scene is played like any other until its last frame, which then stays up.
             wait = min(c.start + (c.index + 1) / FPS - now, 0.1)

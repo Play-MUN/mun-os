@@ -631,6 +631,49 @@ class GameSession(unittest.TestCase):
         pl.tick(1.0 + 0.3 + 1 / panel.FPS)
         self.assertEqual(pl.shown, picture(1 + 300 % 15), "the newest frame when its slot came")
 
+    def test_the_session_rate_also_holds_while_the_picture_sweeps_to_sleep(self):
+        # During the first 300 ms of the sweep the rightmost pixel still comes from the game. Count
+        # changes there as well as transfers, so a drawing hidden by the sweep cannot explain a pass.
+        for speed in (30, 60, 120):
+            with self.subTest(hz=speed):
+                pl, _ = player(self, saver="")
+                pl.game("s1", True, 0.0)
+                pl.session_open("s1", 0.0)
+                pl.game_frame("s1", picture(1), 0, 0.0)
+                start, dark = pl.deadlines()
+                pl.tick(start - 0.1)
+                written = []
+                pl.panel.frame = lambda frame, send=pl.panel.frame, out=written: (out.append(frame), send(frame))[1]
+                for i in range(1 + int(0.3 * speed)):
+                    now = start + 0.001 + i / speed
+                    pl.game_frame("s1", picture(2 + i % 12), 0, now)
+                    pl.tick(now)
+                self.assertTrue(pl.sleeping)
+                self.assertGreater(len({frame[-1] & 15 for frame in written}), 1)
+                self.assertLessEqual(len(written), 1 + int(0.3 * panel.FPS))
+                pl.tick(dark)
+                self.assertEqual(pl.panel.state, "off")
+                dispatch(pl, {"op": "activity"}, dark + 1)
+                self.assertEqual(pl.shown, picture(2 + int(0.3 * speed) % 12))
+
+    def test_a_sleep_sweep_waits_for_the_next_game_slot_but_not_past_expiry(self):
+        pl, _ = player(self, saver="")
+        pl.session_open("s1", 0.0)
+        pl.game_frame("s1", picture(1), 0, 0.0)
+        start, _ = pl.deadlines()
+        before = start - 0.002
+        pl.game_frame("s1", picture(2), 0, before)
+        pl.tick(before)
+        now = start + 0.001
+        pl.tick(now)
+        self.assertTrue(pl.sleeping)
+        self.assertAlmostEqual(pl.timeout(now), before + 1 / panel.FPS - now)
+        pl.game_frame("s1", picture(3), 0.005, now)
+        pl.tick(now)
+        self.assertAlmostEqual(pl.timeout(now), 0.005)
+        pl.tick(now + 0.005)
+        self.assertIsNone(pl.shown)
+
     def test_the_rate_is_the_sessions_a_clear_or_an_expiry_gives_no_new_first_picture(self):
         # The rate is the session's (docs/front-display.md): a game at 60 Hz that clears before each frame, or
         # whose frames expire 5 ms after they come, gets no more pictures than one that only draws: over 0.3 s,

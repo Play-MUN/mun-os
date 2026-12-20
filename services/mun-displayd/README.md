@@ -212,8 +212,9 @@ during its session, and nothing else: no brightness, no scenes, no device.
 - **The wire.** A 16-byte header (`MUND`, version 1, kind, flags, expiry,
   spare) and a payload: `hello` (answered with the panel's 256 × 64, 4 bits,
   30 frames a second), `frame` (8,192 bytes, as a scene's frame) with an
-  optional expiry, and `clear`. The newest frame wins; nothing queues; no
-  frame is acknowledged, nor whether it was seen. A bad datagram is dropped
+  optional expiry, and `clear`. The newest frame wins, drawn once a frame
+  slot (1 / 30 s), however fast the game sends; nothing queues; no frame is
+  acknowledged, nor whether it was seen. A bad datagram is dropped
   and counted.
 - **What is shown.** The game's newest frame while it sends them, under the
   player's Off, sleep and panel care, at the player's brightness. It takes
@@ -251,7 +252,9 @@ opened. The bounds keep care on: no idle deadline past ten minutes, no
 static check slower than a minute.
 
 - **Static image:** a whole frame unchanged for 10 s gives way to the saver
-  scene (`stars`), under the same idle clock.
+  scene the policy names (`stars` by default), under the same idle clock. The
+  console's unit names none (`saver=`), so there it stays, shifted and
+  dimmed as below.
 - **Static region:** a pixel at level 8 or above that stays at 8 or above for
   20 s ages, whatever level it takes in between; 64 such pixels are a region,
   and only they are dimmed by half. An icon that alternates between two

@@ -570,6 +570,24 @@ class GameSession(unittest.TestCase):
         self.assertEqual(pl.shown, picture(7), "the newest frame, not a queue")
         self.assertEqual(pl.panel.contrast, 12, "the player's level; a game has no say in it")
 
+    def test_a_game_sending_faster_than_the_rate_gets_at_most_the_rate_the_newest_each_time(self):
+        # The hello gives the rate the panel shows (games.py, panel.FPS a second). A game sending a frame every
+        # millisecond wakes the service's loop with each datagram (displayd.py): the panel still takes at most one
+        # frame a slot of 1 / FPS, and the one it takes is the newest. Over 0.3 s that is 0.3 * FPS slots, plus the
+        # first frame, which is up at once.
+        pl, _ = player(self)
+        written = []
+        pl.panel.frame = lambda frame, send=pl.panel.frame: (written.append(frame), send(frame))[1]
+        pl.session_open("s1", 1.0)
+        pl.game_frame("s1", picture(1), 0, 1.0)
+        for k in range(1, 301):
+            now = 1.0 + k / 1000
+            pl.game_frame("s1", picture(1 + k % 15), 0, now)
+            pl.tick(now)
+        self.assertLessEqual(len(written), 1 + int(0.3 * panel.FPS), "%d frames written in 0.3 s" % len(written))
+        pl.tick(1.0 + 0.3 + 1 / panel.FPS)
+        self.assertEqual(pl.shown, picture(1 + 300 % 15), "the newest frame when its slot came")
+
     def test_the_players_off_keeps_frames_away_until_enable(self):
         pl, _ = player(self)
         pl.session_open("s1", 1.0)

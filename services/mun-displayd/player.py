@@ -638,7 +638,13 @@ class Player:
         if c.kind == "game" and self.session is not None and self.session.current(now) is None:
             self._game_gone("expired", now)
             return
+        slot = c.index
         if not self._advance(c, now):
+            return
+        if c.kind == "game" and c.index == slot and self.sweep is None and not self.sleeping:
+            # A session's frame is drawn once a slot of 1 / FPS, the newest when its slot comes: every datagram
+            # wakes the loop (displayd.py), and a game sending faster must not get more than the rate its hello
+            # gave. A sweep has its own clock and goes on.
             return
         source = c.frame(c.index)
         if self._watch(c, source, now):

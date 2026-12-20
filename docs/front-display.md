@@ -96,7 +96,10 @@ names a socket of its session's own: `AF_UNIX`, `SOCK_SEQPACKET`, one datagram
 a message, one connection at a time, from the game's user only. It is absent
 when the console gives none (no service, no panel path, a game that did not
 declare it); a game must play the same without it. It goes when the session
-ends, and what the game sent goes with it.
+ends, and what the game sent goes with it. It also goes if the front
+display's service restarts during the session: the game's next frame finds
+it gone (the reference client answers absent) and the game plays on without
+the panel until its next session.
 
 ## Messages, version 1
 
@@ -119,9 +122,10 @@ Every message is a 16-byte header, little-endian, and its payload:
 - **clear** has no payload: the game's picture goes.
 
 Nothing else is answered: a frame is never acknowledged, and nothing says
-whether it was seen. The newest frame wins and nothing queues; a game that
-sends faster than the panel shows finds its socket full, and should drop that
-frame rather than wait. A message that is malformed, of another version or of
+whether it was seen. The panel shows at most the rate the hello gave, one
+frame every 1 / rate seconds, the newest one each time; nothing queues, and a
+frame replaced before its turn is never shown. A game that sends much faster
+finds its socket full, and should drop that frame rather than wait. A message that is malformed, of another version or of
 the wrong length is dropped.
 
 [`examples/front-display`](../examples/front-display/README.md) is a
@@ -132,8 +136,9 @@ reference client in C, with a sample that shows the panel's 16 levels.
 - The game's newest frame, while it sends them, at the player's brightness:
   a game has no say in brightness, and the player's Off keeps the panel dark.
 - Panel care applies as to the console's own scenes: a picture that stays the
-  same gives way to the console's resting scene, bright regions that stay are
-  dimmed, and the panel sleeps two minutes after the player's last action.
+  same moves by a pixel every 30 seconds, bright regions that stay are dimmed,
+  and the panel sleeps two minutes after the player's last action. The
+  console has no resting scene for a still picture to give way to.
 - The console's loading picture ends first; the game's frame then takes the
   panel. When the frame goes (the session ends, the game clears it, its expiry
   passes) the panel shows what the console has then, without playing the

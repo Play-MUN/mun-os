@@ -217,7 +217,9 @@ during its session, and nothing else: no brightness, no scenes, no device.
   acknowledged, nor whether it was seen. A bad datagram is dropped
   and counted.
 - **What is shown.** The game's newest frame while it sends them, under the
-  player's Off, sleep and panel care, at the player's brightness. It takes
+  player's Off, sleep and panel care, at the player's brightness. After
+  sleep or the player's Off, the player's next action (`activity`) or
+  `enable` puts the standing frame up again if its expiry has not passed. It takes
   the panel from nothing, from a held scene or from its own saver; a scene
   the system plays (the launch's loading picture) ends first, then the
   standing frame takes over. When the frame goes (the session ends, the

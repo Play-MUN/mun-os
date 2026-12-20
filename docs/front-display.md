@@ -139,6 +139,10 @@ reference client in C, with a sample that shows the panel's 16 levels.
   same moves by a pixel every 30 seconds, bright regions that stay are dimmed,
   and the panel sleeps two minutes after the player's last action. The
   console has no resting scene for a still picture to give way to.
+- Sleep and the player's Off do not replace the game's frame: at the
+  player's next action, or when the player turns the panel on again, the
+  frame standing then (one whose expiry has not passed) is up again without
+  the game sending it anew.
 - The console's loading picture ends first; the game's frame then takes the
   panel. When the frame goes (the session ends, the game clears it, its expiry
   passes) the panel shows what the console has then, without playing the

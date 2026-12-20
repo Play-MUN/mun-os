@@ -382,12 +382,20 @@ class Player:
         self.off, self.known = False, True
         self.kept = self.preferences.save(False, self.level)
         self.note_activity(now)
+        self._game_again(now)
         return {"kept": self.kept}
 
     def note_activity(self, now: float) -> Dict[str, Any]:
         self.activity, self.sleeping, self.started = now, False, True
         if self.content is not None and self.content.kind == "saver":
             self.end("activity")
+        return {}
+
+    def player_acted(self, now: float) -> Dict[str, Any]:
+        """The player acted (a key in Home, a press during a game). A game's standing frame stays until replaced
+        (docs/front-display.md); sleep is care, not a replacement, so a panel that slept shows it again."""
+        self.note_activity(now)
+        self._game_again(now)
         return {}
 
     def set_level(self, value: object, now: float) -> Dict[str, Any]:

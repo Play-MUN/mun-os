@@ -38,7 +38,7 @@ OPERATIONS: Dict[str, Handler] = {
     "hold": lambda p, r, now: p.hold(r.get("scene"), r.get("scope"), now),
     "clear": lambda p, r, now: p.clear(r.get("scope"), now),
     "sweep": lambda p, r, now: p.request_sweep(now),
-    "activity": lambda p, r, now: p.note_activity(now),
+    "activity": lambda p, r, now: p.player_acted(now),
     "off": lambda p, r, now: p.user_off(now),
     "enable": lambda p, r, now: p.enable(now),
     "level": lambda p, r, now: p.set_level(r.get("contrast"), now),

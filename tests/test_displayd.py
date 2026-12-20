@@ -588,6 +588,26 @@ class GameSession(unittest.TestCase):
         pl.tick(1.0 + 0.3 + 1 / panel.FPS)
         self.assertEqual(pl.shown, picture(1 + 300 % 15), "the newest frame when its slot came")
 
+    def test_after_sleep_the_players_next_action_brings_the_games_standing_frame_back(self):
+        # A frame stands until replaced, or until its expiry (docs/front-display.md); the panel's sleep two minutes
+        # after the player's last action is care, not a replacement. The game sends nothing more: the player's
+        # next action puts its frame up again, unless the frame's expiry passed meanwhile.
+        for expiry, back in ((0, True), (5.0, False)):
+            with self.subTest(expiry=expiry):
+                pl, _ = player(self)
+                dispatch(pl, {"op": "activity"}, 0.0)
+                pl.session_open("s1", 0.0)
+                pl.game_frame("s1", picture(5), expiry, 0.0)
+                off_at = pl.deadlines()[1]
+                drive(pl, 0.0, off_at + 1)
+                self.assertEqual((pl.panel.state, pl.content), ("off", None), "asleep")
+                self.assertEqual(dispatch(pl, {"op": "activity"}, off_at + 10)["ok"], True)
+                if back:
+                    self.assertIsNotNone(pl.content, "the player's action puts the standing frame up again")
+                    self.assertEqual((pl.content.kind, pl.shown), ("game", picture(5)))
+                else:
+                    self.assertIsNone(pl.content, "its expiry passed while the panel slept")
+
     def test_the_players_off_keeps_frames_away_until_enable(self):
         pl, _ = player(self)
         pl.session_open("s1", 1.0)
@@ -596,8 +616,10 @@ class GameSession(unittest.TestCase):
         self.assertFalse(pl.game_frame("s1", picture(6), 0, 2.1))
         self.assertEqual((pl.panel.state, pl.content), ("off", None))
         pl.enable(3.0)
+        self.assertEqual(pl.shown, picture(6), "the frame standing when the player turns the panel on is up again")
         self.assertTrue(pl.game_frame("s1", picture(7), 0, 3.1))
-        self.assertEqual(pl.shown, picture(7))
+        pl.tick(3.0 + 4 / panel.FPS)
+        self.assertEqual(pl.shown, picture(7), "the next one at its slot")
 
     def test_a_held_scene_comes_back_on_its_last_frame_when_the_games_frame_goes(self):
         pl, _ = player(self)

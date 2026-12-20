@@ -404,7 +404,7 @@ class SessionManager:
                         # read it (_learn_edition: it may come after the launch).
                         "edition": _edition_of(card),
                         "profile": info.get("profile"), "started_at": self.clock(), "saves": saves,
-                        "naming": naming, "where": where, "entry": entry,
+                        "naming": naming, "where": where, "entry": entry, "language": requested_language(request),
                         "front_display": info.get("front_display")}
         try:
             dest = self.runner.prepare_dir(sid)
@@ -1338,6 +1338,18 @@ def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optio
 # Both always carry the same values, because they come from the same entry.
 GAME_ENV_PREFIXES = {"mun": ("MUN_",), "earlier": ("MUN_", "NEPTUNE_")}
 
+# The console's language, as the shell sends it with the launch (docs/runtime.md). Every game is told it under its
+# naming's prefixes and in the POSIX variables an engine reads (Godot's OS.get_locale(), gettext's LANGUAGE). The
+# image carries no locale data: a program that passes LANG to setlocale() gets "C" back, as it does without LANG.
+GAME_LANGUAGES = {"en": "en_US.UTF-8", "es": "es_ES.UTF-8"}
+
+
+def requested_language(request: dict) -> Optional[str]:
+    """The console's language of a launch request, or None: absent (an earlier shell) or not one the console has.
+    It is a hint to the game, so an unknown value is not told rather than refused."""
+    language = request.get("language")
+    return language if isinstance(language, str) and language in GAME_LANGUAGES else None
+
 
 def menu_ids(info: dict) -> List[str]:
     """The ids of the options a card's game declares in its menu (the card service's validated info)."""
@@ -1365,6 +1377,11 @@ def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path
         facts["MENU_ENTRY"] = str(session["entry"])         # the option of its menu the player chose
     if session.get("display_socket"):
         facts["DISPLAY_SOCKET"] = GAME_DISPLAY_SOCKET       # its session's endpoint to the front display
+    language = session.get("language")
+    if not (isinstance(language, str) and language in GAME_LANGUAGES):
+        language = None                                     # an earlier shell, or a record from before
+    if language is not None:
+        facts["LANGUAGE"] = language                        # the console's language, en or es
     if not session.get("saves"):
         # Saves (docs/saves.md): the current save as a file, and the socket to ask for a
         # write. A game with directory saves (docs/saves.md) is saved by the console instead.
@@ -1373,6 +1390,9 @@ def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path
     prefixes = GAME_ENV_PREFIXES[card_naming(session)]
     environment = {prefix + name: value for name, value in facts.items() for prefix in prefixes}
     environment["HOME"] = str(dest / "work")
+    if language is not None:
+        environment["LANG"] = GAME_LANGUAGES[language]
+        environment["LANGUAGE"] = language
     environment.update(PROFILES[profile]["environment"])
     return environment
 

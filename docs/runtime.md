@@ -114,6 +114,8 @@ is software rendered; it costs CPU, and a game must pace itself.
 | `MUN_DISPLAY_MODE` | with `linux-arm64-gl-v0`: the display's mode as the game starts, `WIDTHxHEIGHT` (*Display*) |
 | `MUN_MENU_ENTRY` | the `ID` of the option of the game's menu the player chose ([game-cards.md](game-cards.md#the-games-menu)); absent for Play |
 | `MUN_DISPLAY_SOCKET` | its session's endpoint to the front display, for a game that declares `mun-display/1` ([front-display.md](front-display.md)); absent when the console gives none |
+| `MUN_LANGUAGE` | the console's language as the player starts the game: `en` or `es`; absent when the shell did not say |
+| `LANG`, `LANGUAGE` | the same language for engines and libraries that read these: `en_US.UTF-8` and `en`, or `es_ES.UTF-8` and `es`. The console carries no locale data, so `setlocale()` with it gives `C`, as without it |
 | `HOME` | the session's `work/` |
 
 For a card of the earlier naming generation (`neptune.toml`), every `MUN_`

@@ -6,7 +6,9 @@ saves: [docs/saves.md](../../docs/saves.md).
 
 ## Flow
 
-1. The shell sends `launch {slot, serial, version}` over `/run/mun/launchd.sock`.
+1. The shell sends `launch {slot, serial, version}` over `/run/mun/launchd.sock`,
+   with `entry` (an option of the game's menu) and `language` (the console's,
+   `en` or `es`, passed to the game: [runtime.md](../../docs/runtime.md#environment)) when it has them.
 2. launchd checks, at that moment, that mun-cardd is connected and that the
    active card is exactly that slot/serial/version, valid, `kind = game` with
    an entry. Otherwise it answers `busy`, `reader_unavailable`, `card_mismatch`

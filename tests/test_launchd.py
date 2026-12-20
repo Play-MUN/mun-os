@@ -639,6 +639,30 @@ class LaunchTests(unittest.TestCase):
                                                         "entry": "gallery"})["error"]["code"], "entry_unknown",
                          "a card without a menu offers no option")
 
+    def test_the_consoles_language_reaches_the_game_and_an_unknown_one_is_not_told(self):
+        # The shell sends its language with the launch (docs/runtime.md, Environment); the values the game reads
+        # are the contract's: the language, and the POSIX locale name of the console's two languages.
+        for language, posix in (("es", "es_ES.UTF-8"), ("en", "en_US.UTF-8")):
+            h = Harness(game_card())
+            sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0", "language": language})["session"]
+            self.assertEqual(h.m.session["language"], language)
+            env = launchd.unit_environment("linux-arm64-gl-v0", sid, h.m.session, Path("/x") / sid)
+            self.assertEqual((env["MUN_LANGUAGE"], env["LANG"], env["LANGUAGE"]), (language, posix, language))
+            earlier = launchd.unit_environment("linux-arm64-v0", sid, dict(h.m.session, naming="earlier"), Path("/x"))
+            self.assertEqual(earlier["NEPTUNE_LANGUAGE"], language, "both names, as every MUN_ variable")
+        for unknown in (None, "fr", "es_ES", "ES", 5, ["es"], {"es": 1}):
+            h = Harness(game_card())
+            request = {"slot": "c1", "serial": "NPT-game", "version": "0.1.0"}
+            if unknown is not None:
+                request["language"] = unknown
+            reply = h.m.launch(request)
+            self.assertTrue(reply["accepted"], "a hint the console cannot use does not refuse the game: %r" % (unknown,))
+            self.assertIsNone(h.m.session["language"])
+            env = launchd.unit_environment("linux-arm64-gl-v0", reply["session"], h.m.session, Path("/x"))
+            self.assertFalse({"MUN_LANGUAGE", "LANG", "LANGUAGE"} & set(env), unknown)
+        # A record written before the language existed, or altered on disk, tells nothing either.
+        self.assertNotIn("LANG", launchd.unit_environment("linux-arm64-gl-v0", "s1", {"language": "xx"}, Path("/x")))
+
     def test_duplicate_requests_are_busy(self):
         h = Harness(game_card())
         first = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})

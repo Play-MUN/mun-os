@@ -282,6 +282,11 @@ class GameCacheInTheUnit(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
         self.runner = RecordedRunner(self.tmp / "launch")
         self.runner.root.mkdir()
+        # The temporary cache root stands for the mounted cache volume.
+        (self.tmp / "cache").mkdir()
+        mounted = patch.object(launchd.game_cache, "volume_ready", lambda root: root == self.tmp / "cache")
+        mounted.start()
+        self.addCleanup(mounted.stop)
 
     def launched(self, edition):
         h = Harness(dict(game_card(), edition=edition) if edition else game_card())
@@ -303,7 +308,13 @@ class GameCacheInTheUnit(unittest.TestCase):
     def test_a_game_whose_edition_is_not_known_yet_starts_without_one(self):
         sid, cmd = self.launched(None)
         self.assertFalse([arg for arg in cmd if "XDG_CACHE_HOME" in arg or arg.startswith("BindPaths=") and "/cache" in arg])
-        self.assertFalse((self.tmp / "cache").exists(), "nothing made for it")
+        self.assertEqual(list((self.tmp / "cache").iterdir()), [], "nothing made for it")
+
+    def test_a_console_without_the_cache_volume_starts_the_game_without_one(self):
+        with patch.object(launchd.game_cache, "volume_ready", lambda root: False):
+            sid, cmd = self.launched("ab" * 16)
+        self.assertFalse([arg for arg in cmd if "XDG_CACHE_HOME" in arg or arg.startswith("BindPaths=") and "/cache" in arg])
+        self.assertEqual(list((self.tmp / "cache").iterdir()), [], "nothing written outside a volume")
 
 
 class TheEditionKeptForRecovery(unittest.TestCase):
@@ -1860,6 +1871,27 @@ def unit_file(name: str) -> dict:
 class LauncherUnitTests(unittest.TestCase):
     """While a game runs, the launcher is what ends the session when the card
     goes and what brings the shell back: its unit may never stay stopped."""
+
+    def test_the_launcher_may_write_the_cache_volume_and_starts_without_it(self):
+        # ProtectSystem=strict makes /var/lib read-only for the launcher: the cache root
+        # needs its own exception, or every cache silently fails (game_cache.prepare).
+        unit = unit_file("mun-launchd.service")
+        service, wants = unit["Service"], unit["Unit"]
+        self.assertIn(("ProtectSystem", "strict"), service)
+        self.assertIn(("ReadWritePaths", "-" + str(launchd.game_cache.VOLUME_MOUNT)), service)
+        self.assertIn(("Wants", "var-lib-mun-cache.mount"), wants)
+        self.assertIn(("After", "var-lib-mun-cache.mount"), wants)
+        self.assertNotIn("var-lib-mun-cache.mount", " ".join(v for k, v in wants if k in ("Requires", "BindsTo")))
+
+    def test_the_cache_volume_is_the_one_the_launcher_and_its_check_name(self):
+        mount = dict(unit_file("var-lib-mun-cache.mount")["Mount"])
+        self.assertEqual(mount["What"], str(launchd.game_cache.VOLUME_IMAGE))
+        self.assertEqual(mount["Where"], str(launchd.game_cache.VOLUME_MOUNT))
+        self.assertEqual(Path(mount["Where"]), Path("/var/lib/mun/cache"), "GAME_CACHE_ROOT's default")
+        self.assertTrue({"nodev", "nosuid", "noexec"} <= set(mount["Options"].split(",")))
+        check = unit_file("mun-game-cache.service")
+        self.assertIn(("Before", "var-lib-mun-cache.mount shutdown.target"), check["Unit"])
+        self.assertIn("game_cache.py volume", dict(check["Service"])["ExecStart"])
 
     def test_the_launcher_is_restarted_however_often_and_however_it_ended(self):
         unit = unit_file("mun-launchd.service")

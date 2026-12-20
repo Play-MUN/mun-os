@@ -1,0 +1,17 @@
+# Games' cache volume (game_cache.py, docs/runtime.md: Cache): checks the
+# image the caches live in, or makes an empty one of fixed size with every
+# block allocated, before var-lib-mun-cache.mount mounts it. When there is
+# no room for one the unit still succeeds: games then run without caches.
+[Unit]
+Description=MUN games' cache volume (check or make its image)
+DefaultDependencies=no
+After=systemd-remount-fs.service mun-reset.service
+Before=var-lib-mun-cache.mount shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/mun
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -B /opt/mun/launchd/game_cache.py volume
+TimeoutStartSec=300

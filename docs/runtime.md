@@ -136,16 +136,26 @@ and named by `XDG_CACHE_HOME` (Mesa keeps its shader cache there by itself).
 
 - **Only its own.** The caches live under `/var/lib/mun/cache`, which only
   root can open; a session sees its game's directory and no other.
+- **On a volume of their own.** That directory is a file system of fixed
+  size, `/var/lib/mun/cache.img`, with every block allocated when it is
+  made: 2 GiB, or a quarter of the file system it is made on when that is
+  less (1.5 GiB on the console's 6 GiB root), and only when 1 GiB stays free
+  beside it. What a game writes into its cache while it runs can fill that
+  volume, never the console's storage: there a write fails (`ENOSPC`), the
+  engine or driver goes on without caching, and the system, the library and
+  the saves keep their room. An image found damaged or of another size at
+  boot is made again, empty.
 - **Regenerable, never a save.** Nothing in it is backed up, copied with a
   game or kept by a reset. A game must start, more slowly, with it empty.
-- **Bounded.** A game's cache past 512 MiB is emptied at its next launch,
-  and while all of them together exceed 2 GiB the least recently launched
-  games' caches are removed. The game being launched keeps its own.
+- **Bounded at each launch.** A game's cache past 512 MiB is emptied at its
+  next launch, and while all of them together exceed three quarters of the
+  volume the least recently launched games' caches are removed, so that the
+  game being launched, which keeps its own, has room to grow.
 - **Dropped with the system.** A cache made under another build of the OS
   (another image may carry another graphics driver) is emptied.
 - **Not always there.** A game whose edition the console has not read yet,
-  or a console that cannot make the directory, starts without one: no
-  `XDG_CACHE_HOME`, and the launch goes on.
+  or a console without the volume (no room for it, or it could not be
+  mounted), starts without one: no `XDG_CACHE_HOME`, and the launch goes on.
 
 ## Display
 
@@ -391,6 +401,7 @@ console before a release says otherwise.
 | --- | --- | --- | --- | --- |
 | The entry (the executable) | 64 MiB, a little-endian AArch64 ELF | It is copied into RAM before it runs, so nothing is executed from the medium and taking the medium out cannot pull code from under the game; the bound leaves the launch file system room for the rest of the session | Empty or larger: `entry_too_large`; not a regular file: `entry_not_file`; not an AArch64 ELF: `entry_not_executable`. Nothing is copied | `services/mun-cardd/cardd.py` (`STAGE_MAX_BYTES`) |
 | The launch file system | 128 MiB in all, in RAM | It holds the entry's copy, the game's HOME, the session directory and the saves being written, for one session at a time, in the console's memory | A write that does not fit fails (`ENOSPC`) | `services/mun-launchd/deploy/run-mun-launch.mount` |
+| The games' cache volume | 2 GiB, or a quarter of the file system it is made on when that is less; made only when 1 GiB stays free beside it | A game writes into its cache while it runs: a file system of its own keeps what it writes from filling the console's storage, where the system, the library and the saves are ([cache](#cache)) | A write into a cache fails (`ENOSPC`); the engine or driver goes on without caching. At the next launch the caches are trimmed (512 MiB a game, three quarters of the volume in all) | `services/mun-launchd/game_cache.py`, `services/mun-launchd/deploy/var-lib-mun-cache.mount` |
 | Memory, `linux-arm64-v0` / `linux-arm64-gl-v0` | 512 MiB / 2 GiB, the GPU's buffers included | *Provisional*: measured for a software-rendered 2D game; the console's own services and a margin must stay free while a game runs | The kernel's out-of-memory killer ends the game. The session is `crashed` when its main process is killed; a main process that still exits 0 is `exited`, with the unit's failure recorded beside it | `services/mun-launchd/launchd.py` (`PROFILES`) |
 | Tasks | 32 / 64 | *Provisional*, as memory: it bounds what one game can start | A new thread or process fails (`EAGAIN`) | same |
 | The session's `/dev/shm` | 128 MiB / 512 MiB | *Provisional*, as memory: shared memory is RAM, bounded inside the memory ceiling | A write that does not fit fails (`ENOSPC`) | same |

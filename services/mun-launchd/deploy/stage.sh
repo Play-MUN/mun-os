@@ -2,7 +2,7 @@
 # Install mun-launchd's files under DESTDIR, the image root in an image
 # build (os/mkosi). The launcher,
 # the cleanup helper, the exec tmpfs, the cleanup and restore units, the
-# launcher unit, the users it needs and the content mount point with its
+# games' cache volume and its mount, the launcher unit, the users it needs and the content mount point with its
 # earlier name (deploy/tmpfiles.conf). No packages or activation here.
 #
 #   deploy/stage.sh SRC_DIR DESTDIR
@@ -31,7 +31,7 @@ install -m 0644 "$SRC/README.md" "$DESTDIR$PREFIX/README.md"
 install -m 0755 "$SRC/deploy/mun-launch-cleanup" "$DESTDIR/usr/local/libexec/mun-launch-cleanup"
 ln -sf "$PREFIX/performance.py" "$DESTDIR/usr/local/libexec/mun-performance"
 for unit in run-mun-launch.mount mun-shell-restore.service mun-launch-cleanup@.service mun-launchd.service \
-            mun-performance.service; do
+            mun-performance.service mun-game-cache.service var-lib-mun-cache.mount; do
     install -m 0644 "$SRC/deploy/$unit" "$DESTDIR/etc/systemd/system/$unit"
 done
 install -m 0644 "$SRC/deploy/sysusers.conf" "$DESTDIR/usr/lib/sysusers.d/mun-launchd.conf"

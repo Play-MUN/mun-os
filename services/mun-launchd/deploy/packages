@@ -3,3 +3,5 @@
 python3
 systemd
 util-linux
+# the games' cache volume: mkfs.ext4 and e2fsck (game_cache.py)
+e2fsprogs

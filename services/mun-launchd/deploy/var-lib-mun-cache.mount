@@ -1,0 +1,15 @@
+# Games' cache volume (game_cache.py, docs/runtime.md: Cache): a file system
+# of its own, so that what games write into their caches is bounded by the
+# kernel and can never fill the console's storage. The launcher wants it but
+# does not need it: without it a game starts without a cache.
+[Unit]
+Description=MUN games' cache volume
+Requires=mun-game-cache.service
+After=mun-game-cache.service
+ConditionPathExists=/var/lib/mun/cache.img
+
+[Mount]
+What=/var/lib/mun/cache.img
+Where=/var/lib/mun/cache
+Type=ext4
+Options=loop,nodev,nosuid,noexec,noatime

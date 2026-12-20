@@ -79,7 +79,11 @@ PLAN: Tuple[Tuple[str, str], ...] = (
     ("var/lib/mun/launchd/launches.jsonl", "file"),
     ("var/lib/mun/launchd/launches.jsonl.1", "file"),
     # Games' caches (services/mun-launchd/game_cache.py): regenerable, and
-    # they say which games were played.
+    # they say which games were played. The volume they live on is removed
+    # whole (an empty one is made at the next boot); its mount point is
+    # emptied too, for a console that had no volume.
+    ("var/lib/mun/cache.img", "file"),
+    ("var/lib/mun/cache.img.part", "file"),
     ("var/lib/mun/cache", "contents"),
     # The system's history: which cards and games were used, errors.
     ("var/log/journal", "contents"),

@@ -16,7 +16,7 @@ saves as the contracts describe ([running a game](../runtime.md)):
 | | `linux-arm64-v0` | `linux-arm64-gl-v0` (provisional) |
 | --- | --- | --- |
 | For | a game that draws on the framebuffer and reads evdev input | a game on SDL2, OpenGL and OpenAL |
-| Links against | nothing, or only the system's own C libraries (static is simplest) | the libraries the image provides: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, GBM), ALSA, libstdc++ |
+| Links against | nothing, or only the system's own C libraries (static is simplest) | the libraries the image provides: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, OpenGL ES, GBM), udev, ALSA, libstdc++ |
 | Display | the framebuffer, at the size the kernel set at boot | the console's resolution, current when the game starts (`MUN_DISPLAY_MODE`) |
 | Card | `./mun card create … --variant game` | `./mun card create … --variant game-gl` |
 

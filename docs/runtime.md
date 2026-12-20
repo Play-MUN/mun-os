@@ -88,9 +88,15 @@ assumed) and finds keyboards by capability.
 **`linux-arm64-gl-v0`.** The game becomes DRM master by opening the card
 node; the console runs no display or sound server, which is why the
 environment hints are set. For now a GL-profile game links dynamically
-against system libraries the image provides: SDL2, OpenAL Soft, tinyxml2,
-Mesa (`libgl1`, `libegl1`, `libgbm1`, `libgl1-mesa-dri`), ALSA and
-libstdc++ ([the list](../services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages)).
+against system libraries the image provides, each a Debian package
+([the list](../services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages)):
+SDL2 (`libsdl2-2.0-0`), OpenAL Soft (`libopenal1`), tinyxml2
+(`libtinyxml2-11`), Mesa's OpenGL, EGL, OpenGL ES and GBM (`libgl1`,
+`libegl1`, `libgles2`, `libgbm1`, `libgl1-mesa-dri`), udev's library
+(`libudev1`), ALSA (`libasound2t64`) and libstdc++ (`libstdc++6`). SDL opens
+some of them only at run time, so a game's own `NEEDED` list does not show
+them: `libGLESv2.so.2` for an OpenGL ES context (the renderer of engines such
+as Godot 3), `libudev.so.1` to find input devices.
 Each image records their exact versions in its `BUILD-INFO.json`. The list is
 a version record, not an ABI promise. In the QEMU development image, OpenGL
 is software rendered; it costs CPU, and a game must pace itself.

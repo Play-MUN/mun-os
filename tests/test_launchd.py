@@ -225,14 +225,22 @@ class RecordedRunner(launchd.Runner):
         # Not Runner.__init__, which looks up the game's user of a console.
         self.root, self.uid, self.gid = root, os.getuid(), os.getgid()
         self.units = FakeRunner()
+        self.commands = []    # each systemd-run command line start_unit() built
 
     def prepare_dir(self, sid):
         (self.root / sid / "work").mkdir(parents=True)
         return self.root / sid
 
     def start_unit(self, sid, session):
-        with patch.object(launchd.subprocess, "run", return_value=launchd.subprocess.CompletedProcess([], 0)):
+        # Games' caches and the image's identity in the temporary root, never the host's /var/lib/mun.
+        release = self.root.parent / "release"
+        if not release.exists():
+            release.write_text('build_id = "20261220T000000Z-0123456789ab"\n')
+        with patch.object(launchd.subprocess, "run", return_value=launchd.subprocess.CompletedProcess([], 0)) as run, \
+                patch.object(launchd, "GAME_CACHE_ROOT", self.root.parent / "cache"), \
+                patch.object(launchd, "RELEASE_FILE", release):
             super().start_unit(sid, session)
+        self.commands.append(run.call_args[0][0])
         self.units.start_unit(sid, session)
 
     def list_game_units(self):
@@ -262,6 +270,40 @@ class RecordedRunner(launchd.Runner):
     def record(self, sid):
         path = self.root / sid / "session.json"
         return json.loads(path.read_text()) if path.exists() else None
+
+
+class GameCacheInTheUnit(unittest.TestCase):
+    """A game's cache reaches its unit (game_cache.py, docs/runtime.md: Cache): bound writable at <session>/cache
+    and named by XDG_CACHE_HOME, or absent, with the launch going on, when the console cannot keep one."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        self.runner = RecordedRunner(self.tmp / "launch")
+        self.runner.root.mkdir()
+
+    def launched(self, edition):
+        h = Harness(dict(game_card(), edition=edition) if edition else game_card())
+        h.m.runner = self.runner
+        sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
+        h.pump(); h.advance(0.5)
+        self.assertEqual(h.m.state, "running", "a cache, or none, never stops the game")
+        return sid, self.runner.commands[-1]
+
+    def test_a_game_of_a_known_edition_gets_its_own_cache(self):
+        edition = "ab" * 16
+        sid, cmd = self.launched(edition)
+        data = self.tmp / "cache" / f"mun.collect@{edition}" / "data"
+        session_cache = self.runner.root / sid / "cache"
+        self.assertTrue(data.is_dir())
+        self.assertIn(f"BindPaths={data}:{session_cache}", cmd)
+        self.assertIn(f"--setenv=XDG_CACHE_HOME={session_cache}", cmd)
+
+    def test_a_game_whose_edition_is_not_known_yet_starts_without_one(self):
+        sid, cmd = self.launched(None)
+        self.assertFalse([arg for arg in cmd if "XDG_CACHE_HOME" in arg or arg.startswith("BindPaths=") and "/cache" in arg])
+        self.assertFalse((self.tmp / "cache").exists(), "nothing made for it")
 
 
 class TheEditionKeptForRecovery(unittest.TestCase):

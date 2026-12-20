@@ -18,7 +18,7 @@ the four together are `make test`:
 | Target | Modules | Checks | About |
 | --- | --- | --- | --- |
 | `make check-card` | 14 | the card tool: manifests, images, editions, MUN Shape packages | 105 s |
-| `make check-services` | 38 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
+| `make check-services` | 39 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
 | `make check-shell` | 4, and the shell's host tests in C++ and JavaScript | what the shell's checks rest on, its display rules and its interface logic | 3 s, its C++ tests once built |
 | `make check-host` | 24, and the documentation check | the image composition, `./mun dev`, the laboratory tool, staging, this repository's own rules | 55 s |
 
@@ -45,6 +45,7 @@ by every image build.
 | `test_launch_cleanup.py` | The cleanup helper and unit |
 | `test_launch_record.py` | The durable record of launch stages: order, syncing, bounds, sessions cut short, launches refused before they start |
 | `test_system_button.py` | The system button during a game: the hold, devices that come and go, what it ends in each state of a launch |
+| `test_game_cache.py` | A game's cache between sessions: its key, the OS build that drops it, its bounds, links left by a game |
 | `test_first_image.py` | A game's first picture: when the launcher can tell it, the stage it records, the end of a session that shows none |
 | `test_preflight.py` | What refuses a launch before the dashboard stops: no display plugged in, a thermal zone at its limit; the limits read from the kernel's trip points |
 | `test_deploy.py` | The services' staging scripts, run into temporary roots |

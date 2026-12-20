@@ -96,7 +96,7 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_stays_in_var_and_never_names_a_card(self):
         for pattern, how in reset.PLAN:
-            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/lib/mun-wifi", "var/lib/mun-internet", "var/lib/bluetooth", "var/cache/mun-shell", "var/log/", "var/lib/mun/display/", "var/lib/mun/launchd/")), pattern)
+            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/lib/mun-wifi", "var/lib/mun-internet", "var/lib/bluetooth", "var/cache/mun-shell", "var/log/", "var/lib/mun/display/", "var/lib/mun/launchd/", "var/lib/mun/cache")), pattern)
             # The console's library and its saves are the player's games: never in the plan.
             self.assertFalse(pattern.startswith(("var/lib/mun/library", "var/lib/mun/saves")), pattern)
             self.assertNotIn("*", pattern.split("var/lib/mun/", 1)[-1] if pattern.startswith("var/lib/mun/") else "",

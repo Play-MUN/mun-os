@@ -39,6 +39,7 @@ from card_link import (CARDD_SOCKET, PREPARE_TIMEOUT, SAVE_TIMEOUT, card_records
 from directory_saves import CARD_NOT_HELD, DIRECTORY_SAVE_SCHEMA, DirectorySync, SaveDirectory
 from display_hold import DisplayHold
 from launch_record import LaunchRecord
+import game_cache
 import preflight
 from front_display import FrontDisplay
 from system_button import SystemButton
@@ -77,6 +78,10 @@ CLEANUP_TIMEOUT = 15.0
 # superblock: the service's read-write window for a save (docs/saves.md) never
 # reaches the game, whose mount stays read-only on its own flags.
 CONTENT_MOUNT = Path(os.environ.get("MUN_CONTENT_MOUNT", "/run/mun/card"))
+# A game's cache between its sessions (game_cache.py, docs/runtime.md: Cache), and
+# the image's identity, whose OS build tells a cache made under another one.
+GAME_CACHE_ROOT = Path(os.environ.get("MUN_GAME_CACHE", "/var/lib/mun/cache"))
+RELEASE_FILE = Path(os.environ.get("MUN_RELEASE_FILE", "/usr/lib/mun/release"))
 # The same place under its name from before the MUN naming (docs/game-cards.md): a
 # symbolic link to CONTENT_MOUNT that deploy/tmpfiles.conf creates, for games
 # with /run/neptune/card compiled in. Resolved inside the game's namespace,
@@ -1297,7 +1302,7 @@ def _sees_first_image(profile: Optional[str]) -> bool:
 
 
 def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optional[dict] = None,
-                    display_socket: Optional[str] = None) -> List[str]:
+                    display_socket: Optional[str] = None, cache: Optional[Path] = None) -> List[str]:
     """systemd properties of a game unit for `profile`; raises for an unknown one.
     `content` is the card's {"device", "root"} to mount read-only at CONTENT_MOUNT
     (mount access), or None for a copy-only game."""
@@ -1349,6 +1354,10 @@ def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optio
         # restarted) is left out, and the game plays as on a console without
         # the panel; the front display is never on a launch's path.
         properties.append(f"BindPaths=-{display_socket}:{GAME_DISPLAY_SOCKET}")
+    if cache is not None:
+        # The game's own cache (game_cache.py), writable at <session>/cache. The
+        # other games' stay out of reach under their root-only parent.
+        properties.append(f"BindPaths={cache}:{dest / 'cache'}")
     # The cleanup runs as root when the unit stops, whatever happened to
     # launchd: copy gone, shell back if no launcher is there to do it. It is a
     # unit of its own, in the host's mount namespace, and not ExecStopPost=:
@@ -1393,7 +1402,8 @@ def menu_ids(info: dict) -> List[str]:
         if isinstance(menu, list) else []
 
 
-def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path) -> Dict[str, str]:
+def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path,
+                     cache: bool = False) -> Dict[str, str]:
     """Environment a game unit receives: session facts, the save contract, profile hints."""
     if profile not in PROFILES:
         raise RuntimeError(f"unknown runtime profile {profile!r}")
@@ -1425,6 +1435,8 @@ def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path
     prefixes = GAME_ENV_PREFIXES[card_naming(session)]
     environment = {prefix + name: value for name, value in facts.items() for prefix in prefixes}
     environment["HOME"] = str(dest / "work")
+    if cache:
+        environment["XDG_CACHE_HOME"] = str(dest / "cache")   # kept between sessions (game_cache.py)
     if language is not None:
         environment["LANG"] = GAME_LANGUAGES[language]
         environment["LANGUAGE"] = language
@@ -1489,6 +1501,9 @@ class Runner:
         work = dest / "work"
         work.mkdir(mode=0o700)
         os.chown(work, self.uid, self.gid)      # the only writable place for the game
+        cache = dest / "cache"
+        cache.mkdir(mode=0o750)                 # where the game's cache is bound, when it has one
+        os.chown(cache, 0, self.gid)
         return dest
 
     def remove_dir(self, sid: str) -> None:
@@ -1553,9 +1568,14 @@ class Runner:
         # unit_status() has read them; forget_unit() removes it then.
         cmd = ["systemd-run", "--unit", self.unit_name(sid)[:-8], "--description", f"Game session {sid}",
                "--uid", str(self.uid), "--gid", str(self.gid), "--quiet"]
-        for prop in unit_properties(profile, sid, dest, session.get("content"), session.get("display_socket")):
+        # Its cache, or none this time: a cache never stops a game (game_cache.py).
+        cache = game_cache.prepare(GAME_CACHE_ROOT,
+                                   game_cache.cache_key(session.get("card_id"), session.get("edition")),
+                                   game_cache.build_id(RELEASE_FILE), self.uid, self.gid, log=log)
+        for prop in unit_properties(profile, sid, dest, session.get("content"), session.get("display_socket"),
+                                    cache):
             cmd += ["--property", prop]
-        for name, value in unit_environment(profile, sid, session, dest).items():
+        for name, value in unit_environment(profile, sid, session, dest, cache=cache is not None).items():
             cmd.append(f"--setenv={name}={value}")
         cmd += ["--", str(dest / "game")]
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)

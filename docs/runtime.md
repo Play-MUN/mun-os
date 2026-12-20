@@ -47,7 +47,9 @@ stay inserted during play: removing it ends the session.
   - a `/dev/shm` of its own, in RAM: 128 MiB for `linux-arm64-v0` and
     512 MiB for `linux-arm64-gl-v0`, counted against the session's memory
     and gone with the session, like its own `/dev/mqueue` and System V IPC
-    (`PrivateIPC`). Nothing a game leaves there reaches the next session.
+    (`PrivateIPC`). Nothing a game leaves there reaches the next session;
+  - its cache, `<session>/cache`, also `XDG_CACHE_HOME`, on the console's
+    storage and kept between its sessions (*Cache*, below).
 
   None of them is on the card: only saves reach it ([saves.md](saves.md)).
 - **Devices.** Only those of its runtime profile (below).
@@ -117,11 +119,33 @@ is software rendered; it costs CPU, and a game must pace itself.
 | `MUN_LANGUAGE` | the console's language as the player starts the game: `en` or `es`; absent when the shell did not say |
 | `LANG`, `LANGUAGE` | the same language for engines and libraries that read these: `en_US.UTF-8` and `en`, or `es_ES.UTF-8` and `es`. The console carries no locale data, so `setlocale()` with it gives `C`, as without it |
 | `HOME` | the session's `work/` |
+| `XDG_CACHE_HOME` | the game's cache (*Cache*); absent when it has none this time |
 
 For a card of the earlier naming generation (`neptune.toml`), every `MUN_`
 variable is also published, with the same value, under its `NEPTUNE_` name,
 which games on those cards were built against. A card with `mun.toml` gets
 `MUN_*` only ([game-cards.md](game-cards.md#naming-generations)).
+
+## Cache
+
+An engine keeps compiled shaders and pipelines between runs. On the console
+the first start of a large game has taken 55 s and the next one 3 s with them
+kept. Each game therefore has one cache directory per edition on the
+console's storage, outside its card, bound writable at `<session>/cache`
+and named by `XDG_CACHE_HOME` (Mesa keeps its shader cache there by itself).
+
+- **Only its own.** The caches live under `/var/lib/mun/cache`, which only
+  root can open; a session sees its game's directory and no other.
+- **Regenerable, never a save.** Nothing in it is backed up, copied with a
+  game or kept by a reset. A game must start, more slowly, with it empty.
+- **Bounded.** A game's cache past 512 MiB is emptied at its next launch,
+  and while all of them together exceed 2 GiB the least recently launched
+  games' caches are removed. The game being launched keeps its own.
+- **Dropped with the system.** A cache made under another build of the OS
+  (another image may carry another graphics driver) is emptied.
+- **Not always there.** A game whose edition the console has not read yet,
+  or a console that cannot make the directory, starts without one: no
+  `XDG_CACHE_HOME`, and the launch goes on.
 
 ## Display
 

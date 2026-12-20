@@ -152,6 +152,7 @@ hardware. Their defaults are the product's layout:
 | `MUN_CARDD_SAVE_STORE`, `MUN_CARDD_CATALOGUE` | `/var/lib/mun/saves`, `/usr/lib/mun/catalogue.json` |
 | `MUN_LAUNCH_ROOT`, `MUN_CONTENT_MOUNT`, `MUN_SHAPE_ROOT` | `/run/mun/launch`, `/run/mun/card`, `/run/mun/shape` |
 | `MUN_LAUNCH_RECORD` | `/var/lib/mun/launchd/launches.jsonl` |
+| `MUN_GAME_CACHE`, `MUN_RELEASE_FILE` (the image's identity, whose build drops a game's cache) | `/var/lib/mun/cache`, `/usr/lib/mun/release` |
 | `MUN_NETWORK_CTRL_DIR`, `MUN_NETWORK_SYS_NET`, `MUN_NETWORK_STATE_DIR`, `MUN_NETWORK_DEFAULT_CONFIG` | `/run/wpa_supplicant`, `/sys/class/net`, `/var/lib/mun-wifi`, `/usr/lib/mun/wifi-default.conf` |
 | `MUN_NETWORK_SYSTEMCTL`, `MUN_NETWORK_WPA_SUPPLICANT` | `/usr/bin/systemctl`, `/usr/sbin/wpa_supplicant` |
 | `MUN_NETWORK_INTERNET_DIR`, `MUN_NETWORK_NETWORKD_RUN`, `MUN_NETWORK_NETWORKCTL` | `/var/lib/mun-internet`, `/run/systemd/network`, `/usr/bin/networkctl` |

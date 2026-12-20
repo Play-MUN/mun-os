@@ -23,6 +23,7 @@ What it never does:
 | `/var/lib/mun-wifi/` | the Wi-Fi networks the player chose, their passphrases, and whether Wi-Fi was turned off | emptied: Wi-Fi is on and knows no network | mun-network, wpa_supplicant |
 | `/var/lib/mun-internet/` | the player's leave for the console to connect at all | emptied: the console is offline until it is given again | mun-network |
 | `/var/lib/mun/display/language`, `/var/lib/mun/display/preferences.json`, and `/var/lib/mun/display/language.part`, `/var/lib/mun/display/preferences.json.part` (a write cut short) | the front display's language, and the player's Off and brightness for it | deleted: the display starts lit, at the normal level (12), its scenes in English until the console's language is chosen again | mun-displayd |
+| `/var/lib/mun/cache/` | the games' caches of compiled shaders and pipelines, which also say which games were played ([cache](../../docs/runtime.md#cache)) | emptied: each game makes its own again, more slowly the first time | mun-launchd |
 | `/var/lib/mun/launchd/launches.jsonl`, `/var/lib/mun/launchd/launches.jsonl.1` (the part rotated out) | the record of launches, refused and accepted ([launch record](../../docs/runtime.md#launch-record)) | deleted | mun-launchd |
 | `/var/log/journal/` | the system's history: which cards and games were used, errors | emptied | journald |
 | `/var/log/wtmp`, `/var/log/btmp`, `/var/log/lastlog` | the record of boots and sessions | emptied | systemd, login |

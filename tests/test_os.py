@@ -73,6 +73,16 @@ class CompositionTests(unittest.TestCase):
             missing = set(package_file(path)) - image
             self.assertFalse(missing, f"{path.relative_to(ROOT)} lists packages the image lacks: {sorted(missing)}")
 
+    def test_the_gl_profile_contract_names_every_library_the_image_promises(self):
+        # docs/runtime.md is what a developer reads; the list is what the image installs. Each package of the
+        # list is named there, as `package`, and the contract names no other package (a library's file name,
+        # `libname.so.N`, is not one).
+        promised = package_file(ROOT / "services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages")
+        contract = (ROOT / "docs/runtime.md").read_text()
+        section = contract[contract.index("**`linux-arm64-gl-v0`.**"):contract.index("## Environment")]
+        named = {name for name in re.findall(r"`(lib[a-z0-9.+-]+)`", section) if ".so" not in name}
+        self.assertEqual(sorted(named), sorted(promised))
+
     def test_every_service_build_package_is_in_the_build_overlay(self):
         overlay = set(mkosi_list(MKOSI / "mkosi.conf", "BuildPackages"))
         for path in sorted(ROOT.glob("services/*/deploy/build-packages")):

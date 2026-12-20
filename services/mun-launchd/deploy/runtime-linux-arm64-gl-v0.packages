@@ -6,7 +6,9 @@ libopenal1
 libtinyxml2-11
 libgl1
 libegl1
+libgles2
 libgbm1
 libgl1-mesa-dri
 libasound2t64
+libudev1
 libstdc++6

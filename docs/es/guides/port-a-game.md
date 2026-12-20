@@ -17,7 +17,7 @@ y las partidas de la tarjeta como dicen los contratos
 | | `linux-arm64-v0` | `linux-arm64-gl-v0` (provisional) |
 | --- | --- | --- |
 | Para | un juego que dibuja en el framebuffer y lee la entrada de evdev | un juego con SDL2, OpenGL y OpenAL |
-| Se enlaza con | nada, o solo las bibliotecas de C del propio sistema (lo más sencillo es estático) | las bibliotecas que trae la imagen: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, GBM), ALSA, libstdc++ |
+| Se enlaza con | nada, o solo las bibliotecas de C del propio sistema (lo más sencillo es estático) | las bibliotecas que trae la imagen: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, OpenGL ES, GBM), udev, ALSA, libstdc++ |
 | Pantalla | el framebuffer, al tamaño que fijó el núcleo al arrancar | la resolución de la consola, la vigente cuando arranca el juego (`MUN_DISPLAY_MODE`) |
 | Tarjeta | `./mun card create … --variant game` | `./mun card create … --variant game-gl` |
 

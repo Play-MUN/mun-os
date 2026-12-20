@@ -122,9 +122,12 @@ Every message is a 16-byte header, little-endian, and its payload:
 - **clear** has no payload: the game's picture goes.
 
 Nothing else is answered: a frame is never acknowledged, and nothing says
-whether it was seen. The panel shows at most the rate the hello gave, one
-frame every 1 / rate seconds, the newest one each time; nothing queues, and a
-frame replaced before its turn is never shown. A game that sends much faster
+whether it was seen. The rate the hello gave holds for the whole session:
+its first picture is up at once, and each later one waits for its turn, one
+every 1 / rate seconds, the newest frame then; nothing queues, and a frame
+replaced before its turn is never shown. A clear takes the picture off at
+once, and so does an expiry; neither gives the next frame an earlier turn,
+and a frame cleared or expired before its turn never appears. A game that sends much faster
 finds its socket full, and should drop that frame rather than wait. A message that is malformed, of another version or of
 the wrong length is dropped.
 

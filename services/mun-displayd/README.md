@@ -212,10 +212,14 @@ during its session, and nothing else: no brightness, no scenes, no device.
 - **The wire.** A 16-byte header (`MUND`, version 1, kind, flags, expiry,
   spare) and a payload: `hello` (answered with the panel's 256 × 64, 4 bits,
   30 frames a second), `frame` (8,192 bytes, as a scene's frame) with an
-  optional expiry, and `clear`. The newest frame wins, drawn once a frame
-  slot (1 / 30 s), however fast the game sends; nothing queues; no frame is
-  acknowledged, nor whether it was seen. A bad datagram is dropped
-  and counted.
+  optional expiry, and `clear`. The rate is the session's (`Session`): its
+  first picture is up at once, each later one at most once a frame slot
+  (1 / 30 s), the newest then, however fast the game sends and whatever it
+  clears or lets expire between them. A clear or an expiry takes the
+  picture off at once; a frame cleared or expired before its slot never
+  appears, and one waiting for its slot on a dark panel wakes the loop
+  then. Nothing queues; no frame is acknowledged, nor whether it was seen.
+  A bad datagram is dropped and counted.
 - **What is shown.** The game's newest frame while it sends them, under the
   player's Off, sleep and panel care, at the player's brightness. After
   sleep or the player's Off, the player's next action (`activity`) or

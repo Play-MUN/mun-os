@@ -139,18 +139,36 @@ class Content:
 
 
 class Session:
-    """A game's session as the player knows it: its newest frame and when that frame stops counting."""
+    """A game's session as the player knows it: its newest frame, when that frame stops counting, and when the
+    panel may take its next picture.
+
+    The rate the hello gives (FPS a second) is the session's, not a frame's: its first picture is up at once,
+    each later one when its slot of 1 / FPS comes, the newest then. A clear, an expiry, a scene or the saver
+    between two pictures takes the session's frame off the panel at once, and gives it no new first picture."""
 
     def __init__(self, sid: str):
         self.sid = sid
         self.frame: Optional[bytes] = None
         self.expires: Optional[float] = None
         self.received = self.dropped = 0
+        self.next_at: Optional[float] = None   # when the panel may take its next picture; None: at once
+        self.waiting = False   # its frame is not up and nothing keeps it away but next_at (Player.tick puts it up)
 
     def current(self, now: float) -> Optional[bytes]:
         if self.frame is None or (self.expires is not None and now >= self.expires):
             return None
         return self.frame
+
+    def free(self, now: float) -> bool:
+        return self.next_at is None or now >= self.next_at
+
+    def presented(self, now: float) -> None:
+        """The panel took a picture of the session at `now`. Taken within the slot it was allowed in, the next
+        slot follows on from it, so a loop that wakes a little late does not slow the rate; otherwise (the
+        first, after a pause, or a sweep's frame on its own clock) the slots start again from `now`."""
+        slot = 1.0 / FPS
+        last = self.next_at
+        self.next_at = (last if last is not None and last <= now < last + slot else now) + slot
 
 
 class GameContent(Content):
@@ -517,25 +535,43 @@ class Player:
         session.received += 1
         c = self.content
         if c is not None and c.kind == "game":
-            return True
+            return True   # tick draws the newest when its slot comes
         if c is not None and c.kind in ("scene", "saver") or self._refusal(now) is not None:
             # a scene the system plays ends first; the saver, sleep and the player's Off keep it away
             session.dropped += 1
+            session.waiting = False
             return False
-        if c is not None and c.kind == "hold":
-            self.held = c
-        self.show(GameContent(session, now), now)
-        journal.log("session %s: its frames are up" % sid)
+        self._game_up(now)
         return True
 
     def game_clear(self, sid: str, now: float) -> bool:
+        """The game's frame goes at once, and a picture waiting for its slot with it; the slots stay the
+        session's."""
         session = self.session
         if session is None or session.sid != sid:
             return False
         session.frame = session.expires = None
+        session.waiting = False
         if self.content is not None and self.content.kind == "game":
             self._game_gone("game clear", now)
         return True
+
+    def _game_up(self, now: float) -> None:
+        """The session's frame takes the panel, from nothing or from a held scene (kept, to come back when the
+        frame goes): now if its slot has come, else when it comes (`waiting`, tick). The caller has checked that
+        nothing keeps it away."""
+        s, c = self.session, self.content
+        if s is None:
+            return
+        if not s.free(now):
+            s.waiting = True
+            return
+        s.waiting = False
+        if c is not None and c.kind == "hold":
+            self.held = c
+        self.show(GameContent(s, now), now)
+        s.presented(now)
+        journal.log("session %s: its frames are up" % s.sid)
 
     def _game_gone(self, why: str, now: float) -> None:
         """The game's frame goes: the held scene's last frame comes back, not played again, or nothing."""
@@ -549,10 +585,26 @@ class Player:
         self.end(why)
 
     def _game_again(self, now: float) -> None:
-        """After a system scene ends, a session's standing frame takes the panel again."""
+        """After a system scene ends, a session's standing frame takes the panel again (at its slot)."""
         s = self.session
         if s is not None and s.current(now) is not None and self.content is None and self._refusal(now) is None:
-            self.show(GameContent(s, now), now)
+            self._game_up(now)
+
+    def _game_waits(self, now: float) -> bool:
+        """A session's frame waiting for its slot (`Session.waiting`) is put up when the slot comes; one that
+        expired, or that something now keeps away (a scene, the saver, sleep, the player's Off), is no longer
+        owed: what brings a standing frame back then is the end of that scene, enable or the player's action.
+        True when the frame was put up."""
+        s, c = self.session, self.content
+        if s is None or not s.waiting:
+            return False
+        if s.current(now) is None or self._refusal(now) is not None or (c is not None and c.kind != "hold"):
+            s.waiting = False
+            return False
+        if not s.free(now):
+            return False
+        self._game_up(now)
+        return True
 
     def status(self, now: float) -> Dict[str, Any]:
         c = self.content
@@ -617,6 +669,8 @@ class Player:
     def tick(self, now: float) -> None:
         """One step of what is up: the deadlines, the content's next frame, care, decoration; on a dark panel,
         care's sweep or the sleep sweep when one is due."""
+        if self._game_waits(now):
+            return
         c = self.content
         if c is None and self.panel.state == "off":
             if self._care_due(now):
@@ -643,21 +697,21 @@ class Player:
             self.sleeping, self.slept = True, self.activity
             journal.log("sleep: %.1f s without activity, sweeping to dark" % (now - self.activity))
         self.panel.set_contrast(self.target_contrast(now))
-        if c.kind == "game" and self.session is not None and self.session.current(now) is None:
+        s = self.session if c.kind == "game" else None
+        if s is not None and s.current(now) is None:
             self._game_gone("expired", now)
             return
-        slot = c.index
         if not self._advance(c, now):
             return
-        if c.kind == "game" and c.index == slot and self.sweep is None and not self.sleeping:
-            # A session's frame is drawn once a slot of 1 / FPS, the newest when its slot comes: every datagram
-            # wakes the loop (displayd.py), and a game sending faster must not get more than the rate its hello
-            # gave. A sweep has its own clock and goes on.
+        if s is not None and self.sweep is None and not self.sleeping and not s.free(now):
+            # Every datagram wakes the loop (displayd.py): a game sending faster than the rate its hello gave
+            # gets one picture a slot (Session), the newest when its slot comes. A sweep has its own clock.
             return
         source = c.frame(c.index)
         if self._watch(c, source, now):
             return
-        self.send(self._decorated(c, self._cared(c, source, now), now, sleep_from))
+        if self.send(self._decorated(c, self._cared(c, source, now), now, sleep_from)) and s is not None:
+            s.presented(now)
 
     def _advance(self, c: Content, now: float) -> bool:
         """Move the content to the frame due now (it waits under a sweep). False when it ended."""
@@ -671,7 +725,7 @@ class Player:
                     self.end("end")
                     self._game_again(now)
                 return False
-            if n > c.index + 1:
+            if n > c.index + 1 and c.kind != "game":   # a game's frame is drawn when a new one is there, not each slot
                 c.dropped += n - c.index - 1
             c.index = n
         return True
@@ -760,29 +814,40 @@ class Player:
         self.sweep_due = c.start + (int(t * FPS) + 1) / FPS
         self.send(swept(c.data, t, self.p["sweep_time"], restore=True))
 
-    def send(self, frame: bytes) -> None:
+    def send(self, frame: bytes) -> bool:
+        """The frame to the panel unless it is already what it shows; True when it was written."""
         if frame == self.shown:
-            return
+            return False
         t0 = time.monotonic()
         self.panel.frame(frame)
         if self.content is not None:
             self.content.worst = max(self.content.worst, time.monotonic() - t0)
             self.content.sent += 1
         self.shown = frame
+        return True
 
     def timeout(self, now: float) -> float:
         """Seconds until the loop has something to do: the next frame, a sweep's next step or a deadline."""
-        c = self.content
+        c, s = self.content, self.session
+        # A session's frame waiting for its slot, on a dark panel too (_game_waits).
+        owed = s.next_at - now if s is not None and s.waiting and s.next_at is not None else None
         if self.panel.state != "on" or c is None:
             # A dark panel: woken in time for the sleep sweep's start (_sleep_sweep_due), else every half second.
             sleep_from = self.deadlines()[0]
+            wait = 0.5
             if self.p["sleep_sweep"] and self.started and self.slept != self.activity and now < sleep_from:
-                return max(0.0, min(0.5, sleep_from - now))
-            return 0.5
+                wait = min(0.5, sleep_from - now)
+            return max(0.0, wait if owed is None else min(wait, owed))
         if c.kind == "care":
             return max(0.0, self.sweep_due - now)   # its own clock: the idle deadlines are past on a dark panel
         if self.sweep is not None or self.sleeping:
             wait = self.sweep_due - now
+        elif s is not None and c.kind == "game":
+            # Its next slot after a picture (a newer frame may be waiting), its frame's expiry; else a look now
+            # and then for care and the dimming.
+            wait = s.next_at - now if s.next_at is not None and s.next_at > now else 0.1
+            if s.expires is not None:
+                wait = min(wait, s.expires - now)
         elif c.kind != "hold" or c.index < c.frames - 1:
             # A held scene is played like any other until its last frame, which then stays up.
             wait = min(c.start + (c.index + 1) / FPS - now, 0.1)
@@ -790,6 +855,8 @@ class Player:
             wait = 0.1
         if c.until is not None:
             wait = min(wait, c.until - now)
+        if owed is not None:
+            wait = min(wait, owed)   # over a held scene
         sleep_from, off_at = self.deadlines()
         for deadline in (off_at,) if self.sleeping else (sleep_from, off_at):
             wait = min(wait, deadline - now)

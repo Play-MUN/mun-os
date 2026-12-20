@@ -550,6 +550,49 @@ class Endpoints(unittest.TestCase):
         self.assertTrue(half.closed, "a connection that cannot be read is closed")
         self.assertTrue(g.close("s1", 101.0))
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED"),
+                         "SOCK_SEQPACKET endpoints and SO_PEERCRED are Linux")
+    def test_clears_and_frames_read_in_one_turn_reach_the_panel_once(self):
+        # The endpoint as a game reaches it: what one turn of the loop reads (games.READS_PER_TURN datagrams at
+        # one time) is drawn at the rate the hello gave, the newest at its slot.
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        sel = selectors.DefaultSelector()
+        self.addCleanup(sel.close)
+        pl, bus = player(self)
+        g = games.Games(pl, str(directory), sel)
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.addCleanup(conn.close)
+        conn.settimeout(5)
+
+        def turn():
+            events = sel.select(5)
+            self.assertTrue(events)
+            now = time.monotonic()
+            for key, _ in events:
+                g.event(key, now)
+            pl.tick(now)
+            return now
+
+        conn.connect(g.open("s1", os.getuid(), time.monotonic())["socket"])
+        turn()
+        conn.send(games.message(games.HELLO))
+        turn()
+        reply = conn.recv(64)
+        self.assertEqual(reply, games.HELLO_REPLY)
+        written = []
+        pl.panel.frame = lambda frame, send=pl.panel.frame: (written.append(frame), send(frame))[1]
+        before = len(bus.commands)
+        for level in (1, 2, 3, 4):
+            conn.send(games.message(games.CLEAR))
+            conn.send(games.message(games.FRAME_KIND, picture(level)))
+        now = turn()
+        self.assertEqual((pl.session.received, g.endpoint.refused), (4, 0), "all read in that turn")
+        self.assertEqual((written, lit(bus, before)), ([picture(1)], 1))
+        drive(pl, now, now + 2 / reply[games.HEADER.size + 5])
+        self.assertEqual((pl.shown, lit(bus, before)), (picture(4), 2))
+        g.close_all(time.monotonic())
+
 
 class GameSession(unittest.TestCase):
     """A session's frames under the player's rules (player.py's docstring; decisions of 15 December: the
@@ -570,6 +613,175 @@ class GameSession(unittest.TestCase):
         self.assertEqual(pl.shown, picture(7), "the newest frame, not a queue")
         self.assertEqual(pl.panel.contrast, 12, "the player's level; a game has no say in it")
 
+    def test_a_game_sending_faster_than_the_rate_gets_at_most_the_rate_the_newest_each_time(self):
+        # The hello gives the rate the panel shows (games.py, panel.FPS a second). A game sending a frame every
+        # millisecond wakes the service's loop with each datagram (displayd.py): the panel still takes at most one
+        # frame a slot of 1 / FPS, and the one it takes is the newest. Over 0.3 s that is 0.3 * FPS slots, plus the
+        # first frame, which is up at once.
+        pl, _ = player(self)
+        written = []
+        pl.panel.frame = lambda frame, send=pl.panel.frame: (written.append(frame), send(frame))[1]
+        pl.session_open("s1", 1.0)
+        pl.game_frame("s1", picture(1), 0, 1.0)
+        for k in range(1, 301):
+            now = 1.0 + k / 1000
+            pl.game_frame("s1", picture(1 + k % 15), 0, now)
+            pl.tick(now)
+        self.assertLessEqual(len(written), 1 + int(0.3 * panel.FPS), "%d frames written in 0.3 s" % len(written))
+        pl.tick(1.0 + 0.3 + 1 / panel.FPS)
+        self.assertEqual(pl.shown, picture(1 + 300 % 15), "the newest frame when its slot came")
+
+    def test_the_session_rate_also_holds_while_the_picture_sweeps_to_sleep(self):
+        # During the first 300 ms of the sweep the rightmost pixel still comes from the game. Count
+        # changes there as well as transfers, so a drawing hidden by the sweep cannot explain a pass.
+        for speed in (30, 60, 120):
+            with self.subTest(hz=speed):
+                pl, _ = player(self, saver="")
+                pl.game("s1", True, 0.0)
+                pl.session_open("s1", 0.0)
+                pl.game_frame("s1", picture(1), 0, 0.0)
+                start, dark = pl.deadlines()
+                pl.tick(start - 0.1)
+                written = []
+                pl.panel.frame = lambda frame, send=pl.panel.frame, out=written: (out.append(frame), send(frame))[1]
+                for i in range(1 + int(0.3 * speed)):
+                    now = start + 0.001 + i / speed
+                    pl.game_frame("s1", picture(2 + i % 12), 0, now)
+                    pl.tick(now)
+                self.assertTrue(pl.sleeping)
+                self.assertGreater(len({frame[-1] & 15 for frame in written}), 1)
+                self.assertLessEqual(len(written), 1 + int(0.3 * panel.FPS))
+                pl.tick(dark)
+                self.assertEqual(pl.panel.state, "off")
+                dispatch(pl, {"op": "activity"}, dark + 1)
+                self.assertEqual(pl.shown, picture(2 + int(0.3 * speed) % 12))
+
+    def test_a_sleep_sweep_waits_for_the_next_game_slot_but_not_past_expiry(self):
+        pl, _ = player(self, saver="")
+        pl.session_open("s1", 0.0)
+        pl.game_frame("s1", picture(1), 0, 0.0)
+        start, _ = pl.deadlines()
+        before = start - 0.002
+        pl.game_frame("s1", picture(2), 0, before)
+        pl.tick(before)
+        now = start + 0.001
+        pl.tick(now)
+        self.assertTrue(pl.sleeping)
+        self.assertAlmostEqual(pl.timeout(now), before + 1 / panel.FPS - now)
+        pl.game_frame("s1", picture(3), 0.005, now)
+        pl.tick(now)
+        self.assertAlmostEqual(pl.timeout(now), 0.005)
+        pl.tick(now + 0.005)
+        self.assertIsNone(pl.shown)
+
+    def test_the_rate_is_the_sessions_a_clear_or_an_expiry_gives_no_new_first_picture(self):
+        # The rate is the session's (docs/front-display.md): a game at 60 Hz that clears before each frame, or
+        # whose frames expire 5 ms after they come, gets no more pictures than one that only draws: over 0.3 s,
+        # 0.3 * FPS slots plus the first picture. The last frame comes at its slot with nothing more sent (the
+        # loop wakes for it, drive), and one that expired is not shown again.
+        for gap in ("none", "clear", "expiry"):
+            with self.subTest(gap=gap):
+                pl, _ = player(self)
+                written = []
+                pl.panel.frame = lambda frame, send=pl.panel.frame, out=written: (out.append(frame), send(frame))[1]
+                pl.session_open("s1", 1.0)
+                for n in range(19):
+                    now = 1.0 + n / 60
+                    if gap == "clear":
+                        pl.game_clear("s1", now)
+                    pl.game_frame("s1", picture(1 + n % 14), 0.005 if gap == "expiry" else 0, now)
+                    pl.tick(now)
+                    if gap == "expiry" and n < 18:
+                        pl.tick(now + 0.010)
+                self.assertLessEqual(len(written), 1 + int(0.3 * panel.FPS), "%d pictures in 0.3 s" % len(written))
+                drive(pl, 1.3, 1.3 + 2 / panel.FPS)
+                if gap == "expiry":
+                    self.assertIsNone(pl.shown, "an expired frame stays gone")
+                else:
+                    self.assertEqual(pl.shown, picture(1 + 18 % 14), "the last frame, with nothing more sent")
+
+    def test_clears_and_frames_in_one_turn_share_one_slot_and_light_the_panel_once_a_slot(self):
+        # The service reads up to games.READS_PER_TURN datagrams a turn, all at the same time. Four clear-then-draw
+        # pairs: the first picture is up at once and goes with the next clear; the others wait for the next slot,
+        # where the newest alone is drawn. The panel is lit once for each: twice, not once a pair.
+        pl, bus = player(self)
+        written = []
+        pl.panel.frame = lambda frame, send=pl.panel.frame: (written.append(frame), send(frame))[1]
+        pl.session_open("s1", 1.0)
+        before = len(bus.commands)
+        for level in (1, 2, 3, 4):
+            pl.game_clear("s1", 1.0)
+            pl.game_frame("s1", picture(level), 0, 1.0)
+        pl.tick(1.0)
+        self.assertEqual((written, lit(bus, before)), ([picture(1)], 1), "one picture in the turn")
+        drive(pl, 1.0, 1.0 + 0.9 / panel.FPS)
+        self.assertIsNone(pl.shown, "dark until the slot: the clear took the first picture off at once")
+        drive(pl, 1.0 + 0.9 / panel.FPS, 1.0 + 2 / panel.FPS)
+        self.assertEqual((pl.shown, written), (picture(4), [picture(1), picture(4)]), "the newest at its slot")
+        self.assertEqual(lit(bus, before), 2)
+
+    def test_a_picture_waiting_for_its_slot_goes_with_a_clear_or_its_expiry_and_never_comes_back(self):
+        for case in ("clear", "expiry"):
+            with self.subTest(case):
+                pl, bus = player(self)
+                pl.session_open("s1", 1.0)
+                pl.game_frame("s1", picture(1), 0, 1.0)
+                pl.game_clear("s1", 1.005)
+                pl.game_frame("s1", picture(2), 0.010 if case == "expiry" else 0, 1.006)   # its slot: 1 + 1 / FPS
+                if case == "clear":
+                    pl.game_clear("s1", 1.007)
+                before = len(bus.commands)
+                self.assertEqual(drive(pl, 1.007, 1.5), [])
+                self.assertEqual((pl.content, pl.panel.state, lit(bus, before)), (None, "off", 0))
+                pl.player_acted(1.6)
+                self.assertIsNone(pl.content, "nothing stands to come back")
+
+    def test_a_picture_waiting_for_its_slot_keeps_the_players_off_sleep_and_the_systems_scenes(self):
+        # What keeps a game's frame away keeps one waiting for its slot away too; what brings a standing frame
+        # back (enable, the player's next action, the end of the scene) brings it back.
+        for case in ("off", "sleep", "scene"):
+            with self.subTest(case):
+                pl, _ = player(self)
+                dispatch(pl, {"op": "activity"}, 0.0)
+                t = pl.deadlines()[0] - 0.02 if case == "sleep" else 1.0   # its slot comes after sleep starts
+                pl.session_open("s1", t)
+                pl.game_frame("s1", picture(1), 0, t)
+                pl.game_clear("s1", t + 0.005)
+                pl.game_frame("s1", picture(2), 0, t + 0.010)
+                if case == "off":
+                    pl.user_off(t + 0.015)
+                elif case == "scene":
+                    pl.play("loading", "launch-2", t + 0.015)   # 4 frames
+                drive(pl, t + 0.015, t + 0.1)
+                self.assertNotEqual(pl.shown, picture(2), "not at its slot")
+                if case == "off":
+                    pl.enable(t + 0.2)
+                elif case == "sleep":
+                    pl.player_acted(t + 0.2)
+                else:
+                    drive(pl, t + 0.1, t + 0.2)
+                self.assertEqual((pl.content.kind, pl.shown), ("game", picture(2)))
+
+    def test_after_sleep_the_players_next_action_brings_the_games_standing_frame_back(self):
+        # A frame stands until replaced, or until its expiry (docs/front-display.md); the panel's sleep two minutes
+        # after the player's last action is care, not a replacement. The game sends nothing more: the player's
+        # next action puts its frame up again, unless the frame's expiry passed meanwhile.
+        for expiry, back in ((0, True), (5.0, False)):
+            with self.subTest(expiry=expiry):
+                pl, _ = player(self)
+                dispatch(pl, {"op": "activity"}, 0.0)
+                pl.session_open("s1", 0.0)
+                pl.game_frame("s1", picture(5), expiry, 0.0)
+                off_at = pl.deadlines()[1]
+                drive(pl, 0.0, off_at + 1)
+                self.assertEqual((pl.panel.state, pl.content), ("off", None), "asleep")
+                self.assertEqual(dispatch(pl, {"op": "activity"}, off_at + 10)["ok"], True)
+                if back:
+                    self.assertIsNotNone(pl.content, "the player's action puts the standing frame up again")
+                    self.assertEqual((pl.content.kind, pl.shown), ("game", picture(5)))
+                else:
+                    self.assertIsNone(pl.content, "its expiry passed while the panel slept")
+
     def test_the_players_off_keeps_frames_away_until_enable(self):
         pl, _ = player(self)
         pl.session_open("s1", 1.0)
@@ -578,8 +790,10 @@ class GameSession(unittest.TestCase):
         self.assertFalse(pl.game_frame("s1", picture(6), 0, 2.1))
         self.assertEqual((pl.panel.state, pl.content), ("off", None))
         pl.enable(3.0)
+        self.assertEqual(pl.shown, picture(6), "the frame standing when the player turns the panel on is up again")
         self.assertTrue(pl.game_frame("s1", picture(7), 0, 3.1))
-        self.assertEqual(pl.shown, picture(7))
+        pl.tick(3.0 + 4 / panel.FPS)
+        self.assertEqual(pl.shown, picture(7), "the next one at its slot")
 
     def test_a_held_scene_comes_back_on_its_last_frame_when_the_games_frame_goes(self):
         pl, _ = player(self)

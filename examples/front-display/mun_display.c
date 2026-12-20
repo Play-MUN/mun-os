@@ -14,6 +14,7 @@ void mun_display_pack_gray8(const unsigned char *pixels, size_t stride, unsigned
 #ifdef __linux__
 #include <errno.h>
 #include <poll.h>
+#include <time.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -33,7 +34,10 @@ static void header(unsigned char *out, int kind, unsigned expiry_ms) {
 static MunDisplayResult send_message(MunDisplay *d, const unsigned char *message, size_t length) {
     if (d->fd < 0) return MUN_DISPLAY_ABSENT;
     if (send(d->fd, message, length, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)length) return MUN_DISPLAY_SENT;
-    if (errno == EAGAIN || errno == EWOULDBLOCK) return MUN_DISPLAY_BUSY;
+    /* Full, or the system short of memory for a moment (an AF_UNIX send that cannot get a buffer fails with
+     * ENOBUFS): this frame is dropped and the endpoint stays. */
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ENOBUFS || errno == ENOMEM)
+        return MUN_DISPLAY_BUSY;
     mun_display_close(d);   /* the session's endpoint went: nothing more to send to */
     return MUN_DISPLAY_ABSENT;
 }
@@ -54,9 +58,18 @@ MunDisplayResult mun_display_open(MunDisplay *d) {
     unsigned char hello[HEADER];
     header(hello, HELLO, 0);
     if (send_message(d, hello, sizeof hello) != MUN_DISPLAY_SENT) return d->fd < 0 ? MUN_DISPLAY_ABSENT : MUN_DISPLAY_SENT;
+    /* The panel's answer: 100 ms in all. A signal that interrupts the wait does not end it early. */
     struct pollfd wait = {.fd = fd, .events = POLLIN};
     unsigned char answer[HEADER + 8];
-    if (poll(&wait, 1, 100) == 1 && recv(fd, answer, sizeof answer, MSG_DONTWAIT) == (ssize_t)sizeof answer
+    struct timespec start, at_now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    int left = 100, ready;
+    while ((ready = poll(&wait, 1, left)) < 0 && errno == EINTR) {
+        clock_gettime(CLOCK_MONOTONIC, &at_now);
+        left = 100 - (int)((at_now.tv_sec - start.tv_sec) * 1000 + (at_now.tv_nsec - start.tv_nsec) / 1000000);
+        if (left <= 0) break;
+    }
+    if (ready == 1 && recv(fd, answer, sizeof answer, MSG_DONTWAIT) == (ssize_t)sizeof answer
         && memcmp(answer, "MUND", 4) == 0 && answer[4] == 1 && answer[5] == HELLO)
         d->rate = answer[HEADER + 5];
     return MUN_DISPLAY_SENT;

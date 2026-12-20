@@ -1439,6 +1439,22 @@ class TheConsolesScenes(unittest.TestCase):
         shown = asked - set(BOOT_SCENES[1:]) - {"mark"}
         self.assertLessEqual({(name, "es") for name in shown}, set(translated))
 
+    def test_a_scene_that_repeats_within_itself_ends_on_a_whole_cycle(self):
+        # A scene played over and over (BOOT_SCENES, or `play` with loops) shows its last frame, then its first. If
+        # its frames repeat every P frames and it stops part way through a cycle, that part shows at every seam:
+        # the wait's dots ran two cycles, then one dot, then started again. P is read from the file itself: the
+        # smallest step after which every frame equals the one P before it, counted as a cycle only when what
+        # repeats moves (a scene that starts and ends on the same dark frames repeats nothing that shows).
+        for path in sorted((SERVICE / "scenes").glob("*.bin")):
+            data = path.read_bytes()
+            frames = [data[i:i + panel.FRAME] for i in range(0, len(data), panel.FRAME)]
+            period = next((p for p in range(1, len(frames))
+                           if all(frames[i] == frames[i + p] for i in range(len(frames) - p))
+                           and len(set(frames[:len(frames) - p])) > 1), None)
+            with self.subTest(path.name):
+                if period is not None:
+                    self.assertEqual(len(frames) % period, 0, "%d frames, a cycle of %d" % (len(frames), period))
+
     def test_the_image_carries_them_where_the_unit_looks_and_records_each(self):
         unit = (SERVICE / "deploy" / "mun-displayd.service").read_text()
         where = re.search(r"--scenes (\S+)", unit).group(1)

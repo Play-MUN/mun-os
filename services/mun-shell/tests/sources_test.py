@@ -77,6 +77,11 @@ class BoardSoundTests(unittest.TestCase):
         declared = {name: re.findall(r"(?m)^Environment=MUN_SHELL_SOUND_OUTPUT=(\S+)$", unit.read_text(encoding="utf-8"))
                     for name, unit in units.items()}
         self.assertEqual(declared, {"q6a-dev": ["hdmi"], "qemu-dev": ["virtual"]})
+        # A guest's own buffer and shorter silence stay the guest's: a board
+        # keeps the shell's (its television needs the whole silence).
+        for name in ("MUN_SHELL_SOUND_BUFFER", "MUN_SHELL_SOUND_WARM"):
+            self.assertIn(f"\nEnvironment={name}=", units["qemu-dev"].read_text(encoding="utf-8"))
+            self.assertNotIn(name, units["q6a-dev"].read_text(encoding="utf-8"))
         self.assertLessEqual({"hdmi", "virtual"}, known)
         self.assertIn('qEnvironmentVariable("MUN_SHELL_SOUND_OUTPUT")', source("src/systeminfo.cpp"))
         self.assertIn('readFile(QStringLiteral("/proc/asound/cards"))', source("src/systeminfo.cpp"))

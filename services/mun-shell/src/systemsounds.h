@@ -71,7 +71,9 @@
 // opens and fails without playing anything, twice in a row (on a board: its
 // route to the display not set), is not opened without end: it is tried
 // again after kRetry (kExpectRetry while one is expected), and the journal
-// says so once and nothing more until it plays.
+// says so once and nothing more until it plays. Before any device has played
+// since the shell started, such a failure may be a device still starting: it
+// is then expected for kStarting, once, as if expectDevice() had said so.
 //
 // stop() fades a sound out over kFadeFrames instead of cutting it.
 //
@@ -128,6 +130,8 @@ class SystemSounds : public QObject {
     QML_SINGLETON
     // Milliseconds between a sample's write and its being heard.
     Q_PROPERTY(int latency READ latency CONSTANT)
+    // Milliseconds the device has to have played well before the start-up.
+    Q_PROPERTY(int warm READ warm CONSTANT)
     // The format the console's own sounds are mixed and played in (kRate,
     // kChannels), which Settings › Sound › Format shows. A game plays in the
     // format it chooses.
@@ -200,7 +204,8 @@ public:
     // While a device is expected, it is opened only once `path` exists (the
     // system says the device is ready). Empty: no such wait.
     void openAfter(const QString &path);
-    int latency() const { return int(kLatencyMicroseconds / 1000); }
+    int latency() const { return m_buffer; }
+    int warm() const { return m_warm; }
     int rate() const { return kRate; }
     int channels() const { return kChannels; }
     bool gameSounds() const { return m_gameSounds; }
@@ -237,8 +242,18 @@ private:
         size_t fadeLength = kFadeFrames;  // the fade-out's whole length, in frames
     };
 
-    // What ALSA may buffer ahead: short enough that a sound follows its key.
-    static constexpr unsigned kLatencyMicroseconds = 40000;
+    // What ALSA may buffer ahead, in milliseconds: short enough that a sound
+    // follows its key. A guest's profile asks for more
+    // (MUN_SHELL_SOUND_BUFFER): with 40 ms QEMU's virtio-sound stops for good
+    // while the host's own device is still starting, and only a stream
+    // opened again plays (measured on a Mac: 100 ms never did).
+    static constexpr int kBuffer = 40;
+    // How long the device plays its silence before the start-up's sound, in
+    // milliseconds (BootLayer.qml): a television hears a stream only a moment
+    // after it starts. MUN_SHELL_SOUND_WARM, where there is no such display.
+    static constexpr int kWarm = 2000;
+    const int m_buffer;
+    const int m_warm;
     static constexpr int kRate = 48000;
     static constexpr int kChannels = 2;
     static constexpr size_t kVoices = 4;
@@ -247,6 +262,11 @@ private:
     static constexpr std::chrono::seconds kIdle{3};
     static constexpr std::chrono::seconds kRetry{5};
     static constexpr std::chrono::milliseconds kExpectRetry{250};
+    // How long a device that opened and failed before playing anything is
+    // still expected. QEMU's virtio-sound over a Mac's CoreAudio refuses its
+    // first writes (EIO) and plays about half a second after it was first
+    // opened; given up for kRetry, it cost the start-up its sound.
+    static constexpr std::chrono::seconds kStarting{3};
     // No advance for this long: the device is not playing (src/playbackhealth.h).
     static constexpr double kHealthGap = 0.25;
 

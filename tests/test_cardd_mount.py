@@ -3,7 +3,9 @@ of a card's own error policy. No root and no real mount: the commands the
 service would run are captured."""
 
 import sys
+import struct
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -120,6 +122,28 @@ class SuperblockErrorPolicyTests(unittest.TestCase):
                 with self.assertRaises(CardError) as ctx:
                     ext4.check_mountable(path)
                 self.assertEqual(ctx.exception.code, "image_has_errors")
+
+    def test_a_medium_that_is_not_ext4_costs_nothing_whatever_it_holds(self):
+        # Any medium reaches this reading: unformatted, encrypted, another
+        # system's. The block size's exponent is then any 32-bit number, and
+        # shifted by it a size took hundreds of megabytes, past the card
+        # service's memory. ext4 has none above 64 KiB.
+        for exponent, expected in ((0, 1024), (2, 4096), (6, 65536), (7, 0), (0x7FFFFFFF, 0), (0xFFFFFFFF, 0)):
+            with self.subTest(exponent=exponent):
+                path = self.tmp / f"block-{exponent}.img"
+                sb = bytearray(1024)
+                struct.pack_into("<I", sb, 0x18, exponent)
+                path.write_bytes(bytes(1024) + bytes(sb))
+                tracemalloc.start()
+                self.addCleanup(tracemalloc.stop)
+                info = ext4.read_superblock(path)
+                peak = tracemalloc.get_traced_memory()[1]
+                tracemalloc.stop()
+                self.assertLess(peak, 1 << 20)
+                self.assertEqual(info["block_size"], expected)
+                with self.assertRaises(CardError) as ctx:
+                    ext4.check_mountable(path)
+                self.assertEqual(ctx.exception.code, "image_not_ext4")
 
     def test_the_policy_of_a_real_image_is_read_where_tune2fs_writes_it(self):
         try:

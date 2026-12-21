@@ -4218,6 +4218,33 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                   at.get("mode") == "insert" and at.get("title") == "Northline" and at.get("action") == "Open Games"
                   and at.get("note") == "Insert the card this game is on to play it.", (at, output[-600:]))
 
+    # That card put in while Home is shown: the card service says it is valid
+    # first and its edition later, in a message of its own ({"type":
+    # "edition"}, services/mun-cardd/README.md). Home then has it at hand. An
+    # edition told for another insertion of the slot is not this card's.
+    name = "stage-home-card-in"
+    card_in = dict(opened, serial="NPT-north", library=None, edition="", trust="")
+    told = {"type": "edition", "slot": card_in["slot"], "insertion": card_in["insertion"],
+            "edition": "ed-on-card", "trust": "local"}
+    probes, received, output = world_run(
+        name, [{"wait": 1500, "probe": "out"}, {"wait": 2000, "probe": "other"}, {"wait": 2000, "probe": "in"}] + keys("a")
+        + [{"wait": 1500, "probe": "played"}],
+        settings=last.format("ed-on-card").replace("last-where=console", "last-where=card"),
+        then=[(2.0, {"type": "card", "card": card_in}), (2.2, dict(told, insertion=insertion(902))), (4.0, told)])
+    ok = len(probes) == 4
+    checks.expect(name, "the stage answers every step as a card comes in", ok, output[-900:])
+    if ok:
+        checks.expect(name, "Home asks for the card until its own edition is told",
+                      probes["out"]["home"]["mode"] == "insert" and probes["other"]["home"]["mode"] == "insert",
+                      (probes["out"]["home"], probes["other"]["home"]))
+        at = probes["in"]["home"]
+        checks.expect(name, "with its edition told, Home has the game at hand: where it is, and Play",
+                      at["mode"] == "play" and at["title"] == "Northline" and at["origin"] == "Removable"
+                      and at["action"] == "Play", at)
+        checks.expect(name, "A plays it from the card, once",
+                      [m.get("serial") for m in received if m.get("type") == "launch"] == ["NPT-north"]
+                      and not any(m.get("type") == "select" for m in received), received)
+
     name = "stage-home-new"
     library = {"locations": ["console"], "packages": []}
     probes, received, output = world_run(

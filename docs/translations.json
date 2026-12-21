@@ -48,8 +48,8 @@
       "translation": "docs/es/glossary.md",
       "source": "docs/glossary.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "add895ef6926e3995a24431b873eca09a3855b416cb48966be1d8ca1c5fe8ae1"
+      "reviewed": "2026-12-21",
+      "source_sha256": "d8c65375a98c7a990fe56b87f7e9f1035bd0b30bc3c9363068b366f786c96dee"
     },
     {
       "translation": "docs/es/guides/create-game-card.md",
@@ -76,8 +76,8 @@
       "translation": "docs/es/guides/shape-your-game.md",
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
-      "reviewed": "2026-12-17",
-      "source_sha256": "5d4cac59407ca0b2898fc87b4c6ce740ed5de6f8b840c0d987bba3956f207241"
+      "reviewed": "2026-12-21",
+      "source_sha256": "ed80725c6bd2d82b4606b1c475eb6ec215a247637ea36d60fb35f3d4e280d289"
     },
     {
       "translation": "examples/README.es.md",
@@ -97,29 +97,29 @@
       "translation": "examples/shape/README.es.md",
       "source": "examples/shape/README.md",
       "language": "es",
-      "reviewed": "2026-11-14",
-      "source_sha256": "d312764a70efc1d4ec7752b2e6098dae318e5b3df70f1fd6660a69664a21a4fc"
+      "reviewed": "2026-12-21",
+      "source_sha256": "831758397fdef7af0ff9037ebf4197ca5691bfc6e3bb0d23b8c6ebff0042a35d"
     },
     {
       "translation": "docs/es/contributor-map.md",
       "source": "docs/contributor-map.md",
       "language": "es",
-      "reviewed": "2026-12-19",
-      "source_sha256": "c2076813a50dea7c493eecf670e54ba52071f82a38820e72ec250c4dc012af5f"
+      "reviewed": "2026-12-21",
+      "source_sha256": "e30afacf9603ebb91439a158380bc8c26d5f2821d26612c0c4c2784093529212"
     },
     {
       "translation": "examples/shape/reef-studio/README.es.md",
       "source": "examples/shape/reef-studio/README.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "3c768b24d175dde6cf446fc585e47ca03b1f3953780c2a823b00f0c7914f3a4c"
+      "reviewed": "2026-12-21",
+      "source_sha256": "680b1a5e12e68edd939d3d3116ecfeba9254f7e3ab401ac4d0ea01def9871b4e"
     },
     {
       "translation": "docs/es/mun-dev.md",
       "source": "docs/mun-dev.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "d6bd0c94d2be45f54dd6bdf777ddd400d97338bdcbc46bb3f4950cb2c4f9a095"
+      "reviewed": "2026-12-21",
+      "source_sha256": "4c811f9fd42fa238b02f2485bea68806e8d6840e67c1a81235d5afcb09fea3f8"
     }
   ]
 }

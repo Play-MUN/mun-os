@@ -41,11 +41,10 @@ El arrecife es el ejemplo oficial del movimiento de MUN Shape: el
 reproductor de la consola lo reproduce como cualquier paquete, el estudio
 es su fuente y `reef` solo lo escribe el estudio; para usarlo en otro sitio
 se toma entero de un commit ([tres partes](reef-studio/README.es.md#tres-partes)).
-Solo la v0.1.0-dev.5 o una consola construida desde este código reproduce
-el movimiento, y esa versión, o la descarga de una de esas consolas
-(`./mun dev bundle`), trae MUN Collect vestido con el arrecife (la tarjeta
-`collect-reef`); las versiones preliminares hasta la v0.1.0-dev.4 muestran
-el aspecto v1 de reef, su póster fijo
+El movimiento se reproduce desde la v0.1.0-dev.5 y en las compilaciones
+de este código. Tanto la descarga como `./mun dev bundle` incluyen
+MUN Collect con Reef (`collect-reef`). Hasta la v0.1.0-dev.4, las versiones
+preliminares muestran el póster fijo de Reef
 ([probarlo](../../docs/shape-motion.md#trying-it), en inglés).
 
 Cada imagen y cada sonido de `sea` y `paper` los hace

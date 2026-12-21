@@ -29,10 +29,9 @@ check it. [CONTRIBUTING](../CONTRIBUTING.md) says how changes are proposed;
 
 ## Experimental interface
 
-On this branch the shell starts the stage, the interface in
+Since v0.1.0-dev.6 the shell starts the stage, the interface in
 `services/mun-shell/qml/stage/`. `MUN_SHELL_DESIGN=orbital` brings back the
-interface before it. The published dev.5 release does not include the
-stage. In the shell build environment, `make shell-check` runs the `stage`
+interface before it, the one of v0.1.0-dev.5 and earlier. In the shell build environment, `make shell-check` runs the `stage`
 case with the compiled shell and simulated services. Use a guest with live
 services to check the full journey.
 

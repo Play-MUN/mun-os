@@ -8,7 +8,8 @@ en inglés), que están en desarrollo; sus nombres, límites y presupuestos
 aún pueden cambiar. Las consolas que solo leen `mun-shape/1`, entre ellas
 las versiones preliminares hasta la v0.1.0-dev.4, muestran su aspecto v1:
 el póster quieto, la paleta, los sonidos y la ventana; solo la v0.1.0-dev.5
-o una consola construida desde este código reproduce el movimiento
+y posteriores, o una consola construida desde este código, reproducen el
+movimiento
 ([probarlo](../../../docs/shape-motion.md#trying-it), en inglés).
 
 Reef — ejemplo de MUN Shape, el arrecife para abreviar, es una escena
@@ -133,7 +134,7 @@ de otro juego no lleva el de MUN Collect.
 Lo que muestra una consola es el paquete reproducido por el reproductor de
 MUN Shell: imágenes renderizadas de antemano, movidas en pasos fijos al
 ritmo de la escena (20 por segundo), dibujadas con el aspecto de píxel de
-640 × 360 ampliado, detrás de Home, y respondiendo a los eventos de la
+640 × 360 ampliado, en el mundo del juego, y respondiendo a los eventos de la
 consola (Jugar en foco, Jugar pulsado, una tarjeta que llega, la vuelta de
 un juego, la tarjeta retirada). Las capturas y grabaciones de eso, de una
 consola o de MUN Shell construido desde este código, son lo que demuestra

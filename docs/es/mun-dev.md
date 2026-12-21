@@ -115,19 +115,26 @@ perfil dice por qué está cada cosa.
 
 ## Qué se ha comprobado
 
-Por nosotros, en nuestra única placa, con una persona delante de la
-pantalla. El `BUILD-INFO.json` de una construcción nombra su commit; el
-candidato es aquí aquel del que se hace la versión de esta página.
+Hicimos estas pruebas en una Q6A con una persona delante de la pantalla.
+El `BUILD-INFO.json` de cada imagen identifica su commit. Las pruebas de
+noviembre corresponden a compilaciones anteriores. Las del 20 de diciembre que
+se detallan a continuación cubren el sistema de la v0.1.0-dev.6.
 
 | Qué | Estado |
 | --- | --- |
-| Llegada de una tarjeta, navegación, jugar a MUN Collect y volver, un guardado escrito en la tarjeta física, retirada segura y brusca | Comprobado el 13 de noviembre de 2026, con una construcción anterior de esta versión preliminar instalada entera en la eMMC |
+| Llegada de una tarjeta, navegación, jugar a MUN Collect y volver, un guardado escrito en la tarjeta física, retirada segura y brusca | Comprobado el 13 de noviembre de 2026, con una imagen anterior instalada en la eMMC |
 | Reef detrás de los menús (el movimiento de MUN Shape), atenuación a los diez minutos, *Reducir movimiento* | Comprobado el mismo día: 33,6 minutos en marcha sin ningún reinicio del shell ni de los servicios, con la pantalla atenuada a los diez. En esa prueba no se registraron los tiempos de fotograma y no dice nada de una tasa de fotogramas: lo medido en esta placa, donde el movimiento no mantiene 60 fotogramas por segundo, está en [dónde está el movimiento](../shape-motion.md#where-it-stands), en inglés |
-| Arranque: un solo cambio de imagen tras el del firmware, imagen de espera, sonido desde su primera nota | Comprobado el 14 de noviembre de 2026 en tres tipos de arranque (tras desenchufar, tras un corte de corriente, con el botón), con un televisor; con el shell y los archivos de placa del candidato puestos sobre la instalación anterior |
-| La imagen del candidato instalada entera, y un recorrido sobre ella | Comprobado el 16 de noviembre de 2026: construcción `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) instalada entera en la eMMC y leída de vuelta; arranque (imagen y sonido), Reef en Home, una tarjeta metida y sacada con la placa en marcha, retirada segura, jugar a MUN Collect y volver, un guardado escrito en la tarjeta y apagado desde el menú. El cambio de resolución y la lectura del guardado tras una nueva inserción no formaron parte de ese recorrido |
+| Arranque: un solo cambio de imagen tras el del firmware, imagen de espera, sonido desde su primera nota | Comprobado el 14 de noviembre de 2026 en tres tipos de arranque (tras desenchufar, tras un corte de corriente, con el botón), con un televisor; con el shell y los archivos de placa del candidato de noviembre sobre la instalación anterior |
+| La imagen de un candidato anterior instalada entera, y un recorrido sobre ella | Comprobado el 16 de noviembre de 2026: construcción `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) instalada entera en la eMMC y leída de vuelta; arranque (imagen y sonido), Reef en Home, una tarjeta metida y sacada con la placa en marcha, retirada segura, jugar a MUN Collect y volver, un guardado escrito en la tarjeta y apagado desde el menú. El cambio de resolución y la lectura del guardado tras una nueva inserción no formaron parte de ese recorrido |
+| Instalación del 20 de diciembre de 2026 | Instalamos `20261220T125618Z-3be61b834089` en el SSD NVMe y verificamos la imagen al releerla. La compilación partió del mismo árbol que `75ec2bd`. Los únicos cambios posteriores para la v0.1.0-dev.6 fueron de documentación y herramientas para el ordenador. |
+| Arranque y apagado | El sistema registró cuatro arranques de unos 17 s cada uno, sin servicios fallidos. Tres siguieron a un apagado completo, uno automático tras dos horas sin uso y dos desde el menú. |
+| Mando y red | El mando se reconectó tras cada arranque. También volvimos a emparejarlo en Configuración › Mandos. Funcionaron Ethernet y la sincronización de la hora por red. |
+| Juego y partidas | En el primer lanzamiento de un juego de prueba de Godot 3.6.3 (`linux-arm64-gl-v0`), el lanzador registró la primera imagen a los 1,75 s. El juego recuperó su partida después de cada apagado y tras *Restablecer configuración*. Mantener pulsado el botón del sistema durante la partida cerró el juego. |
+| Pantalla frontal | El servicio del panel registró 57 fotogramas enviados y 0 descartados en el juego de prueba. Tampoco registró descartes en las escenas de la consola. |
+| Fuera de las pruebas de diciembre | Arrancar sin pantalla frontal, lanzar un juego 20 veces seguidas, mantener pulsado el botón del sistema durante la carga, *Restablecer consola*, probar los dos extremos del volumen y desconectar el televisor con la consola en marcha. |
 | Un arranque sin dispositivo de sonido | Pendiente en la placa; lo cubren las comprobaciones del propio shell |
 | Pantallas | Un monitor 1080p, un monitor 3440x1440 (el shell a 1080p) y un televisor, todos por HDMI |
-| Mandos | Un mando, un GameSir Nova Lite por Bluetooth, manejó los menús en esta placa con una imagen de laboratorio anterior, con el Bluetooth configurado a mano. En esta rama Configuración › Mandos los empareja ([`services/mun-bluetooth`](../../services/mun-bluetooth/README.md), en inglés): en diciembre de 2026 un mando de tipo DualShock 4, emparejado ahí con la compilación `20261213T193241Z-a1478649703b` y los archivos de Bluetooth de esta rama instalados a mano, volvió por sí solo unos 14 s después de un encendido en frío y envió un informe cada 9 ms (mediana; 26 ms como máximo en 150 s). Un mando de un tipo, en una placa |
+| Mandos | Un mando, un GameSir Nova Lite por Bluetooth, manejó los menús en esta placa con una imagen de laboratorio anterior, con el Bluetooth configurado a mano. Desde la v0.1.0-dev.6, Configuración › Mandos los empareja ([`services/mun-bluetooth`](../../services/mun-bluetooth/README.md), en inglés): en diciembre de 2026 un mando de tipo DualShock 4, emparejado ahí con la compilación `20261213T193241Z-a1478649703b` y los archivos de Bluetooth instalados a mano, volvió por sí solo unos 14 s después de un encendido en frío y envió un informe cada 9 ms (mediana; 26 ms como máximo en 150 s). Un mando de un tipo, en una placa |
 
 ## Límites conocidos
 
@@ -143,12 +150,15 @@ candidato es aquí aquel del que se hace la versión de esta página.
   errores de *completion timeout* en el PCIe de la red, y el enlace vuelve
   en el siguiente arranque. La causa sigue sin determinarse. La consola
   sigue funcionando: tarjetas, juegos y guardados van bien.
-- La placa no tiene pila de reloj: sin un servidor de hora, su reloj
-  empieza en una hora antigua en cada arranque.
+- Hasta que llega a un servidor de hora, el reloj de la consola puede ir
+  mal: el 20 de diciembre de 2026 nuestra placa arrancó con una fecha de
+  2147 hasta que la red por cable trajo la hora, que luego se escribió en
+  el reloj de la placa. No se ha comprobado si ese reloj mantiene la hora
+  con la placa apagada.
 - El sonido es solo por HDMI. El driver y el firmware de la radio están en
   la imagen, y el Wi-Fi se conecta a redes desde Configuración › Red, y los
   mandos Bluetooth se emparejan desde Configuración › Mandos; en esta placa
   cada uno se ha comprobado con una red y un mando, nada más.
 - Los cortes de corriente se han sobrevivido, no estudiado: nada de esto
   establece qué conserva una tarjeta o el disco del sistema después de uno.
-- Las cifras medidas aquí no dicen nada de la placa de la consola.
+- Estas cifras corresponden solo a la Q6A y a las configuraciones probadas aquí.

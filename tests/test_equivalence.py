@@ -661,7 +661,7 @@ class AlteredSaveUnits(AlteredBehaviour):
 
     def test_the_declaration(self):
         self.each_seen({
-            "a ninth segment": ("len(segments) > 8", "len(segments) > 9", "declaration: nine segments"),
+            "a ninth segment": ("SAVE_DIRECTORY_SEGMENTS = 8", "SAVE_DIRECTORY_SEGMENTS = 9", "declaration: nine segments"),
             "the directory above": (' or p in (".", "..") for p in segments', " for p in segments", "declaration: the directory above"),
             "a segment that only starts well": ("not _SEGMENT.fullmatch(p)", "not _SEGMENT.match(p)", "declaration: a directory with a space"),
             "a longer segment": ('_SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,128}")', '_SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,129}")',
@@ -701,8 +701,9 @@ class AlteredSaveUnits(AlteredBehaviour):
                                      "limits: the share of units checked together"),
             "a figure": ("\nINFLATE_LIMIT = 64 * 1024 * 1024", "\nINFLATE_LIMIT = 32 * 1024 * 1024", "limits: the figures/INFLATE_LIMIT"),
             "the files of a snapshot": ("MAX_UNIT_FILES = 64 ", "MAX_UNIT_FILES = 65 ", "limits: the figures/MAX_UNIT_FILES"),
-            "a card that names no generation": ('return naming if naming in SAVE_FORMATS else "earlier"',
-                                                'return naming if naming in SAVE_FORMATS else "mun"', "generation: no generation named"),
+            "a card that names no generation": ('return naming if isinstance(naming, str) and naming in SAVE_FORMATS else "earlier"',
+                                                'return naming if isinstance(naming, str) and naming in SAVE_FORMATS else "mun"',
+                                                "generation: no generation named"),
             "the format of a generation": ('"earlier": "neptune-save/1", "mun": "mun-save/1"', '"earlier": "mun-save/1", "mun": "mun-save/1"',
                                            "limits: the figures/SAVE_FORMATS"),
             "the earlier names of the environment": ('"earlier": ("MUN_", "NEPTUNE_")', '"earlier": ("MUN_",)',

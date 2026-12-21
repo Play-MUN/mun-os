@@ -95,6 +95,9 @@ come from CardClient. The cases:
   the allowed set reads as its default; a change replaces the file whole (a
   new file renamed over the old one) and a temporary file left by an
   interrupted write is ignored; Reset settings keeps the language alone.
+  And what the shell tells the front display's service (frontdisplay.qml,
+  against a stand-in): the console's language at the start, ahead of a
+  dashboard told at once, and again at each change of the language alone.
 
 Linux, with the shell's run-time libraries (the image's). The image build
 runs this after compiling the shell (os/mkosi/mkosi.build.chroot); exit
@@ -1673,13 +1676,22 @@ def home_cases(shell: Shell, checks: Checks, exports: Path, packages: Path, repo
 
     def eases_to_mun(case, out):
         # An entry turning back into MUN's eases into MUN's look: no step.
+        # The samples come from the scene's 16 ms timer, so each step found
+        # also says when the sample before it was taken and the gap between
+        # them: a step across a long gap is the shell's loop stalled (a
+        # starved machine), one across a frame's gap is the curve itself.
+        # Either is a failure; the gap only says which it was.
         steps, last = [], {}
         for t in lines(out, "TRACE"):
             for e in t["entries"]:
                 before = last.get(e["label"])
                 if before and not e["shaped"] and abs(e["opacity"] - before["opacity"]) > 0.35:
-                    steps.append((t["t"], e["label"], before["opacity"], e["opacity"]))
-                last[e["label"]] = e
+                    steps.append((t["t"], e["label"], before["opacity"], e["opacity"],
+                                  {"previous_ms": before["trace_ms"], "gap_ms": t["t"] - before["trace_ms"],
+                                   "phase": (before["phase"], t.get("phase")),
+                                   "shaped": (before["shaped"], e["shaped"]),
+                                   "dimmed": (before.get("dimmed"), e.get("dimmed"))}))
+                last[e["label"]] = dict(e, trace_ms=t["t"], phase=t.get("phase"))
         checks.expect(case, "MUN's entries change their opacity smoothly, never in one step", not steps, steps[:6])
 
     def first_dressed(out):
@@ -4998,7 +5010,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
 def settings_cases(shell: Shell, checks: Checks):
     """The player's settings file (settings.qml)."""
     defaults = {"language": "en", "clockFormat": "24h", "safeArea": 100, "systemSounds": True, "gameSounds": True,
-                "shapeMode": "full", "reduceMotion": False, "autoPowerOffHours": 1}
+                "shapeMode": "full", "reduceMotion": False, "autoPowerOffHours": 2}
 
     def run(name, settings, steps, before=None):
         state = shell.work / name / "state"
@@ -5033,7 +5045,7 @@ def settings_cases(shell: Shell, checks: Checks):
 
     # Values outside the allowed set read as their defaults.
     states, _ = run("settings-out-of-range", "[display]\nsafe-area=55\nreduce-motion=maybe\n"
-                    "[interface]\nlanguage=fr\nclock=13h\n[power]\nauto-off-hours=2\n[shape]\nmode=loud\n", [])
+                    "[interface]\nlanguage=fr\nclock=13h\n[power]\nauto-off-hours=4\n[shape]\nmode=loud\n", [])
     checks.expect("settings-out-of-range", "a value outside the allowed set reads as its default",
                   values(states.get("start")) == defaults, states.get("start"))
 
@@ -5072,6 +5084,76 @@ def settings_cases(shell: Shell, checks: Checks):
                   after == dict(defaults, language="es"), after)
     checks.expect("settings-reset", "the file keeps the language alone", ini(path) == {"interface/language": "es"},
                   ini(path))
+
+
+def front_display_cases(shell: Shell, checks: Checks):
+    """What the shell tells the front display's service (frontdisplay.qml, src/frontdisplay.h), against a
+    stand-in that answers every request: the console's language at the start (the settings file says es), then
+    once for each change of it (to en) and not for another setting's change nor the same language again; with a
+    dashboard told as the scene is made, the language goes first, so the greeting is in it. A service that starts
+    after the dashboard is on the TV hears both on its own; where there is none, nothing waits on it."""
+    for name, dashboard in (("front-language", False), ("front-language-dashboard", True)):
+        heard = []
+
+        def answer(service, message, heard=heard):
+            heard.append((message.get("op"), message.get("language")))
+            service.push({"ok": True})
+
+        service = Service(shell.work / f"{name}.sock", [[], []], answer)
+        try:
+            output = shell.run(name, "frontdisplay.qml", {
+                "dashboard": dashboard,
+                "steps": [{"wait": 600, "set": {"language": "en"}}, {"wait": 600, "set": {"clockFormat": "12h"}},
+                          {"wait": 600, "set": {"language": "en"}}, {"wait": 800}]},
+                settings="[interface]\nlanguage=es\n", env={"MUN_DISPLAYD_SOCKET": str(service.path)}, timeout=30)
+        finally:
+            service.close()
+        said = [language for op, language in heard if op == "language"]
+        checks.expect(name, "the scene ran to its end", "FRONT done" in output, output[-2000:])
+        checks.expect(name, "the console's language at the start, then once for its change alone",
+                      said == ["es", "en"], heard)
+        if dashboard:
+            checks.expect(name, "the language before the dashboard told at once, so the greeting is in it",
+                          ("dashboard", None) in heard and ("language", "es") in heard
+                          and heard.index(("language", "es")) < heard.index(("dashboard", None)), heard)
+
+    # The service starts after Home is on the TV (udev starts it once its device is there; systemd starts it again
+    # 2 s after a failure), or not at all: the shell tells it the language and the dashboard on its own, with no key
+    # press, and sends nothing that would wake a panel or undo the player's Off.
+    for name, late in (("front-late-service", 1.0), ("front-absent-service", None)):
+        heard, started = [], []
+
+        def answer(service, message, heard=heard):
+            heard.append((message.get("op"), message.get("language")))
+            service.push({"ok": True, "off": True, "level": 6})
+
+        path = shell.work / f"{name}.sock"
+
+        def start(path=path, answer=answer, started=started):
+            started.append(Service(path, [[], [], [], []], answer))
+        timer = threading.Timer(late, start) if late is not None else None
+        if timer:
+            timer.start()
+        try:
+            output = shell.run(name, "frontdisplay.qml", {"dashboard": True, "steps": [{"wait": 7000}]},
+                               settings="[interface]\nlanguage=es\n", env={"MUN_DISPLAYD_SOCKET": str(path)},
+                               timeout=40)
+        finally:
+            if timer:
+                timer.cancel()
+            for service in started:
+                service.close()
+        ops = [op for op, _ in heard]
+        checks.expect(name, "the scene ran to its end, the shell never waiting on the service", "FRONT done" in output,
+                      output[-2000:])
+        if late is None:
+            checks.expect(name, "nothing heard where there is no service", heard == [], heard)
+            continue
+        checks.expect(name, "the dashboard told once the service is there, the language before it, with no key press",
+                      ops.count("dashboard") == 1 and ("language", "es") in heard
+                      and heard.index(("language", "es")) < heard.index(("dashboard", None)), heard)
+        checks.expect(name, "no activity, enable, level or off: a panel the player turned off stays off",
+                      not set(ops) & {"activity", "enable", "level", "off"}, heard)
 
 
 def main(argv=None) -> int:
@@ -5165,6 +5247,8 @@ def main(argv=None) -> int:
         if "settings" in only:
             print("MUN Shell behaviour: the player's settings file")
             settings_cases(shell, checks)
+            print("MUN Shell behaviour: what the shell tells the front display")
+            front_display_cases(shell, checks)
         if "stage" in only:
             print("MUN Shell behaviour: the stage of the interface to come")
             stage_cases(shell, checks, exports)

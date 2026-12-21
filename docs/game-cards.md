@@ -23,7 +23,25 @@ belongs to the hardware integration, which is not selected yet.
   is 0755 and every file 0644, or 0755 when it is executable, whoever makes
   the card and under whatever umask: the same content yields the same bytes
   when the e2fsprogs version and configuration are the same too. Label
-  `MUNCARD`, 64 MiB unless a size is given.
+  `MUNCARD`. Unless a size is given, the image is as large as its content
+  plus room kept free for its saves: three envelopes of the size its saves
+  allow (the save, the previous one and the one being written) and 1 MiB,
+  and the inodes those files and their directories take. The tool reads
+  the free blocks and inodes of each size it makes and makes it again
+  larger until that room is there.
+- The image is built in a directory of the tool's own beside the
+  destination, and published once it is whole, its digest read back, in
+  one operation: without `--force` it is never written over a file that is
+  there, even one that appeared during the build (`image_exists`); with
+  `--force` an earlier image is replaced whole or left as it was. No other
+  file beside the destination is changed, and the tool's own directory goes
+  when it is done. A destination that is
+  a link or not a regular file is refused (`image_path`), and so is a file
+  system without hard links unless `--force` is given. So is a destination
+  inside a directory the image is made from (`--content`, `--shape`), however
+  it is spelt and with or without `--force` (`image_in_content`): the image
+  would copy its own work and an earlier image into itself. Write it beside
+  them, for example `--content assets` and `build/demo.mun`.
 - Before mounting, the console requires a whole-image ext4 with a clean
   superblock: an image that needs journal recovery (`image_needs_recovery`)
   or is marked with errors (`image_has_errors`) is refused and never

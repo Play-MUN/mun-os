@@ -30,7 +30,7 @@ its checks green and `make check-complete` passing locally (`make check`
 with no test skipped for a tool that is not installed). On a pull request
 the checks named `make check (ubuntu-24.04)` and `make check (macos-15)`,
 which the branch rules require, run that same recipe. It covers the host
-tools only (Git, e2fsprogs, a C compiler): the shell built with Qt, its
+tools only (Git, e2fsprogs, a C compiler, the device tree compiler, mtools): the shell built with Qt, its
 sound test and its behaviour harness are the separate `shell` check, which
 fails without its packages instead of skipping. Note the full hash of the
 resulting commit on `main`; the tag goes on it at the end.
@@ -137,8 +137,11 @@ git archive <commit> | tar -x -C "$fresh"
 
 The console starts, plays MUN Collect, gives the card back and powers off.
 The second run, in a guest of its own with the card dressed in Reef (the
-bundle is installed already), also requires the shell to say it plays the
-card's motion, not the package's v1 look.
+bundle is installed already), first goes as a player would through the
+welcome, each question answered with the choice it shows selected, to
+Games and the card's world, where the shell shows a game's motion; there
+it requires the shell to say it plays the card's motion, not the
+package's v1 look.
 The copy installs the image and the cards in its own `.local/`; remove
 `"$fresh"` afterwards. Installing never replaces a card that exists, so in
 a copy that already had one the check would play that card: it says so

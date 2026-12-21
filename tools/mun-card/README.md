@@ -23,7 +23,11 @@ so the host and the guest apply exactly the same rules
 
 `--id` and `--version` set `card.id` (the same for every edition of a game:
 saves belong to it) and `content.version`, checked by the console's own rules
-when the card is made; without them a variant keeps its own. The whole walk,
+when the card is made; without them a variant keeps its own. Each variant
+is written by rewriting lines of one template manifest (`mun_card.image`);
+a line it rewrites must be there exactly once, whatever comment follows it,
+or nothing is written (`template_drift`), so an edit to the template never
+turns a game into a test card or a defective variant into a valid one. The whole walk,
 from the executable to a save restored after a restart, is in
 [create a card](../../docs/guides/create-game-card.md).
 
@@ -69,12 +73,16 @@ PATH` (relative to the game's `HOME`), one `--saves-unit PATTERN:CHECK` per
 file name pattern that is a complete save by itself (`zlib-xml`, `zlib`,
 `xml` or `any`; the check is never implied), and `--saves-max-bytes BYTES`
 (1 KiB to 8 MiB for the sum of the files). The four fields go together or
-not at all, and `inspect` prints them.
+not at all, and `inspect` prints them. The three options go together too:
+`create` refuses a group left incomplete, or a value the console would
+refuse, before it makes the image, so such a declaration never becomes a
+package nor replaces one, with or without `--force`.
 
 Requires Python 3.9+ and e2fsprogs (`brew install e2fsprogs`, keg-only; the
 tool finds `mke2fs`, `debugfs` and `dumpe2fs` through `brew --prefix`, no
 PATH changes).
-Images are 64 MiB ext4 by default, built with `mke2fs -d` from a temporary
+Images are ext4, as large as their content plus room for their saves unless
+`--size` gives a size ([the package format](../../docs/game-cards.md)), built with `mke2fs -d` from a temporary
 staging tree, fixed timestamps, null UUID and fixed hash seed. An image does
 not depend on who packages it: every entry belongs to user and group 0,
 every directory is 0755 and every file 0644, or 0755 when its owner may

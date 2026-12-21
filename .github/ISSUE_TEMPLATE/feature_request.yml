@@ -19,5 +19,5 @@ body:
   - type: textarea
     id: cards
     attributes:
-      label: Game Cards, saves and games
+      label: Game packages, saves and games
       description: Would existing cards, saves or games notice? How would they keep working?

@@ -190,6 +190,43 @@ QtObject {
         return errorText(error, ["The console could not do that.", "La consola no pudo hacerlo."], ofPackage)
     }
 
+    // Why a medium is still in use, by the `cause` the card service sends
+    // with `card_busy` when it refuses a safe release
+    // (services/mun-cardd/README.md): [English, Spanish] said of a whole
+    // card, then of the storage a game package is on, as in errorTexts.
+    function busyTexts() {
+        return {
+            // The console is still reading it; the release goes on and
+            // ends by itself, and the card then shows as one to remove.
+            "reading": ["The console is still reading the card. Wait for confirmation before removing it.",
+                        "La consola sigue leyendo la tarjeta. Espera a que te avise antes de retirarla.",
+                        "The console is still reading the storage the game is on. Wait for confirmation before removing it.",
+                        "La consola sigue leyendo el almacenamiento donde está el juego. Espera a que te avise antes de retirarlo."],
+            // It could not be closed to be let go of: the release was
+            // called off and may be asked for again.
+            "close_failed": ["The card couldn’t be ejected. Do not remove it. Try again in a moment.",
+                             "No se pudo expulsar la tarjeta. No la retires. Vuelve a intentarlo en un momento.",
+                             "The storage the game is on couldn’t be ejected. Do not remove it. Try again in a moment.",
+                             "No se pudo expulsar el almacenamiento donde está el juego. No lo retires. Vuelve a intentarlo en un momento."]
+        }
+    }
+
+    // Why the launcher or the card service refused to release what holds
+    // the game: `error` is the answer's {code, cause, pending}. A medium
+    // still in use is told why by its cause, never by the service's
+    // sentence, and that it is still being read only while its release
+    // goes on (`pending`): only then does a confirmation follow. Any
+    // other refusal, a cause this interface does not know, or none, reads
+    // as launchError: a game of the library (`game_busy`) is never told to
+    // be taken out, whatever its cause.
+    function releaseError(error, ofPackage) {
+        const cause = error && error.code === "card_busy" && error.cause ? String(error.cause) : ""
+        const known = busyTexts()
+        if (Object.prototype.hasOwnProperty.call(known, cause) && (cause !== "reading" || error.pending === true))
+            return known[cause][(ofPackage ? 2 : 0) + (spanish ? 1 : 0)]
+        return launchError(error, ofPackage)
+    }
+
     // How a game session ended (services/mun-launchd).
     function sessionTitle(reason, ofPackage) {
         switch (reason) {

@@ -338,5 +338,28 @@ class UnsendableTests(unittest.TestCase):
         self.assertEqual(json.loads(theirs.recv(65536)), {"type": "removed", "slot": "c1"})
 
 
+
+class ContentBoundsTests(unittest.TestCase):
+    """A whole medium plays before its edition is read (cardd's _start_edition): content no reader of the console
+    names an edition of is refused when the medium is validated, as a package of the library is when its edition
+    is read."""
+
+    def test_a_medium_deeper_than_the_console_reads_is_refused_when_it_is_validated(self):
+        from mun_card import edition, image
+        from mun_card.errors import CardError
+        for levels, refused in ((edition.MAX_DEPTH, False), (edition.MAX_DEPTH + 1, True)):
+            with self.subTest(levels=levels):
+                mounted = Path(tempfile.mkdtemp(prefix="medium-"))
+                self.addCleanup(shutil.rmtree, mounted, True)
+                image.populate(mounted, "valid")
+                (mounted / "content").joinpath(*["a"] * levels).mkdir(parents=True)
+                if not refused:
+                    self.assertEqual(cardd.validate_mount(mounted)["root"], "content")
+                    continue
+                with self.assertRaises(CardError) as caught:
+                    cardd.validate_mount(mounted)
+                self.assertEqual(caught.exception.code, "edition_too_large")
+
+
 if __name__ == "__main__":
     unittest.main()

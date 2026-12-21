@@ -35,7 +35,15 @@ def console(root: Path) -> None:
         "var/log/wtmp": "boots",
         "var/log/btmp": "failed logins",
         "var/log/lastlog": "last logins",
+        "var/lib/mun/display/language": "es\n",
+        "var/lib/mun/display/language.part": "e",
+        "var/lib/mun/display/preferences.json": "{\"v\": 1, \"off\": true, \"contrast\": 6}\n",
+        "var/lib/mun/display/preferences.json.part": "{\"v\": 1",
+        "var/lib/mun/launchd/launches.jsonl": "{\"stage\": \"accepted\"}\n",
+        "var/lib/mun/launchd/launches.jsonl.1": "{\"event\": \"refused\"}\n",
         # Kept:
+        "var/lib/mun/library/mycollect.mun": "a game package",
+        "var/lib/mun/saves/0123abcd/save.json": "{\"collected\": 5}",
         "etc/machine-id": "0123456789abcdef\n",
         "etc/localtime": "zone",
         "var/lib/systemd/random-seed": "seed",
@@ -65,6 +73,9 @@ EXPECTED_GONE = {
     "var/lib/mun-shell/settings.ini", "var/lib/mun-shell/settings.ini.Ab12Cd", "var/lib/mun-shell/settings.ini.lock",
     "var/cache/mun-shell/fontconfig/aa-le64.cache-9", "var/cache/mun-shell/fontconfig/CACHEDIR.TAG",
     "var/log/journal/0123456789abcdef/system.journal", "var/log/journal/0123456789abcdef/system@1.journal~",
+    "var/lib/mun/display/language", "var/lib/mun/display/language.part", "var/lib/mun/display/preferences.json",
+    "var/lib/mun/display/preferences.json.part",
+    "var/lib/mun/launchd/launches.jsonl", "var/lib/mun/launchd/launches.jsonl.1",
 }
 EXPECTED_EMPTIED = {"var/log/wtmp", "var/log/btmp", "var/log/lastlog"}
 
@@ -85,7 +96,11 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_stays_in_var_and_never_names_a_card(self):
         for pattern, how in reset.PLAN:
-            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/lib/mun-wifi", "var/lib/mun-internet", "var/lib/bluetooth", "var/cache/mun-shell", "var/log/")), pattern)
+            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/lib/mun-wifi", "var/lib/mun-internet", "var/lib/bluetooth", "var/cache/mun-shell", "var/log/", "var/lib/mun/display/", "var/lib/mun/launchd/")), pattern)
+            # The console's library and its saves are the player's games: never in the plan.
+            self.assertFalse(pattern.startswith(("var/lib/mun/library", "var/lib/mun/saves")), pattern)
+            self.assertNotIn("*", pattern.split("var/lib/mun/", 1)[-1] if pattern.startswith("var/lib/mun/") else "",
+                             "only named files of the console's services, never a pattern over them")
             self.assertNotIn("..", pattern)
             self.assertIn(how, ("file", "contents", "truncate"))
         self.assertEqual(reset.MARK, "var/lib/mun-reset/pending")
@@ -111,7 +126,8 @@ class ApplyTest(unittest.TestCase):
         kept = {name: digest for name, digest in self.before.items() if name not in EXPECTED_GONE | EXPECTED_EMPTIED}
         self.assertEqual({name: after.get(name) for name in kept}, kept, "a file outside the plan changed")
         # The directories systemd made for the services stay.
-        for directory in ("var/cache/mun-shell", "var/log/journal", "var/lib/mun-shell"):
+        for directory in ("var/cache/mun-shell", "var/log/journal", "var/lib/mun-shell", "var/lib/mun/display",
+                          "var/lib/mun/launchd", "var/lib/mun/library", "var/lib/mun/saves"):
             self.assertTrue((self.root / directory).is_dir(), directory)
         self.assertFalse(os.path.lexists(self.root / reset.MARK))
 
@@ -161,6 +177,36 @@ class ApplyTest(unittest.TestCase):
                     self.assertTrue((self.root / reset.MARK).exists())
                     self.assertTrue(reset.apply(self.root, log=lambda _: None))
                 self.check_reset()
+
+    def test_files_already_absent_are_no_failure(self):
+        # A console that never rotated its launch record, never had a write cut short, or whose player never
+        # touched the display's settings.
+        for name in ("var/lib/mun/launchd/launches.jsonl.1", "var/lib/mun/display/language.part",
+                     "var/lib/mun/display/preferences.json.part", "var/lib/mun/display/preferences.json"):
+            os.unlink(self.root / name)
+        self.assertTrue(reset.apply(self.root, log=lambda _: None))
+        self.check_reset()
+
+    def test_the_launch_record_the_launcher_wrote_is_gone_and_games_and_saves_stay(self):
+        sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
+        self.addCleanup(sys.path.remove, str(ROOT / "services" / "mun-launchd"))
+        from launch_record import LaunchRecord
+        path = self.root / "var/lib/mun/launchd/launches.jsonl"
+        for name in ("launches.jsonl", "launches.jsonl.1"):
+            os.unlink(path.parent / name)
+        # The launcher's own writer, rotating at once: a refusal, then a launch cut short, in two files.
+        record = LaunchRecord(path, boot="before", max_bytes=1)
+        record.refused({"id": "org.example.first", "title": "First"}, "too_hot")
+        record.stage("s1", "accepted", id="org.example.second", title="Second")
+        self.assertTrue(record.previous.exists())
+        self.assertEqual((len(record.entries()), len(record.refusals())), (1, 1))
+        reset.write_mark(self.root)
+        self.assertTrue(reset.apply(self.root, log=lambda _: None))
+        after = LaunchRecord(path, boot="after")
+        self.assertEqual((after.entries(), after.refusals(), sorted(after.unfinished())), ([], [], []),
+                         "the next launcher finds no history: nothing interrupted to show")
+        self.assertEqual((self.root / "var/lib/mun/library/mycollect.mun").read_text(), "a game package")
+        self.assertEqual((self.root / "var/lib/mun/saves/0123abcd/save.json").read_text(), '{"collected": 5}')
 
     def test_links_are_removed_never_followed(self):
         outside = tempfile.TemporaryDirectory()

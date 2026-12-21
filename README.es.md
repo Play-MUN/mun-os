@@ -93,12 +93,18 @@ microSD. La imagen la construyes tú. La [guía de MUN Dev](docs/es/mun-dev.md)
 recoge las pruebas en la placa y sus resultados.
 
 La imagen incluye el servicio de **[3MB1](docs/front-display.md)**
-(en inglés), la pantalla frontal opcional. Solo arranca si está presente
-el dispositivo SPI. En la Q6A hay que activar SPI 12 por separado.
-La consola virtual funciona sin el panel.
+(en inglés), la pantalla frontal opcional, y las escenas propias de la
+consola para ella, en el idioma de la consola (inglés o español): un
+momento de espera mientras la consola arranca, el logo de MUN y una
+bienvenida cuando Inicio está listo, una escena de carga mientras arranca
+un juego y una despedida cuando termina, un adiós cuando la consola se
+apaga y un barrido del panel cada 30 minutos mientras no se muestra nada. Los juegos dibujan lo
+suyo con su API. El servicio solo arranca si está presente el dispositivo
+SPI; la imagen de la Q6A activa SPI 12 para él. La consola virtual
+funciona sin el panel.
 
 **Siguen en desarrollo** las actualizaciones de juegos y del sistema,
-Universo, las escenas de 3MB1 y la consola montada. Consulta los planes
+Universo y la consola montada. Consulta los planes
 en [Arquitectura](docs/architecture.md) (en inglés).
 
 ## Abierto, y hacia dónde va
@@ -107,9 +113,11 @@ La obra propia de MUN OS está bajo la [Apache License 2.0](LICENSE): puedes
 estudiar el código, cambiarlo, reconstruir la imagen y distribuirla en los
 términos de sus licencias. Cada versión publica el código fuente
 correspondiente de cada paquete de su imagen; los componentes de terceros
-conservan sus propios términos, y los nombres y logotipos de MUN y Play MUN
-tienen [los suyos](NAME-AND-LOGO.txt) ([licencias](docs/licensing.md), en
-inglés).
+conservan sus propios términos, y los nombres y logotipos de MUN y Play MUN,
+el arranque de MUN, los sonidos de la interfaz y las escenas de la pantalla
+frontal no están bajo esa licencia: tienen
+[sus propios términos](NAME-AND-LOGO.txt) ([licencias](docs/licensing.md),
+en inglés).
 
 Hoy una versión preliminar trae una imagen experimental, ARM64 como la
 consola, que QEMU ejecuta como consola virtual; la propia imagen lo dice
@@ -215,11 +223,14 @@ versión oficial. La obra propia de MUN OS es Copyright 2026 Iván Moreno
 Mendoza, con licencia [Apache License 2.0](LICENSE) ([NOTICE](NOTICE)); las
 contribuciones siguen siendo de sus autores y se licencian en los mismos
 términos. Los componentes de terceros (tipografías, paquetes de Debian)
-conservan sus propios términos, y la Apache License no concede derechos sobre
-los nombres y logotipos de MUN y Play MUN, que tienen
-[sus propios términos](NAME-AND-LOGO.txt):
-[licencias](docs/licensing.md) (en inglés). MUN™ es una marca de Iván Moreno
-Mendoza.
+conservan sus propios términos. La Apache License no concede derechos sobre
+los nombres y logotipos de MUN y Play MUN, ni sobre el arranque de MUN (el
+código de su intro y su sonido), los sonidos de la interfaz o las escenas de
+la pantalla frontal: todos sus derechos están reservados salvo lo que
+permiten [sus propios términos](NAME-AND-LOGO.txt)
+([licencias](docs/licensing.md), en inglés). Las versiones anteriores
+distribuyeron los sonidos de la interfaz con la Apache License 2.0; esas
+copias la conservan. MUN™ es una marca de Iván Moreno Mendoza.
 
 Los textos de las licencias (`LICENSE`, `NOTICE`, `NAME-AND-LOGO.txt`) están
 en inglés y son los que valen; este resumen no los sustituye.

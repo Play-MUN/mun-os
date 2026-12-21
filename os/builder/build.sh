@@ -75,8 +75,9 @@ if [ -n "$RECIPES" ]; then
     SOURCES="$SOURCES,$WORK/recipes:recipes"
     WITH_RECIPES=1
 fi
-# Files the image carries that are not part of this repository, which the
-# host copied in: the start-up's sound (mkosi.build.chroot installs it).
+# Files the host copied in to take the place of the repository's: a
+# start-up sound (mkosi.build.chroot installs it instead of
+# services/mun-shell/startup.wav).
 [ -z "$ASSETS" ] || SOURCES="$SOURCES,$ASSETS:assets"
 
 echo "== mkosi $(mkosi --version 2>/dev/null | awk '{print $2}') profile $PROFILE ($IMAGE_FORMAT), build $BUILD_ID"

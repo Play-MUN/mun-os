@@ -5,7 +5,7 @@
 # display_hold.py). No capability comes with it: the first to open a card nobody
 # is master of becomes master.
 [Unit]
-Description=MUN game launcher (Game Card session supervisor)
+Description=MUN game launcher (game session supervisor)
 Documentation=file:///opt/mun/launchd/README.md
 Requires=run-mun-launch.mount
 After=run-mun-launch.mount mun-cardd.service

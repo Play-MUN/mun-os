@@ -86,12 +86,18 @@ microSD. You build it yourself. The [MUN Dev guide](docs/mun-dev.md)
 lists the hardware checks and their results.
 
 The image includes the service for **[3MB1](docs/front-display.md)**, the
-optional front display. It starts only when the SPI device is present.
-On the Q6A you need to enable SPI 12 separately. The virtual console runs
-without the panel.
+optional front display, and the console's own scenes for it, in the
+console's language (English or Spanish): a moment's wait while the
+console starts, the MUN logo and a welcome when Home is ready, a loading
+scene while a game starts and a farewell when it ends, a goodbye
+when the console turns off, and a sweep across the panel every 30
+minutes while nothing is shown.
+Games draw their own through its API. The service starts only when the
+SPI device is present; the Q6A image enables SPI 12 for it.
+The virtual console runs without the panel.
 
-**Still in development** are game and system updates, Universe, the
-built-in scenes for 3MB1 and the assembled console. See
+**Still in development** are game and system updates, Universe and the
+assembled console. See
 [Architecture](docs/architecture.md) for the roadmap.
 
 ## Open, and where it is going
@@ -100,8 +106,9 @@ MUN OS's own work is under the [Apache License 2.0](LICENSE): you may study
 the code, change it, rebuild the image and distribute it under the terms of
 its licenses. Each release publishes the corresponding source of every
 package in its image; third-party components keep their own terms, and the
-MUN and Play MUN names and logos have [their own](NAME-AND-LOGO.txt)
-([licensing](docs/licensing.md)).
+MUN and Play MUN names and logos, MUN's start-up, the interface sounds and
+the front display's scenes are not under that licence: they have
+[their own terms](NAME-AND-LOGO.txt) ([licensing](docs/licensing.md)).
 
 Today a preview release carries one experimental image, ARM64 like the
 console, that QEMU runs as a virtual console; the image says so itself
@@ -200,9 +207,13 @@ what goes into its official version. MUN OS's own work is Copyright 2026
 Iván Moreno Mendoza, licensed under the [Apache License 2.0](LICENSE)
 ([NOTICE](NOTICE)); contributions stay their authors' and are licensed under
 the same terms. Third-party components (typefaces, Debian packages) keep
-their own terms, and the Apache License grants no rights to the MUN and
-Play MUN names and logos, which have [their own terms](NAME-AND-LOGO.txt):
-[licensing](docs/licensing.md). MUN™ is a trademark of Iván Moreno Mendoza.
+their own terms. The Apache License grants no rights to the MUN and Play MUN
+names and logos, nor to MUN's start-up (its intro's source and its sound),
+the interface sounds or the front display's scenes: they are all rights
+reserved except as [their own terms](NAME-AND-LOGO.txt) allow
+([licensing](docs/licensing.md)). Earlier releases distributed the interface
+sounds under the Apache License 2.0; those copies keep that licence. MUN™ is
+a trademark of Iván Moreno Mendoza.
 
 The project had another name before. Games packaged then carry
 `neptune.toml`, save as `neptune-save/1` and receive `NEPTUNE_*` variables;

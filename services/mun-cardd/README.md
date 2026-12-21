@@ -19,7 +19,9 @@ stages a game's entry and writes saves. Card format:
   service open the reader's MMC devices also covers them. System disks and
   anything else are never inspected or mounted.
 - Present at start and inserted later: udev events plus a sysfs rescan every
-  5 s as a safety net.
+  5 s as a safety net. The udev monitor listens before the first scan, so a
+  card put in between is not left to the next rescan; a monitor that cannot
+  be opened leaves the scans alone, as on a system without udev.
 - Before mounting: whole-image ext4, clean superblock, no recovery flag, no
   partition table. Mount options `ro,nosuid,nodev,noexec,errors=remount-ro`,
   with the journal loaded (see *Saves*), under `/run/mun/cards/<slot>`;
@@ -44,6 +46,12 @@ stages a game's entry and writes saves. Card format:
   timer whose thread cannot start), and a safe release meanwhile is
   answered `unmount_failed`, never `released`, whether the card is still
   in or already gone.
+- A mount that cannot even start, for the same want, refuses the card once
+  (`mount_failed`, told and logged once). It never mounted and holds
+  nothing: a card put in after it goes ahead, the refused one then waits as
+  a second card does, and each rescan tries its mount again without telling
+  anyone until one starts. A mount that ran and failed, or an invalid card,
+  is not tried again.
 - For a valid card, its MUN Shape package is copied to RAM for the shell
   ([MUN Shape export](#mun-shape-export)).
 
@@ -66,7 +74,7 @@ runs and gives it the service's `log`.
 {"type":"removed","slot":"c1","insertion":"3f9a…","device":"vdc","serial":"NPT-card01"}
 ```
 
-`<card>` = `{slot, insertion, device, serial, state, active, info, error, shape}`
+`<card>` = `{slot, insertion, device, serial, state, active, info, error, shape, release_failed}`
 with `state` ∈ `reading | valid | invalid | waiting`, `info` the validated
 manifest (`id, title, version, kind, arch, profile, root, entry, cover, saves,
 runnable, schema`) plus `cover_data` (base64 PNG, at most 1 MiB, only
@@ -75,6 +83,12 @@ stay inside the service's private mount namespace (systemd sandbox); no path
 crosses the socket and the shell needs no access to `/run/mun/cards`. A client
 that connects receives the snapshot first; a client that loses the socket
 shows "reader unavailable" and reconnects.
+
+`release_failed` is null, or how the last release of this insertion
+ended when it had already told everyone who asked that it went on by
+itself (`pending: true`, below) and could then not let the card go:
+`{attempt, error}`, with `error` as the request would have heard it. The
+card is then in use again.
 
 `shape` is null, or the card's MUN Shape record (below); a change of it
 alone is published as `{"type":"shape","slot","insertion","shape"}`, so it
@@ -236,7 +250,8 @@ the service does with it.
   Waiting for a save or for the launcher's copy has no deadline (each ends
   and answers); waiting for the console's reading has one, `MUN_CARDD_SHAPE_RELEASE_WAIT` seconds (3), armed once per
   release, without blocking the loop. Past it the caller is answered
-  `released {ok: false, error: card_busy}` and the release stays pending
+  `released {ok: false, error: card_busy}`, with `cause: "reading"` and
+  `pending: true` in the error, and the release stays pending
   (no saves, stages or copies). `card_busy`, "La tarjeta sigue en uso; no
   la retires", is said only of a medium in a reader; the same refusal for
   a package of the library is `game_busy`, with no warning about removal:
@@ -247,7 +262,8 @@ the service does with it.
   the first's deadline and hears the same outcome. A card pulled while its
   release waits answers them all `card_removed`, and what ends later leaves
   it alone. A request answered `card_busy` at the deadline is not answered
-  again: the card's own event says what became of it. A whole card that is
+  again: the card's own event says what became of it, `released`, or
+  still in use with `release_failed` for that attempt. A whole card that is
   released is unmounted, so a verdict queued for it when it was released is
   discarded: it stays `released` until it is taken out (a package is removed
   on release). A released medium of packages leaves the library, its
@@ -364,6 +380,29 @@ The root-only control socket accepts, besides `stage`:
   the reply is `released {ok: false, error: card_busy}`, as it is when the
   MUN Shape copy has not closed its files in time, and the card is not
   unmounted.
+
+  A `card_busy` or `game_busy` refusal of a release says why in two fields
+  of `error`, beside `code`, `message` and `detail`, so that an interface
+  can tell the player what to do without reading the sentence:
+
+  | `cause` | `pending` | What happened | What follows |
+  | --- | --- | --- | --- |
+  | `reading` | `true` | The console has not closed the files it reads on the card (the MUN Shape copy, the reading of its edition) within the deadline | The release goes on and ends by itself: the card is published as `released`, or, if it can then not be closed or unmounted, published in use again with `release_failed` (`card_busy` with `close_failed`, or `unmount_failed`); this request is not answered again |
+  | `close_failed` | `false` | The card could not be returned to read-only to be let go of | The release is called off; the card stays usable and must not be pulled; it may be asked again |
+
+  Any other refusal (`unmount_failed`, `card_removed`, `card_mismatch`,
+  `release_pending`, …) carries neither field; nor does a choice of a
+  game of the library refused because the card in the reader could not
+  be set aside. A client treats a missing or unknown `cause` as a medium
+  still in use for a reason it is not told. A reply about a card in the
+  reader names its insertion (`insertion`), so a client can tell an answer
+  about a card taken out since from one about the card there now, and the
+  release's `attempt`: a number of that insertion that grows with each
+  release that starts waiting again. A `release_failed` whose `attempt` is
+  that of a pending answer, or later, is how that release ended; an
+  earlier one is not. Nothing else ends the wait: neither time, nor the
+  connection, nor the card being taken out (`removed`), which says only
+  that.
 
 A line that is not JSON, is not a JSON object, is nested deeper than 64
 levels or names no known request is answered `error {code: bad_request}`.

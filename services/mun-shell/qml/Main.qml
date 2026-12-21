@@ -698,6 +698,49 @@ Window {
         feedback = ""
         LaunchClient.release(CardClient.card.serial, CardClient.card.insertion)
     }
+    // A safe release the card service said goes on by itself (`pending`):
+    // the insertion and attempt it is for, whether what holds the game is
+    // a game package, and the line that asks to wait; null when none goes
+    // on.
+    property var releaseWait: null
+    // What became of that release, once the card's record says it: the
+    // same insertion `released`, or its `release_failed` for that attempt
+    // or a later one; a card taken out or replaced says nothing of it, and
+    // its line goes. Only the line that asks to wait is replaced, while it
+    // is shown (`unseen`: about to be), and a failure also where nothing
+    // else is said: the player was told to wait for an end that will not
+    // come. True once settled.
+    function settleRelease(unseen) {
+        const wait = releaseWait
+        if (!wait)
+            return false
+        const card = CardClient.card
+        const shown = unseen || feedback === wait.text
+        if ((card.insertion || "") !== wait.insertion) {
+            releaseWait = null
+            if (shown && !unseen)
+                feedback = ""
+            return true
+        }
+        if (card.state === "released") {
+            releaseWait = null
+            if (shown) {
+                sound("eject")
+                feedback = I18n.t("You can remove the card.", "Puedes retirar la tarjeta.")
+            }
+            return true
+        }
+        const failed = card.release_failed
+        if (failed && failed.attempt >= wait.attempt) {
+            releaseWait = null
+            if (shown || feedback === "") {
+                sound("warning")
+                feedback = I18n.releaseError(failed.error, wait.ofPackage)
+            }
+            return true
+        }
+        return false
+    }
     // A resolution is chosen in a dialog; the shell restarts in it and asks,
     // for trialLength seconds, whether to keep it (ShellSettings).
     readonly property int trialLength: 15
@@ -1025,10 +1068,12 @@ Window {
                     : where === "range" ? Math.max(0, options.findIndex(o => o.key === "range"))
                     : firstSelectable(0, 1)
     }
-    // After the start-up, or at once: the memory freed from now on goes back
-    // to the system (src/memory.h); the resolution on trial asks first, then
-    // a session's result.
+    // After the start-up, or at once: the front display hears that the
+    // dashboard is on the TV (src/frontdisplay.h); the memory freed from now
+    // on goes back to the system (src/memory.h); the resolution on trial asks
+    // first, then a session's result.
     function afterStart() {
+        FrontDisplay.dashboard()
         Memory.settle()
         if (ShellSettings.resolutionOnTrial)
             askKeepResolution()
@@ -1095,18 +1140,37 @@ Window {
         function onLaunchFailed(reason) {
             motionScene.event("launch.refused")
         }
-        function onReleaseFinished(ok, code, message) {
+        // `insertion`: the insertion the answer is about. An answer about
+        // one that is no longer the card on screen (taken out, another put
+        // in before the answer came) says nothing of the card there now.
+        // One that says the release goes on by itself (`pending`) is a
+        // wait, settled by the card's record (settleRelease), which may
+        // have said how it ended before this answer came.
+        function onReleaseFinished(ok, code, message, cause, pending, insertion, attempt) {
             const left = window.leavingGame
             window.leavingGame = false
+            if (insertion && insertion !== (CardClient.card.insertion || ""))
+                return
+            window.releaseWait = null
             if (ok) {
                 if (!left)
                     window.sound("eject")
-            } else {
-                window.sound("warning")
-                window.feedback = I18n.launchError({ code: code }, window.fromLibrary)
+                return
             }
+            const said = I18n.releaseError({ code: code, cause: cause, pending: pending }, window.fromLibrary)
+            if (pending === true && insertion) {
+                window.releaseWait = { insertion: insertion, attempt: attempt, ofPackage: window.fromLibrary, text: said }
+                if (window.settleRelease(true))
+                    return
+            }
+            window.sound("warning")
+            window.feedback = said
         }
         function onHasUnacknowledgedResultChanged() { window.showResult() }
+    }
+    Connections {
+        target: CardClient
+        function onChanged() { window.settleRelease(false) }
     }
     Connections {
         target: PowerControl

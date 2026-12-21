@@ -1,0 +1,33 @@
+// The front display, 3MB1, on the Radxa Dragon Q6A's 40-pin header: QUP1 SE4
+// as SPI 12 on pins 21 (GPIO 48, MISO), 19 (GPIO 49, MOSI), 23 (GPIO 50,
+// SCLK) and 24 (GPIO 51, CS0), with one device the display's service drives
+// from userspace through spidev (/dev/spidev12.0): the panel's SSD1362,
+// 3-wire, 9-bit words (services/mun-displayd).
+//
+// mkosi.postoutput compiles this overlay and applies it to the board's own
+// device tree, and every boot entry starts with the result. MISO is only an
+// input here, as SPI makes it. Nothing here touches pin 26 (GPIO 55), which
+// the panel's wiring keeps high; a console without the panel boots the same,
+// with an SPI bus nothing answers on.
+//
+// "rohm,dh2228fv" is one of the compatibles the kernel's spidev driver
+// lists: it binds spidev to the device, so the display's service drives it
+// from userspace. It is the binding the panel was validated with.
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/soc@0/geniqup@ac0000/spi@a90000";
+		__overlay__ {
+			status = "okay";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			display@0 {
+				compatible = "rohm,dh2228fv";
+				reg = <0>;
+				spi-max-frequency = <10000000>;
+			};
+		};
+	};
+};

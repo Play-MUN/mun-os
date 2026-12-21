@@ -9,7 +9,7 @@
     ./mun dev shape   preview a MUN Shape package in a laboratory console (--watch follows its changes)
     ./mun dev list    builds and guests
     ./mun dev bundle  make a downloadable bundle of a build (for ./mun get)
-    ./mun card        create, inspect and hash Game Card images (tools/mun-card)
+    ./mun card        create, inspect and hash game packages (tools/mun-card)
     ./mun vm          the QEMU laboratory tool for any console (vm/munvm.py)
     ./mun build       the official image (not available: no hardware configuration is selected)
 

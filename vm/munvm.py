@@ -1651,7 +1651,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true")
     p.set_defaults(func=cmd_destroy)
 
-    p = sub.add_parser("card-create", help="create an empty raw virtual Game Card image")
+    p = sub.add_parser("card-create", help="create an empty raw image for a virtual medium")
     p.add_argument("name")
     p.add_argument("--size", default="1G")
     p.add_argument("--force", action="store_true")

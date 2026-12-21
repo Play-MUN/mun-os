@@ -23,7 +23,7 @@ class SoundDeviceTests(unittest.TestCase):
         # failed opening with several lines of its own: they belong to the
         # first failure, which the shell reports, and to no retry after it.
         player = source("src/systemsounds.cpp")
-        opening = re.search(r"alsaQuiet = ([^;]+);\s+int error = snd_pcm_open\(", player)
+        opening = re.search(r"alsaQuiet = ([^;]+);\s+int error = inDevice\(\[&\] \{ return snd_pcm_open\(", player)
         self.assertIsNotNone(opening, "ALSA's messages are decided at each opening")
         terms = {term.strip() for term in opening.group(1).split("||")}
         self.assertIn("expected(now)", terms, "quiet while a device is expected")

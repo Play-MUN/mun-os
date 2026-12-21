@@ -12,7 +12,11 @@ internals (states, recovery, adoption after a restart) are in
    serial and content version, and the option of the game's menu when one
    was chosen. The launcher checks, at that moment, that the card is exactly
    that one, valid, of kind `game` with an entry, and that the option is one
-   the card declares (`entry_unknown`); otherwise nothing changes.
+   the card declares (`entry_unknown`). The card's naming generation, which
+   decides its saves' format, must be one of the two the card service
+   reports, or absent (a description from before the generations, read as
+   the earlier one); any other value is refused (`not_runnable`), never
+   guessed. Otherwise nothing changes.
 2. The card service copies `content.entry` into a session directory on an
    executable RAM file system (`/run/mun/launch/<session>/game`, 128 MiB in
    all). The entry must be a regular file of at most 64 MiB whose header is a
@@ -84,9 +88,15 @@ assumed) and finds keyboards by capability.
 **`linux-arm64-gl-v0`.** The game becomes DRM master by opening the card
 node; the console runs no display or sound server, which is why the
 environment hints are set. For now a GL-profile game links dynamically
-against system libraries the image provides: SDL2, OpenAL Soft, tinyxml2,
-Mesa (`libgl1`, `libegl1`, `libgbm1`, `libgl1-mesa-dri`), ALSA and
-libstdc++ ([the list](../services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages)).
+against system libraries the image provides, each a Debian package
+([the list](../services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages)):
+SDL2 (`libsdl2-2.0-0`), OpenAL Soft (`libopenal1`), tinyxml2
+(`libtinyxml2-11`), Mesa's OpenGL, EGL, OpenGL ES and GBM (`libgl1`,
+`libegl1`, `libgles2`, `libgbm1`, `libgl1-mesa-dri`), udev's library
+(`libudev1`), ALSA (`libasound2t64`) and libstdc++ (`libstdc++6`). SDL opens
+some of them only at run time, so a game's own `NEEDED` list does not show
+them: `libGLESv2.so.2` for an OpenGL ES context (the renderer of engines such
+as Godot 3), `libudev.so.1` to find input devices.
 Each image records their exact versions in its `BUILD-INFO.json`. The list is
 a version record, not an ABI promise. In the QEMU development image, OpenGL
 is software rendered; it costs CPU, and a game must pace itself.
@@ -289,14 +299,48 @@ the shell shows an `interrupted` result for that game, with the place and
 edition its `accepted` stage carries. A session taken up
 again after a launcher restart is marked `adopted` and continues.
 
-Every line carries the session, the boot's identity (`boot`), the seconds
-since that boot started (`up`) and the calendar time (`at`); a console
-without a battery-backed clock can only be trusted for the first two. The
-record is bounded: past 256 KiB the file becomes `launches.jsonl.1`, the
-one predecessor kept. Lines end at a line feed alone. A line cut short by
-a loss of power is skipped when the record is read, and the next stage is
-written on a line of its own, so a session is closed only once. A record
-that cannot be written is logged once and never stops a launch.
+A launch refused before the dashboard stops (`no_display`, `too_hot`,
+[above](#before-the-dashboard-stops)) leaves a line of its own, apart from
+the sessions: `event` is `refused`, `attempt` names the game asked for as
+an `accepted` stage would, and `refusal` holds its code and detail.
+It names no session and no stage, so the next launcher closes nothing and
+shows nothing for it, and a launcher that predates such lines skips them.
+
+Every stage carries its session, and every line the boot's identity
+(`boot`), the seconds since that boot started (`up`) and the calendar time
+(`at`); a console without a battery-backed clock can only be trusted for
+the first two. The record is bounded: past 256 KiB the file becomes
+`launches.jsonl.1`, the one predecessor kept. Lines end at a line feed
+alone. A line cut short by a loss of power is skipped when the record is
+read, and the next one is written on a line of its own, so a session is
+closed only once. A record that cannot be written is logged once, never
+stops a launch and never changes how one is refused. *Reset console*
+deletes both files, with the rest of the system's history
+([mun-reset](../services/mun-reset/README.md)).
+
+## Bounds and their reasons
+
+The bounds a game meets on the console, what each protects, and what
+happens when it is exceeded. A figure marked *provisional* is a laboratory
+figure, not a console specification: it is set from measurement on the
+console before a release says otherwise.
+
+| What | Bound | Why | When exceeded | Set in |
+| --- | --- | --- | --- | --- |
+| The entry (the executable) | 64 MiB, a little-endian AArch64 ELF | It is copied into RAM before it runs, so nothing is executed from the medium and taking the medium out cannot pull code from under the game; the bound leaves the launch file system room for the rest of the session | Empty or larger: `entry_too_large`; not a regular file: `entry_not_file`; not an AArch64 ELF: `entry_not_executable`. Nothing is copied | `services/mun-cardd/cardd.py` (`STAGE_MAX_BYTES`) |
+| The launch file system | 128 MiB in all, in RAM | It holds the entry's copy, the game's HOME, the session directory and the saves being written, for one session at a time, in the console's memory | A write that does not fit fails (`ENOSPC`) | `services/mun-launchd/deploy/run-mun-launch.mount` |
+| Memory, `linux-arm64-v0` / `linux-arm64-gl-v0` | 512 MiB / 2 GiB, the GPU's buffers included | *Provisional*: measured for a software-rendered 2D game; the console's own services and a margin must stay free while a game runs | The kernel's out-of-memory killer ends the game. The session is `crashed` when its main process is killed; a main process that still exits 0 is `exited`, with the unit's failure recorded beside it | `services/mun-launchd/launchd.py` (`PROFILES`) |
+| Tasks | 32 / 64 | *Provisional*, as memory: it bounds what one game can start | A new thread or process fails (`EAGAIN`) | same |
+| The session's `/dev/shm` | 128 MiB / 512 MiB | *Provisional*, as memory: shared memory is RAM, bounded inside the memory ceiling | A write that does not fit fails (`ENOSPC`) | same |
+| Entries in the content | 65,536, the content's root included | The content is untrusted input: this bounds how many entries the walk that names its edition meets, and how many names it takes from one directory | `edition_too_large` | `tools/mun-card/mun_card/edition.py` (`MAX_ENTRIES`) |
+| Directory levels in the content | 64 below `content.root`, which is level 0: a directory at level 64 may hold files, a directory at level 65 is refused even when empty | The walk holds open the directories above the one it reads, one opening each, so its cost and the descriptors it holds stay bounded on any tree | `edition_too_large`: by `mun-card create` before it copies the content, by `inspect`, and by the console when it reads a package or a whole medium, before it can be chosen | same (`MAX_DEPTH`) |
+| The content's paths, together | 16 MiB (65,536 paths of 256 bytes) | The walk keeps every path to sort them before it names the edition; this bounds the memory it takes in the card service | `edition_too_large` | same (`MAX_PATH_BYTES`) |
+| The manifest / the cover | 64 KiB / 1 MiB, and 1,024 pixels a side for the cover | Untrusted input, read whole before it is parsed | `manifest_too_large` / `cover_too_large` | `tools/mun-card/mun_card/validate.py` |
+| A save | 64 KiB of the game's JSON; 112 KiB as an envelope on the medium | [Saves](saves.md): one object, written whole, read back whole | `save_too_large` | `tools/mun-card/mun_card/saves.py` |
+| Directory saves | Declared: 1 to 8 file name patterns, `max_bytes` from 1 KiB to 8 MiB, and a `saves.directory` of at most 8 folders and 255 characters. Saved: at most 64 files, within `max_bytes` | [Saves](saves.md): copied and checked unit by unit at each save | A declaration outside them is refused when the package is checked (`manifest_field`; a `saves.directory` too deep or not a relative path, `path_unsafe`); a save beyond them, when it is taken (`save_too_large`) | `tools/mun-card/mun_card/validate.py` (`MAX_SAVE_DIRECTORY_SEGMENTS`), `services/mun-launchd/save_units.py` (`SAVE_DIRECTORY_SEGMENTS`), `tools/mun-card/mun_card/saves.py` |
+| A MUN Shape package | 32 MiB of named files, 4 MiB a PNG, 1 MiB a WAV; motion's new images have their own 32 MiB | It is copied to RAM before the shell reads it | The block that holds it is dropped: `shape_budget` for the package's total, `shape_file_too_large` for a file, `shape_motion_budget` for motion ([MUN Shape](shape.md)) | `tools/mun-card/mun_card/shape.py`, `motion.py` |
+| A package file in the library | 64 GiB | A location is untrusted input: what is looked at is bounded | A larger file is not listed | `services/mun-cardd/library.py` (`PACKAGE_MAX_BYTES`) |
+| Packages in the library | 256 a location (both suffixes, in name order), 1,024 in all | Bounds what the library costs each client of the card service | The rest are not listed, and the journal says so | same (`MAX_PACKAGES`, `MAX_LIBRARY_PACKAGES`) |
 
 ## Limits
 

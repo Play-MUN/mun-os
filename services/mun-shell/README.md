@@ -218,6 +218,14 @@ is not opened within that wait; after it the device is opened whatever the
 file, so a route that is never set costs no more than a card that never
 comes. The `q6a-dev` profile sets both: 30 s, and
 `/run/mun-board-audio/route-set`, which the board's route script writes.
+A device that opens and then fails before it has played anything may only be
+starting, as QEMU's does over a Mac's CoreAudio for about half a second: it
+is looked for in the same way for 3 s, once, whatever the unit sets, and the
+start-up waits for it. With no device at all nothing waits.
+The `qemu-dev` profile sets `MUN_SHELL_SOUND_BUFFER` to 100 ms (40 ms
+otherwise) because QEMU's device, given less, stops for good when the
+computer's own takes a moment to start, and `MUN_SHELL_SOUND_WARM` to 0.5 s
+in place of the 2 s a television needs.
 `MUN_SHELL_SOUND_OUTPUT` declares where the sound goes, for Settings ›
 Sound › Output: `hdmi` in the `q6a-dev` profile, `virtual` in the
 `qemu-dev` profile's guests (QEMU's virtio-sound, heard on the computer

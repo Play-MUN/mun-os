@@ -53,8 +53,9 @@ Rectangle {
     property bool running: false
     property bool waiting: false
     // Before the start-up's sound, the device has to have played its
-    // silence for kWarm: a display hears a stream only a moment after it
-    // starts (on a board's HDMI display, about two seconds), and the
+    // silence for kWarm (2 s, or what the unit gives: SystemSounds.warm): a
+    // display hears a stream only a moment after it starts (on a board's
+    // HDMI display, about two seconds), and the
     // sound's first notes would be lost while the picture moved. main.cpp
     // opens the device as the shell starts, so this is usually over before
     // the interface has loaded; otherwise the screen stays black. Played
@@ -64,7 +65,7 @@ Rectangle {
     // kWarm + kWarmLimit from then. Without a device, and none expected, it
     // does not wait; for one that is open but does not play well, up to
     // kWarmLimit.
-    readonly property int kWarm: 2000
+    readonly property int kWarm: SystemSounds.warm
     readonly property int kWarmLimit: 3000
     property bool warming: false
     // When start() was called (the wall clock, in milliseconds).

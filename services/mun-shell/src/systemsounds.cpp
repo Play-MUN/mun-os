@@ -65,6 +65,20 @@ QString startupSoundPath()
     const QByteArray named = qgetenv("MUN_SHELL_STARTUP_SOUND");
     return named.isEmpty() ? QStringLiteral("/usr/share/mun-shell/startup.wav") : QString::fromLocal8Bit(named);
 }
+// Milliseconds the unit gives, within bounds; the default where it gives
+// none, or something that is no whole number.
+int soundBuffer(int otherwise)
+{
+    bool ok = false;
+    const int value = qEnvironmentVariableIntValue("MUN_SHELL_SOUND_BUFFER", &ok);
+    return ok ? std::clamp(value, 20, 500) : otherwise;
+}
+int soundWarm(int otherwise)
+{
+    bool ok = false;
+    const int value = qEnvironmentVariableIntValue("MUN_SHELL_SOUND_WARM", &ok);
+    return ok ? std::clamp(value, 0, 5000) : otherwise;
+}
 constexpr int kQuarters = 4;
 constexpr int kMenuGain = 3;
 constexpr int kStartupGain = 4;
@@ -172,7 +186,8 @@ int SystemSounds::recoveries() const
     return m_recoveries.load();
 }
 
-SystemSounds::SystemSounds(QObject *parent) : QObject(parent)
+SystemSounds::SystemSounds(QObject *parent)
+    : QObject(parent), m_buffer(soundBuffer(kBuffer)), m_warm(soundWarm(kWarm))
 {
     // Filled now and never again: the menus' three, the console's events
     // (at the menus' level: one set, mastered to sit together) and the
@@ -445,7 +460,7 @@ std::chrono::milliseconds SystemSounds::fadeAll(std::chrono::milliseconds fade)
     if (!sounding)
         return std::chrono::milliseconds(0);
     m_wake.notify_one();
-    return fade + std::chrono::milliseconds(kLatencyMicroseconds / 1000) + std::chrono::milliseconds(20);
+    return fade + std::chrono::milliseconds(m_buffer) + std::chrono::milliseconds(20);
 }
 
 void SystemSounds::run()
@@ -476,6 +491,8 @@ void SystemSounds::serve()
     bool reported = false;
     bool keepOpen = false;  // the worker's copy of m_keepOpen
     int failures = 0;  // failures since the device last played anything
+    bool everPlayed = false;   // a device has played since the shell started
+    bool startAwaited = false; // kStarting has been given, once
     quint32 noise = 0x9E3779B9;  // xorshift state of the silence's noise
     static const bool timing = qEnvironmentVariableIsSet("MUN_SHELL_TIMING");
     snd_lib_error_set_handler(alsaMessage);
@@ -667,7 +684,7 @@ void SystemSounds::serve()
             }
             error = inDevice([&] {
                 return snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, kChannels, kRate,
-                                          1, kLatencyMicroseconds);
+                                          1, unsigned(m_buffer) * 1000);
             });
             if (error < 0) {
                 giveUp("the sound device refuses 16-bit 48 kHz stereo", error, true);
@@ -776,6 +793,15 @@ void SystemSounds::serve()
                 // (kExpectRetry while one is expected) before the next try:
                 // a device that takes a few periods and plays none (its
                 // route not set) would otherwise be opened without end.
+                // One that has never played may only be starting: it is
+                // expected for kStarting, once, said before it is closed so
+                // that nobody finds it closed and not expected meanwhile.
+                if (!everPlayed && !startAwaited) {
+                    startAwaited = true;
+                    const auto failedAt = Clock::now();
+                    if (!expected(failedAt))
+                        m_expectUntil = (failedAt + kStarting).time_since_epoch().count();
+                }
                 if (++failures > 1)
                     giveUp("the sound device stopped", int(written), false);
                 else
@@ -801,6 +827,7 @@ void SystemSounds::serve()
             publish();
             if (!advanceSaid && health.advancingSince() >= 0) {
                 advanceSaid = true;
+                everPlayed = true;
                 // It plays: a failure from here is a new one, and said.
                 failures = 0;
                 reported = false;
@@ -830,7 +857,7 @@ void SystemSounds::serve()
             }
             if (!moved.empty()) {
                 if (delayError < 0 || held < 0)
-                    held = snd_pcm_sframes_t(qint64(kLatencyMicroseconds) * kRate / 1000000);
+                    held = snd_pcm_sframes_t(qint64(m_buffer) * kRate / 1000);
                 std::lock_guard lock(m_progressMutex);
                 for (const Moved &m : moved)
                     m_progress[m.name] = {m.written, m.written - qint64(held), at, m.done};

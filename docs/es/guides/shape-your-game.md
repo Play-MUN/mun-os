@@ -60,7 +60,7 @@ repositorio con archivos que Git no conoce.
   card/window.png       la pantalla del objeto de la tarjeta
   world/backdrop.png    el mundo del juego: fondo, capas, sprites, luz
   world/…
-  sfx/move.wav          los sonidos de los menús, y el aviso de inserción
+  sfx/move.wav          los sonidos de los menús, y el aviso de inserción (solo en la interfaz anterior)
   sfx/enter.wav
   sfx/back.wav
   sfx/insert.wav

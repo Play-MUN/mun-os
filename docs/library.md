@@ -17,7 +17,42 @@ contracts.
 
 ## Try MUN Collect
 
-Start with the [MUN Collect executable](../examples/mun-collect/README.md)
+The cards of a [release](getting-started.md#3-the-image) are packages
+already: `.local/gamecards/collect.img` only needs a copy named
+`collect.mun` in a folder named `MUN` on an exFAT microSD. The virtual
+console takes a disk image in its place. On a Mac, this makes one named
+`microsd`, mounted meanwhile in a folder of its own; if there is one with
+that name already it says so and changes nothing:
+
+```sh
+(
+  set -eu
+  image=.local/gamecards/microsd
+  for taken in "$image.img" "$image.dmg"; do
+    if [ -e "$taken" ]; then echo "$taken exists already: nothing was changed" >&2; exit 1; fi
+  done
+  volume="$(mktemp -d)"
+  hdiutil create -size 256m -fs ExFAT -volname GAMES -layout MBRSPUD "$image.dmg"
+  hdiutil attach -nobrowse -mountpoint "$volume" "$image.dmg"
+  mkdir "$volume/MUN"
+  cp .local/gamecards/collect.img "$volume/MUN/collect.mun"
+  hdiutil detach "$volume"
+  mv -n "$image.dmg" "$image.img"
+)
+```
+
+Then start the console with it in:
+
+```sh
+./mun play --card microsd
+```
+
+**Games** lists MUN Collect as *Removable*, and its saves stay on the
+console. The interface has no way yet to copy a game to the console's own
+library.
+
+To make a package of your own build, start with the
+[MUN Collect executable](../examples/mun-collect/README.md)
 from an ARM64 Linux build. From the repository root, the example below
 uses the output of a console build named `one`. Substitute your build
 name if it differs. The card tools need e2fsprogs.

@@ -738,7 +738,8 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
   surface (`neutral-text`, `shape-text`, `bridge` or `cut`), and its text and
   focus change at one point of it. No label eases through colours the rule
   has not proven, during a transition or when the choice moves.
-- **The insertion cue** plays once, when the identity of a card that arrived
+- **The insertion cue** is of the orbital and previous designs: the stage
+  plays none. It plays once, when the identity of a card that arrived
   while the shell was watching begins to come in (CardClient: the card was
   not the active one in the card service's snapshot), however long its copy
   took. A card found at start, as after a game or a reconnection, is not

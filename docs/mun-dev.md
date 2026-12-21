@@ -120,10 +120,11 @@ page's release is made from.
 | Arrival of a card, navigation, playing MUN Collect and coming back, a save written to the physical card, safe and abrupt removal | Checked on 13 November 2026, with an earlier build of this preview installed whole on the eMMC |
 | Reef behind the menus (MUN Shape's motion), dimming after ten minutes, *Reduce motion* | Checked the same day: left running for 33.6 minutes with no restart of the shell or of the services, the display dimming after ten. Frame times were not recorded in that run and it says nothing about a frame rate: [where the motion stands](shape-motion.md#where-it-stands) has what was measured on this board, where the motion does not hold 60 frames a second |
 | Start-up: one change of picture after the firmware's, standby picture, sound from its first note | Checked on 14 November 2026 on three kinds of start (after unplugging, after a power cut, power button), with a television; with the candidate's shell and board files put over the earlier installation |
-| The candidate's image installed whole, and a walk on it | Checked on 16 November 2026: build `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) installed whole on the eMMC and read back; start-up (picture and sound), Reef on Home, a card put in and pulled while running, safe removal, playing MUN Collect and coming back, a save written to the card, power-off from the menu. A change of resolution and a save read back after a new insertion were not part of that walk |
+| An earlier candidate's image installed whole, and a walk on it | Checked on 16 November 2026: build `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) installed whole on the eMMC and read back; start-up (picture and sound), Reef on Home, a card put in and pulled while running, safe removal, playing MUN Collect and coming back, a save written to the card, power-off from the menu. A change of resolution and a save read back after a new insertion were not part of that walk |
+| This release's system installed whole, four starts and a walk on it | Checked on 20 December 2026: build `20261220T125618Z-3be61b834089`, made from the same source tree as commit `75ec2bd` (this release adds to it only documentation and tools that run on the computer, not in the image), installed whole on the board's NVMe SSD and read back. Four starts of about 17 s each with no failed service, three of them after a full power-off (one the automatic power-off after two hours without input, two from the menu); the pad back by itself after each start, and paired again from Settings › Controllers; a small test game made with Godot 3.6.3 on the `linux-arm64-gl-v0` profile, its first picture 1.75 s after the launch and its save found again after each power-off and after *Reset settings*; a test game drawing on the front display and the console's own scenes on it, with no frame dropped; the system button closing a game; the wired network and the network's time. Not part of it: a start with the front display unplugged, many launches in a row, *Reset console*, the volume at its ends and the television unplugged while running |
 | A start with no sound device | Pending on the board; the shell's own checks cover it |
 | Displays | A 1080p monitor, a 3440x1440 monitor (the shell at 1080p) and a television, all on HDMI |
-| Controllers | One pad, a GameSir Nova Lite over Bluetooth, drove the menus on this board with an earlier laboratory image, Bluetooth set up by hand. On this branch Settings › Controllers pairs them ([`services/mun-bluetooth`](../services/mun-bluetooth/README.md)): in December 2026 a DualShock 4-type pad, paired there on build `20261213T193241Z-a1478649703b` with this branch's Bluetooth files installed by hand, came back by itself about 14 s after a cold power-on and sent a report every 9 ms (median; 26 ms at most over 150 s). One pad of one kind, on one board |
+| Controllers | One pad, a GameSir Nova Lite over Bluetooth, drove the menus on this board with an earlier laboratory image, Bluetooth set up by hand. From v0.1.0-dev.6 on, Settings › Controllers pairs them ([`services/mun-bluetooth`](../services/mun-bluetooth/README.md)): in December 2026 a DualShock 4-type pad, paired there on build `20261213T193241Z-a1478649703b` with this branch's Bluetooth files installed by hand, came back by itself about 14 s after a cold power-on and sent a report every 9 ms (median; 26 ms at most over 150 s). One pad of one kind, on one board |
 
 ## Known limits
 
@@ -138,8 +139,11 @@ page's release is made from.
   (16 November 2026). The kernel reports PCIe completion timeouts on the
   network's link, and the link comes back at the next start. The cause
   remains undetermined. The console goes on: cards, games and saves work.
-- The board has no clock battery: without a time server its clock starts
-  from an old time at every boot.
+- Until it reaches a time server, the console's clock can be wrong: on 20
+  December 2026 our board started at a date in 2147 until the wired
+  network brought the time, which was then written to the board's clock.
+  Whether that clock keeps the time while the board is off has not been
+  checked.
 - Sound is HDMI only. The radio's driver and firmware are in the image, and
   Wi-Fi joins networks from Settings › Network, and Bluetooth
   controllers pair from Settings › Controllers; on this board each has been

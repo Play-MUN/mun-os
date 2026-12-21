@@ -27,7 +27,8 @@ TOOLCHAIN_PACKAGES = ("gcc", "g++", "cpp", "binutils", "libc6-dev", "make", "cma
                       "qt6-base-dev", "qt6-declarative-dev", "qt6-shadertools-dev", "libsdl2-dev",
                       "libopenal-dev")
 BUILDER_TOOLS = ("mkosi", "systemd", "systemd-repart", "systemd-ukify", "systemd-boot-efi", "apt", "dpkg",
-                 "qemu-utils", "xz-utils", "reprepro", "python3", "e2fsprogs", "dosfstools", "mtools", "git")
+                 "qemu-utils", "xz-utils", "reprepro", "python3", "e2fsprogs", "dosfstools", "mtools", "git",
+                 "device-tree-compiler")
 # What the recorded raw disk is to the image, for each image format a profile
 # may choose (os/builder/profiles.py).
 RAW_NOTES = {"qcow2": "the uncompressed disk the qcow2 was converted from; not shipped",
@@ -144,8 +145,8 @@ def main(argv: list) -> int:
     for recipe in recipes:
         if recipe["name"] in games:
             games[recipe["name"]]["recipe"] = recipe
-    # The start-up's sound, when the build was given one: not part of the
-    # source, so its digest says which one the image carries.
+    # The start-up's sound the image carries, the repository's or one given
+    # to the build in its place: its digest and origin say which.
     startup_file = out / "startup-sound.json"
     startup_sound = json.loads(startup_file.read_text()) if startup_file.is_file() \
         else "not in this image: built without one, the console starts with no intro"

@@ -1,9 +1,11 @@
 """Host-side tests for the Game Card v0 format: parser, validator, images."""
 
+import argparse
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +15,7 @@ import unittest
 import unittest.mock
 import zlib
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
@@ -20,7 +23,9 @@ sys.path.insert(0, str(ROOT / "tools" / "mun-card"))
 from mun_card import ext4, image, minitoml  # noqa: E402
 from mun_card.errors import CardError, ERROR_CODES  # noqa: E402
 from mun_card.source import DebugfsSource, DirectorySource  # noqa: E402
-from mun_card.validate import MANIFEST_NAMES, validate_card  # noqa: E402
+from mun_card.validate import MANIFEST_NAMES, MAX_SAVE_DIRECTORY_SEGMENTS, validate_card  # noqa: E402
+sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
+import save_units  # noqa: E402
 
 # The manifest a new card carries (docs/game-cards.md); the earlier name is tested apart.
 MANIFEST = MANIFEST_NAMES["mun"]
@@ -519,6 +524,24 @@ class DirectorySavesManifestTests(unittest.TestCase):
                     with self.assertRaises(CardError):
                         validate_card(DirectorySource(staging))
 
+    def test_a_save_directory_the_launcher_would_refuse_is_refused_here(self):
+        # Eight folders are what the launcher takes (save_units.SAVE_DIRECTORY_SEGMENTS); a ninth would pass this
+        # validator and be refused at launch as not runnable.
+        for depth, accepted in ((8, True), (9, False)):
+            with self.subTest(depth=depth):
+                staging = self.staged()
+                self.edit(staging, 'directory = ".Sample/save"', 'directory = "%s"' % "/".join("abcdefghi"[:depth]))
+                if accepted:
+                    self.assertEqual(validate_card(DirectorySource(staging)).saves_directory.count("/"), depth - 1)
+                    self.assertIsNotNone(save_units.directory_saves_spec({
+                        "saves_directory": "/".join("abcdefghi"[:depth]), "saves_units": ["*.sav"],
+                        "saves_checks": ["zlib"], "saves_max_bytes": 1024}))
+                else:
+                    with self.assertRaises(CardError) as ctx:
+                        validate_card(DirectorySource(staging))
+                    self.assertEqual(ctx.exception.code, "path_unsafe")
+        self.assertEqual(MAX_SAVE_DIRECTORY_SEGMENTS, save_units.SAVE_DIRECTORY_SEGMENTS, "one rule, both sides")
+
     def test_all_or_nothing(self):
         staging = self.staged()
         self.edit(staging, "max_bytes = 8388608\n", "")
@@ -536,6 +559,40 @@ class DirectorySavesManifestTests(unittest.TestCase):
                              "--saves-directory", ".Sample/save", "--saves-unit", "*.sav", "--saves-max-bytes", "4096"])
         self.assertNotEqual(code, 0)
         self.assertFalse((tmp / "x.img").exists())
+
+
+class ShownWordsTests(unittest.TestCase):
+    """What the tools print for a person says games and game packages, never the retired product names; the
+    technical names games and tools depend on (mun-card, [card], card variants) stay."""
+    RETIRED = re.compile(r"\bGame\s+Cards?\b|\bMUN\s+Disks?\b", re.IGNORECASE)
+
+    def helps(self, parser):
+        """The help of `parser` and of every command under it, as argparse renders them."""
+        found = [parser.format_help()]
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    found += self.helps(child)
+        return found
+
+    def test_no_help_of_the_tools_names_a_retired_product(self):
+        from mun_card import cli
+        sys.path.insert(0, str(ROOT / "vm"))
+        self.addCleanup(sys.path.remove, str(ROOT / "vm"))
+        import mundev
+        import munvm
+        parsers = {"mun-card": cli.build_parser(), "./mun dev": mundev.build_parser(), "./mun get": mundev.get_parser(),
+                   "./mun play": mundev.play_parser(), "./mun vm": munvm.build_parser()}
+        for name, parser in parsers.items():
+            for text in self.helps(parser):
+                with self.subTest(name, help=text.splitlines()[0]):
+                    self.assertIsNone(self.RETIRED.search(text), text)
+        # The entry point's own usage, and mun-card's help through it and through its own launcher.
+        for command in (["./mun", "--help"], ["./mun", "card", "--help"], ["tools/mun-card/mun-card", "--help"]):
+            with self.subTest(" ".join(command)):
+                shown = subprocess.run([sys.executable, "-B", *command], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                self.assertIsNone(self.RETIRED.search(shown.stdout + shown.stderr), shown.stdout)
 
 
 class MenuOptionTests(unittest.TestCase):
@@ -580,8 +637,113 @@ def contextlib_quiet():
     return stack
 
 
+class TemplateEditTests(unittest.TestCase):
+    """The variants rewrite the template's lines. An edit to the template, a comment or spacing, never turns the
+    package asked for into another one: a game stays a game, a deliberately broken variant stays broken, or
+    nothing is written (template_drift). Expected manifests: the same writer with the template as it is."""
+
+    COMMENT = 'kind = "test"          # a test card: described by the console, never executed\n'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="card template "))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.game = self.tmp / "sample"
+        self.game.write_bytes(b"\x7fELF sample")
+
+    def stage(self, variant, template=None, **options):
+        staging = Path(tempfile.mkdtemp(dir=self.tmp))
+        with unittest.mock.patch.object(image, "VALID_MANIFEST", template or image.VALID_MANIFEST):
+            image.populate(staging, variant, **options)
+        return staging
+
+    def games(self):
+        """Every way the writer makes a game, with the options it is asked for."""
+        saves = dict(directory="slot", units=["a.sav"], checks=["sha256"], max_bytes=4096)
+        return (("game", dict(game_binary=self.game)), ("game-bad-entry", {}),
+                ("full", dict(game_binary=self.game)), ("game-gl", dict(game_binary=self.game, access="mount")),
+                ("game-gl", dict(game_binary=self.game, saves=saves, card_id="mun.asked", version="2.0.0")))
+
+    def test_a_full_game_keeps_the_title_chosen_just_as_the_ordinary_game_does(self):
+        # The filler changes the free space, never the game's manifest.
+        with unittest.mock.patch.object(image, "FULL_FILLER_BYTES", 128):
+            for title, expected in (("MUN Test Card", "MUN Collect"), ("Cueva de Luna", "Cueva de Luna")):
+                for naming in ("mun", "earlier"):
+                    with self.subTest(title=title, naming=naming):
+                        options = dict(title=title, naming=naming, game_binary=self.game)
+                        full = self.stage("full", **options)
+                        ordinary = self.stage("game", **options)
+                        manifest = MANIFEST_NAMES[naming]
+                        self.assertEqual((full / manifest).read_bytes(), (ordinary / manifest).read_bytes())
+                        self.assertEqual(validate_card(DirectorySource(full)).title, expected)
+
+    def test_the_template_has_the_line_these_edits_start_from(self):
+        self.assertEqual(image.VALID_MANIFEST.count(self.COMMENT), 1)
+
+    def test_a_changed_comment_or_spacing_leaves_every_game_byte_for_byte_the_same(self):
+        edits = (self.COMMENT.replace("# a test card:", "# a test package:"),
+                 'kind = "test"\t# a test card\n', 'kind = "test"\n', 'kind = "test"   \n')
+        for variant, options in self.games():
+            expected = (self.stage(variant, **options) / MANIFEST).read_bytes()
+            self.assertIn(b'kind = "game"\nentry = "content/', expected, variant)
+            for edit in edits:
+                staged = self.stage(variant, image.VALID_MANIFEST.replace(self.COMMENT, edit), **options)
+                self.assertEqual((staged / MANIFEST).read_bytes(), expected, (variant, edit))
+
+    def test_a_line_a_game_is_written_from_that_is_missing_repeated_or_respaced_writes_nothing(self):
+        lines = {"kind": self.COMMENT, "id": 'id = "mun.testcard"\n', "title": 'title = "MUN Test Card"\n'}
+        for key, line in lines.items():
+            spaced = line.replace(" = ", "  = ", 1)
+            for edit in ("", line + line, spaced):
+                template = image.VALID_MANIFEST.replace(line, edit)
+                for variant, options in self.games():
+                    with self.assertRaises(CardError, msg=(variant, key, edit)) as ctx:
+                        self.stage(variant, template, **options)
+                    self.assertEqual(ctx.exception.code, "template_drift", (variant, key, edit))
+
+    def test_each_option_s_line_missing_writes_nothing(self):
+        profile, saves = 'profile = "linux-arm64-v0"\n', 'location = "saves"     # reserved for future save data; empty in v0\n'
+        directory_saves = dict(directory="d", units=["u"], checks=[], max_bytes=1)
+        cases = ((profile, "game-gl", dict(game_binary=self.game)),
+                 (saves, "game-gl", dict(game_binary=self.game, saves=directory_saves)),
+                 ('version = "0.1.0"\n', "valid", dict(version="1.0.0")),
+                 ('id = "mun.testcard"\n', "valid", dict(card_id="mun.asked")))
+        for line, variant, options in cases:
+            with self.assertRaises(CardError, msg=line) as ctx:
+                self.stage(variant, image.VALID_MANIFEST.replace(line, ""), **options)
+            self.assertEqual(ctx.exception.code, "template_drift", line)
+
+    def test_a_broken_variant_never_comes_out_valid(self):
+        # The line each deliberate defect is written into (VARIANTS); without it there is no defect to write.
+        defects = {"bad-toml": 'title = "MUN Test Card"\n', "missing-fields": 'version = "0.1.0"\n',
+                   "bad-schema": "schema = 1\n", "bad-arch": 'arch = "aarch64"\n',
+                   "bad-profile": 'profile = "linux-arm64-v0"\n', "unsafe-path": 'root = "content"\n',
+                   "absolute-path": 'cover = "cover.png"\n', "missing-file": 'cover = "cover.png"\n',
+                   "game-without-entry": self.COMMENT}
+        for variant, line in defects.items():
+            with self.assertRaises(CardError, msg=variant) as ctx:
+                validate_card(DirectorySource(self.stage(variant)))
+            self.assertNotEqual(ctx.exception.code, "template_drift", variant)
+            with self.assertRaises(CardError, msg=variant) as ctx:
+                self.stage(variant, image.VALID_MANIFEST.replace(line, ""))
+            self.assertEqual(ctx.exception.code, "template_drift", variant)
+
+    def test_a_refused_template_leaves_the_package_already_there_as_it_was(self):
+        from mun_card import cli
+        target = self.tmp / "kept.mun"
+        target.write_bytes(b"the previous package")
+        template = image.VALID_MANIFEST.replace(self.COMMENT, 'kind  = "test"\n')
+        err = io.StringIO()
+        with unittest.mock.patch.object(image, "VALID_MANIFEST", template), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(["create", str(target), "--variant", "game-gl", "--game", str(self.game), "--force"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("template_drift", err.getvalue())
+        self.assertEqual(target.read_bytes(), b"the previous package")
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["kept.mun", "sample"], "nothing else is left")
+
+
 class ImageTests(unittest.TestCase):
-    def build(self, variant: str, size: int = 8) -> Path:
+    def build(self, variant: str, size: Optional[int] = 8) -> Path:
         tmp = Path(tempfile.mkdtemp(prefix="cardimg-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         staging = tmp / "stage"
@@ -611,14 +773,29 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(len(lines), 5); self.assertTrue(all(len(l.split("  ")[0]) == 64 for l in lines))
 
     def test_full_variant_leaves_no_free_block_and_still_validates(self):
+        for size in (64, None):
+            with self.subTest(size=size):
+                img = self.build("full", size=size)
+                self.assertGreater(image.fill_to_capacity(img), 0, "mke2fs leaves a margin; debugfs takes it")
+                dumpe2fs = image.find_tool("dumpe2fs")
+                text = subprocess.run([dumpe2fs, "-h", str(img)], capture_output=True, text=True).stdout
+                free = next(int(l.split(":")[1]) for l in text.splitlines() if l.startswith("Free blocks:"))
+                self.assertEqual(free, 0, "a save of any size must hit ENOSPC on this card, the fitted one too")
+                info = validate_card(DebugfsSource(img, image.find_tool("debugfs")))
+                self.assertEqual(info.kind, "test")
+
+    def test_full_variant_that_could_not_fill_the_image_says_so(self):
         img = self.build("full", size=64)
-        self.assertGreater(image.fill_to_capacity(img), 0, "mke2fs leaves a margin; debugfs takes it")
-        dumpe2fs = image.find_tool("dumpe2fs")
-        text = subprocess.run([dumpe2fs, "-h", str(img)], capture_output=True, text=True).stdout
-        free = next(int(l.split(":")[1]) for l in text.splitlines() if l.startswith("Free blocks:"))
-        self.assertEqual(free, 0, "a save of any size must hit ENOSPC on this card")
-        info = validate_card(DebugfsSource(img, image.find_tool("debugfs")))
-        self.assertEqual(info.kind, "test")
+        # A debugfs that allocates nothing and still exits 0, as debugfs does when it cannot allocate.
+        idle = img.parent / "debugfs"
+        idle.write_text("#!/bin/sh\nexit 0\n")
+        idle.chmod(0o755)
+        real = image.find_tool
+        with unittest.mock.patch.object(image, "find_tool", lambda name: str(idle) if name == "debugfs" else real(name)):
+            with self.assertRaises(CardError) as caught:
+                image.fill_to_capacity(img)
+        self.assertEqual(caught.exception.code, "image_size")
+        self.assertIn("bloques libres", caught.exception.detail)
 
     def test_valid_image_is_clean_ext4_and_inspects_unchanged(self):
         dest = self.build("valid")

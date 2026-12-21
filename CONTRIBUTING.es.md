@@ -227,8 +227,9 @@ En detalle:
 
 ## Derechos y firma
 
-La obra propia de MUN OS tiene licencia [Apache License 2.0](LICENSE), y
-también las contribuciones: como dice la sección 5 de la licencia, lo que
+La obra propia de MUN OS tiene licencia [Apache License 2.0](LICENSE), salvo
+los logotipos, el arranque de MUN, los sonidos de la interfaz y las escenas de
+la pantalla frontal (más abajo), y también las contribuciones: como dice la sección 5 de la licencia, lo que
 envías con intención de que se incluya queda bajo sus términos, sin
 condiciones adicionales, salvo que digas expresamente lo contrario. Tu
 contribución sigue siendo tuya: la licencias, no la cedes.
@@ -240,7 +241,12 @@ del proyecto. Envía solo lo que puedas licenciar así. El código, las
 tipografías, las imágenes u otro material de otras fuentes conservan sus
 propios términos: di de dónde vienen y con qué licencia, para que
 [licencias](docs/licensing.md) (en inglés) pueda listarlos. Los nombres y
-logotipos de MUN y Play MUN no se licencian.
+logotipos de MUN y Play MUN, el arranque de MUN (el código de su intro y su
+sonido), los sonidos de la interfaz y las escenas de la pantalla frontal no
+tienen esa licencia: todos sus derechos están reservados salvo lo que permite
+[NAME-AND-LOGO.txt](NAME-AND-LOGO.txt). Las versiones anteriores
+distribuyeron los sonidos de la interfaz con la Apache License 2.0; esas
+copias la conservan.
 
 El texto que vale es el de la licencia, en inglés (`LICENSE`); este resumen
 no lo sustituye.

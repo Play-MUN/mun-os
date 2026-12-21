@@ -533,10 +533,13 @@ The algorithm, exact so that the console and the checker agree:
   files, whichever ends last. The wait for the copy is asynchronous and at
   most 3 s. Past that (a read blocked on a failing card cannot be
   interrupted) the answer is
-  `card_busy`, "La tarjeta sigue en uso; no la retires", and the release
+  `card_busy`, "La tarjeta sigue en uso; no la retires", with
+  `cause: "reading"` and `pending: true`, and the release
   stays pending: no new saves, games or copies, and the card is unmounted
   strictly and published as released only once the copy has closed its
-  files. A physical removal does not necessarily end a blocked read at once.
+  files; if it can then not be closed or unmounted, it is published in
+  use again with what stopped it (`release_failed`,
+  [mun-cardd](../services/mun-cardd/README.md)). A physical removal does not necessarily end a blocked read at once.
 
 **The shell** (implemented; details in its
 [README](../services/mun-shell/README.md#a-games-identity-mun-shape)):

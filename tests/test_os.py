@@ -73,6 +73,16 @@ class CompositionTests(unittest.TestCase):
             missing = set(package_file(path)) - image
             self.assertFalse(missing, f"{path.relative_to(ROOT)} lists packages the image lacks: {sorted(missing)}")
 
+    def test_the_gl_profile_contract_names_every_library_the_image_promises(self):
+        # docs/runtime.md is what a developer reads; the list is what the image installs. Each package of the
+        # list is named there, as `package`, and the contract names no other package (a library's file name,
+        # `libname.so.N`, is not one).
+        promised = package_file(ROOT / "services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages")
+        contract = (ROOT / "docs/runtime.md").read_text()
+        section = contract[contract.index("**`linux-arm64-gl-v0`.**"):contract.index("## Environment")]
+        named = {name for name in re.findall(r"`(lib[a-z0-9.+-]+)`", section) if ".so" not in name}
+        self.assertEqual(sorted(named), sorted(promised))
+
     def test_every_service_build_package_is_in_the_build_overlay(self):
         overlay = set(mkosi_list(MKOSI / "mkosi.conf", "BuildPackages"))
         for path in sorted(ROOT.glob("services/*/deploy/build-packages")):
@@ -234,7 +244,20 @@ class FrontDisplayDeployTests(unittest.TestCase):
         # The player's Off for this boot lives in the runtime directory (displayd.py, --run): kept across a restart.
         self.assertRegex(unit, r"(?m)^RuntimeDirectoryPreserve=yes$")
         rule = (self.DEPLOY / "70-mun-display.rules").read_text()
-        self.assertIn('KERNEL=="spidev12.0", GROUP="mun-display", MODE="0660"', rule)
+        # The device is the service user's alone: the shell is in the group for the socket, not for the panel.
+        self.assertIn('KERNEL=="spidev12.0", OWNER="mun-display", GROUP="mun-display", MODE="0600"', rule)
+        # Every assignment of a spidev device's owner, group or mode, in this rule or any other the image carries,
+        # is that one: udev applies the last it reads, so a second line or a later file that widened it would win.
+        rules = sorted(ROOT.glob("services/*/deploy/*.rules")) + sorted((ROOT / "os").rglob("*.rules"))
+        self.assertIn(self.DEPLOY / "70-mun-display.rules", rules)
+        for path in rules:
+            for line in path.read_text().splitlines():
+                if line.lstrip().startswith("#") or "spidev" not in line:
+                    continue
+                assigned = dict(re.findall(r'\b(MODE|OWNER|GROUP)\s*:?=\s*"([^"]*)"', line))
+                if assigned:
+                    self.assertEqual(assigned, {"OWNER": "mun-display", "GROUP": "mun-display", "MODE": "0600"},
+                                     f"{path.relative_to(ROOT)}: {line}")
         # Started by the device once it is ready (systemd.device, SYSTEMD_WANTS), not only at boot: a start that
         # came before the device, or before its group, does not leave the console without its panel.
         self.assertIn('TAG+="systemd", ENV{SYSTEMD_WANTS}+="mun-displayd.service"', rule)
@@ -578,6 +601,42 @@ class InputTests(unittest.TestCase):
         for font in (ROOT / "services" / "mun-shell" / "fonts").glob("*.ttf"):
             self.assertTrue((font.parent / f"{font.stem.split('-')[0]}-OFL.txt").is_file(), font.name)
 
+    def test_every_statement_of_the_terms_names_the_same_exceptions(self):
+        # NAME-AND-LOGO.txt is the reference: what it keeps outside the Apache License is named the same way
+        # wherever MUN OS states its licence, so that no distributed text grants what the terms reserve.
+        terms = (ROOT / "NAME-AND-LOGO.txt").read_text()
+        reserved = terms.split("except as these terms allow:", 1)[1].split("These are their terms:", 1)[0]
+        bullets = [item for item in reserved.split("\n- ")[1:]]
+        paths = set(re.findall(r"services/[\w./*-]*\w(?:\.\*|\*\.\w+)?", reserved))
+        # The categories a reader recognises, in the words of each language; the terms list them one per item.
+        english = (("logos",), ("start-up",), ("interface sounds",), ("front display's scenes",))
+        spanish = (("logotipos",), ("arranque",), ("sonidos de la interfaz",), ("escenas de la pantalla frontal",))
+        self.assertEqual(len(bullets), len(english), "one category per reserved item: name a new one here too")
+        for bullet, words in zip(bullets, english):
+            self.assertTrue(any(word in " ".join(bullet.split()) for word in words), (words, bullet))
+        for path in paths:
+            self.assertTrue(list(ROOT.glob(path)), f"{path}: the terms name files the source must hold")
+        notice = (ROOT / "NOTICE").read_text()
+        self.assertEqual(set(re.findall(r"services/[\w./*-]*\w(?:\.\*|\*\.\w+)?", notice)), paths,
+                         "NOTICE, which every image and download carries, lists exactly what the terms reserve")
+        earlier = {"en": "Earlier releases distributed the interface sounds under the Apache License 2.0",
+                   "es": "Las versiones anteriores distribuyeron los sonidos de la interfaz con la Apache License 2.0"}
+        self.assertIn(earlier["en"], " ".join(notice.split()), "copies already given keep their licence")
+        for name, language, words in (("README.md", "en", english), ("CONTRIBUTING.md", "en", english),
+                                      ("docs/licensing.md", "en", english), ("README.es.md", "es", spanish),
+                                      ("CONTRIBUTING.es.md", "es", spanish)):
+            text = (ROOT / name).read_text()
+            self.assertIn("NAME-AND-LOGO.txt", text, name)
+            self.assertIn(earlier[language], " ".join(text.split()), name)
+            own = "own work" if language == "en" else "obra propia"
+            statements = [" ".join(paragraph.split()) for paragraph in text.split("\n\n")
+                          if own in " ".join(paragraph.split()) and "Apache License" in paragraph]
+            self.assertTrue(statements, f"{name} states the licence of MUN OS's own work")
+            for statement in statements:
+                for category in words:
+                    self.assertTrue(any(word in statement for word in category),
+                                    f"{name}: a statement of the licence leaves out {category[0]}: {statement[:90]}")
+
     def test_every_input_states_its_distribution_conditions(self):
         for entry in (self.inputs["debian"], self.inputs["builder"]):
             self.assertTrue(entry.get("license"))
@@ -730,13 +789,16 @@ class BuildInfoTests(unittest.TestCase):
                          "the MUN Shape format the console reads, from the checker the card service uses, and "
                          "beside it, for tools that know them, its minor version and the motion draft it plays")
 
-    def test_build_info_names_the_startup_sound_it_was_given(self):
-        given = {"file": "/usr/share/mun-shell/startup.wav", "size": 960044, "sha256": "f" * 64,
-                 "source": "outside this repository"}
-        (self.tmp / "startup-sound.json").write_text(json.dumps(given))
-        self.assertEqual(self.build_info()["startup_sound"], given)
+    def test_build_info_names_the_startup_sound_the_image_carries(self):
+        for source in ("this repository", "given to the build"):
+            given = {"file": "/usr/share/mun-shell/startup.wav", "size": 960044, "sha256": "f" * 64, "source": source}
+            (self.tmp / "startup-sound.json").write_text(json.dumps(given))
+            self.assertEqual(self.build_info()["startup_sound"], given)
         build = (MKOSI / "mkosi.build.chroot").read_text()
-        self.assertIn('"$SRCDIR/assets/startup.wav" "$DESTDIR/usr/share/mun-shell/startup.wav"', build,
+        self.assertTrue((ROOT / "services" / "mun-shell" / "startup.wav").is_file(), "the repository carries it")
+        self.assertIn('SOUND="$MUN/services/mun-shell/startup.wav"', build, "every build takes the repository's")
+        self.assertIn('SOUND="$SRCDIR/assets/startup.wav"', build, "or the one given to it, in its place")
+        self.assertIn('install -D -m 0644 "$SOUND" "$DESTDIR/usr/share/mun-shell/startup.wav"', build,
                       "installed where the shell reads it")
         self.assertIn('"$ARTIFACTS/startup-sound.json" "$OUT/startup-sound.json"', (OS / "builder" / "build.sh").read_text())
 

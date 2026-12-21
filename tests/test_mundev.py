@@ -137,6 +137,9 @@ class SourceTests(Fixture):
 
         good = write("good.wav")
         self.assertEqual(mundev.check_startup_sound(good), good.read_bytes())
+        carried = ROOT / "services" / "mun-shell" / "startup.wav"
+        self.assertEqual(mundev.check_startup_sound(carried), carried.read_bytes(),
+                         "the repository's own sound is one a build would take")
         for path, why in ((write("rate.wav", rate=44100), "48 kHz"), (write("mono.wav", channels=1), "stereo"),
                           (write("deep.wav", width=3), "16-bit"), (write("empty.wav", frames=0), "no whole samples"),
                           (self.root / "absent.wav", "absent")):
@@ -648,6 +651,106 @@ class SmokeMotionTests(unittest.TestCase):
             self.said("", timeout=0)
         self.assertIn("said nothing", str(failed.exception))
         self.assertEqual(mundev.MOTION_SAID.count("-u mun-shell -b"), 1, "this boot's shell only")
+
+
+class SmokeWorldTests(unittest.TestCase):
+    """`./mun dev smoke --motion` takes the shell to the card's world as a
+    player does (services/mun-shell/qml/stage/), since the shell shows a
+    game's motion there only; a fake guest answers as the shell would."""
+
+    def run_world(self, welcomed=False, rets_to_welcome=3, listed=True, began=("4.0 6.0",), timeout=60):
+        pressed, sleeps, asked = [], [], []
+        clock = [0.0]
+
+        def command(text, timeout):
+            asked.append(text)
+            if text.startswith("python3 - <<'EOF'"):
+                if listed:
+                    return subprocess.CompletedProcess(text, 0, "", "")
+                return subprocess.CompletedProcess(text, 1, '{"ok": false, "why": "the medium never became a '
+                                                   'valid game"}\n', "")
+            if text == mundev.SHELL_WELCOMED:
+                return subprocess.CompletedProcess(text, 0 if welcomed else 1, "", "")
+            if text == mundev.WELCOME_ENDED:
+                ended = rets_to_welcome is not None and pressed.count(("ret",)) >= rets_to_welcome
+                return subprocess.CompletedProcess(text, 0 if ended else 1, "1\n" if ended else "0\n", "")
+            if text == mundev.START_UP_BEGAN:
+                answer = began[min(len(asked_began), len(began) - 1)]
+                asked_began.append(answer)
+                return subprocess.CompletedProcess(text, 0, answer.replace(" ", "\n") + "\n", "")
+            raise AssertionError(f"not a question the check asks: {text}")
+
+        asked_began = []
+
+        def main(argv):
+            self.assertEqual(argv[:3], ["--instance", "smoke-reef", "send-key"])
+            pressed.append(tuple(argv[3:]))
+            return 0
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        with patch.object(vm, "guest_command", side_effect=command), patch.object(vm, "main", side_effect=main), \
+                patch.object(mundev.time, "sleep", side_effect=sleep), \
+                patch.object(mundev.time, "monotonic", side_effect=lambda: clock[0]):
+            mundev.enter_card_world("smoke-reef", "0123ABCD", timeout)
+        return pressed, sleeps, asked
+
+    NAVIGATION = ("left", "left", "left", "left", "ret", "ret")
+
+    def test_a_new_console_answers_the_welcome_one_a_at_a_time_then_opens_the_world(self):
+        # The first A comes while the start-up holds the screen and does
+        # nothing; the next two answer the language and the internet.
+        pressed, _, asked = self.run_world(rets_to_welcome=3)
+        self.assertEqual(pressed, [("ret",), ("ret",), ("ret",), self.NAVIGATION],
+                         "no lone A after the welcome ended: it would be Home's action")
+        listing = asked[0]
+        self.assertIn('"0123ABCD"', listing)
+        self.assertNotIn("SERIAL", listing)
+        self.assertNotIn("SECONDS", listing)
+        self.assertNotIn("launchd", listing, "listing the card launches nothing")
+
+    def test_a_console_welcomed_before_waits_for_the_start_up_limit_then_presses_no_lone_a(self):
+        # The start-up began at 4.0 s and the guest's clock says 6.0 s:
+        # 4.0 + START_UP_LIMIT - 6.0 seconds remain.
+        pressed, sleeps, asked = self.run_world(welcomed=True, began=("3.0", "4.0 6.0"))
+        self.assertEqual(pressed, [self.NAVIGATION])
+        self.assertEqual(sleeps[-1], 4.0 + mundev.START_UP_LIMIT - 6.0)
+        self.assertNotIn(mundev.WELCOME_ENDED, asked)
+
+    def test_a_start_up_past_its_limit_is_not_waited_for(self):
+        pressed, sleeps, _ = self.run_world(welcomed=True, began=("4.0 90.0",))
+        self.assertEqual(pressed, [self.NAVIGATION])
+        self.assertEqual(sleeps, [0.0])
+
+    def test_a_card_never_listed_fails_before_any_key(self):
+        with self.assertRaises(vm.LabError) as failed:
+            self.run_world(listed=False)
+        self.assertIn("never became a valid game", str(failed.exception))
+
+    def test_a_welcome_that_never_ends_fails(self):
+        with self.assertRaises(vm.LabError) as failed:
+            self.run_world(rets_to_welcome=None, timeout=10)
+        self.assertIn("welcome did not end", str(failed.exception))
+
+    def test_the_words_and_places_it_reads_are_the_shell_s(self):
+        shell = ROOT / "services" / "mun-shell"
+        welcome = (shell / "qml" / "stage" / "Welcome.qml").read_text()
+        self.assertIn('console.info("mun-shell: welcome: internet " + (yes ? "on" : "off") + "; welcomed")', welcome)
+        self.assertIn("mun-shell: welcome: internet .*; welcomed", mundev.WELCOME_ENDED)
+        self.assertIn('console.info("mun-shell: start-up: waited "', (shell / "qml" / "BootLayer.qml").read_text())
+        self.assertIn("readonly property int kReady: 20000", (shell / "qml" / "BootLayer.qml").read_text(),
+                      "START_UP_LIMIT is the start-up's own limit")
+        self.assertEqual(mundev.START_UP_LIMIT, 20000 / 1000)
+        settings = (shell / "src" / "shellsettings.cpp").read_text()
+        self.assertIn('kWelcomedKey = QStringLiteral("interface/welcomed")', settings)
+        self.assertIn('QStringLiteral("/settings.ini")', settings)
+        self.assertIn("StateDirectory=mun-shell", (shell / "deploy" / "mun-shell.service").read_text())
+        self.assertIn("/var/lib/mun-shell/settings.ini", mundev.SHELL_WELCOMED)
+        arc = (shell / "qml" / "stage" / "NavArc.qml").read_text()
+        first = arc.index("{ key: ")
+        self.assertTrue(arc.startswith('{ key: "games"', first), "Games is the arc's first destination")
 
 
 if __name__ == "__main__":

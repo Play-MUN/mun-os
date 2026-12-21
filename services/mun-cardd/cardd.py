@@ -163,13 +163,22 @@ def guarded(what: str, work: Callable[[], object]) -> bool:
 
 # ------------------------------------------------------------------ state model
 
-def in_use(card: "Card") -> dict:
+def in_use(card: "Card", cause: str, pending: bool) -> dict:
     """The refusal of a release for what the console still has open. Only
     a medium in a reader can be taken out, so only of one is the player
-    warned not to: a package of the library is a file of the console."""
+    warned not to: a package of the library is a file of the console.
+
+    `cause` says why, so that the interface can tell the player what to do
+    without reading the sentence, and `pending` whether the release goes
+    on: "reading", the console has not closed the files it reads on the
+    card, and the release, pending, ends by itself once it has (the card
+    is then published as released); "close_failed", the card could not be
+    returned to read-only to be let go of, and the release is called off:
+    it may be asked again. A refusal without a `cause` is one this service
+    gives no reason for."""
     if card.package is not None:
-        return {"code": "game_busy", "message": "El juego sigue en uso"}
-    return {"code": "card_busy", "message": "La tarjeta sigue en uso; no la retires"}
+        return {"code": "game_busy", "message": "El juego sigue en uso", "cause": cause, "pending": pending}
+    return {"code": "card_busy", "message": "La tarjeta sigue en uso; no la retires", "cause": cause, "pending": pending}
 
 
 @dataclass
@@ -213,6 +222,16 @@ class Card:
     release_replies: List[Callable[[dict], None]] = field(default_factory=list)
     release_timer: int = 0       # bumps per release; a deadline for an earlier one does nothing
     release_armed: bool = False  # this release's deadline for the Shape copy is set
+    # A release whose requests had all been answered that it went on by
+    # itself (`pending`, _release_overdue) and that then ended without
+    # releasing the card: `{"attempt": release_timer, "error": ...}`. No
+    # request is left to answer, so it is published with the card. Ending
+    # in a release needs no such field: the card is then `released`.
+    release_failed: Optional[dict] = None
+    # Refused only because its mount could not start a process (Unstarted):
+    # it holds nothing, and each rescan tries the mount again, silently,
+    # until a mount starts (CardManager.retry_refused).
+    retry: bool = False
     # Mounted read-write: set by a save for its write and cleared by the
     # remount to read-only that ends it. Still set once the save is over, that
     # remount was refused and is owed (CardManager._close_card).
@@ -254,7 +273,9 @@ class Card:
                 "error": package_library.published_error(self.error),
                 "shape": self.shape, "edition": self.edition, "trust": self.trust,
                 "library": None if self.package is None else
-                {"key": self.package.key, "location": self.package.location, "saves": "console"}}
+                {"key": self.package.key, "location": self.package.location, "saves": "console"},
+                "release_failed": None if self.release_failed is None else
+                {**self.release_failed, "error": package_library.published_error(self.release_failed["error"])}}
 
 
 class CardManager:
@@ -322,14 +343,48 @@ class CardManager:
         self._slot_counter += 1
         card = Card(slot=f"c{self._slot_counter}", device=device, serial=serial)
         self.cards[device] = card
-        if any(other.holds for other in self.cards.values() if other is not card):
+        if self._held_by_another(card):
             # Policy: first card stays active; a second one waits unmounted.
-            card.state = "waiting"
-            card.error = {"code": "another_card_active", "message": "Hay otra tarjeta activa",
-                          "detail": "Se evaluará cuando se retire la tarjeta actual"}
-            self._emit(card)
+            self._wait(card)
             return
         self._activate(card, path)
+
+    def _held_by_another(self, card: Card) -> bool:
+        """Whether another card holds the console. A card refused only for
+        want of a process (Card.retry) holds nothing: it never mounted."""
+        return any(other.holds and not other.retry for other in self.cards.values() if other is not card)
+
+    def _wait(self, card: Card) -> None:
+        card.state, card.active, card.retry = "waiting", False, False
+        card.error = {"code": "another_card_active", "message": "Hay otra tarjeta activa",
+                      "detail": "Se evaluará cuando se retire la tarjeta actual"}
+        self._emit(card)
+
+    def retry_refused(self) -> None:
+        """Mount again a card refused only because its mount could not start
+        a process (Card.retry), if no other card holds the console. Asked at
+        each rescan. Silent until a mount starts: while processes are still
+        lacking, neither the shell nor the journal hears the same refusal
+        again; any other outcome is told as a first reading would be."""
+        for card in list(self.cards.values()):
+            if not card.retry or card.state != "invalid" or self._held_by_another(card):
+                continue
+            path = self.mounter.device_path(card.device)
+            try:
+                mounted = self.mounter.mount(card, path)
+            except Unstarted:
+                continue
+            except CardError as exc:
+                card.retry = False
+                self._finish(card, card.generation, None, exc.to_dict())
+                continue
+            except OSError as exc:
+                card.retry = False
+                self._finish(card, card.generation, None, {"code": "source_unreadable",
+                                                           "message": "No se pudo leer la tarjeta", "detail": str(exc)})
+                continue
+            self._activate(card, path, mounted)
+            return
 
     def device_removed(self, device: str) -> None:
         card = self.cards.pop(device, None)
@@ -1058,8 +1113,13 @@ class CardManager:
         what = "la copia de MUN Shape" if self._shape_reading(card) else "la lectura de la edición"
         log(f"release of {card.slot} ({card.serial}): the console has not closed the files it reads after "
             f"{SHAPE_RELEASE_WAIT:g} s; still in use, release pending")
+        # The release goes on, unless it is the console's own, to set the
+        # card aside: whoever waits for that one gives it up on hearing
+        # this (_set_aside), and no request of the player's waits with it
+        # (`release` makes any release the player's).
         self._answer_release(card, {"ok": False, "error": {
-            **in_use(card), "detail": f"{what} no ha cerrado sus archivos; la expulsión sigue pendiente"}})
+            **in_use(card, "reading", not card.aside),
+            "detail": f"{what} no ha cerrado sus archivos; la expulsión sigue pendiente"}})
 
     def _being_read(self, card: Card) -> bool:
         """Whether the console itself still holds files open on the card."""
@@ -1073,23 +1133,37 @@ class CardManager:
         waiting, card.release_replies = card.release_replies, []
         for reply in waiting:
             guarded("an answer to a release", partial(reply, {
-                "type": "released", "slot": card.slot, "serial": card.serial, "insertion": card.insertion, **outcome}))
+                "type": "released", "slot": card.slot, "serial": card.serial, "insertion": card.insertion,
+                "attempt": card.release_timer, **outcome}))
 
     def _release_now(self, card: Card) -> None:
+        refused: Optional[dict] = None
         try:
-            if not self._close_card(card):
+            if self._close_card(card):
+                self.mounter.unmount(card, strict=True)
+            else:
                 # Unmounting here would detach this service's mount and leave
                 # the filesystem writable under whoever holds it: not a card
                 # that is safe to pull.
-                raise CardError(in_use(card)["code"], in_use(card)["message"],
-                                "sigue montada para escritura: un programa mantiene abierta una partida anterior")
-            self.mounter.unmount(card, strict=True)
+                refused = {**in_use(card, "close_failed", False),
+                           "detail": "sigue montada para escritura: un programa mantiene abierta una partida anterior"}
         except CardError as exc:
+            refused = exc.to_dict()
+        if refused is not None:
             # Not released: the card keeps its state and mount, writes are
             # allowed again, and the caller must not unplug. It may retry.
             card.releasing, card.release_armed, card.aside = False, False, False
-            log(f"release of {card.slot} ({card.serial}) failed: {exc.detail or exc.message}; card still in use")
-            self._answer_release(card, {"ok": False, "error": exc.to_dict()})
+            log(f"release of {card.slot} ({card.serial}) failed: {refused.get('detail') or refused.get('message')}; "
+                "card still in use")
+            if card.release_replies:
+                self._answer_release(card, {"ok": False, "error": refused})
+            else:
+                # Whoever asked was told at the deadline that the release
+                # goes on by itself, or has gone: what it came to is told
+                # with the card, for the attempt it ends, never left to be
+                # guessed from time or from the card being taken out.
+                card.release_failed = {"attempt": card.release_timer, "error": refused}
+                self._emit(card)
             self._in_use_again(card)
             return
         if card.package is not None:
@@ -1148,9 +1222,17 @@ class CardManager:
         return self.greeting()[0]
 
     # --- internals -------------------------------------------------------------
-    def _activate(self, card: Card, path: str) -> None:
+    def _activate(self, card: Card, path: str, mounted: Optional[str] = None) -> None:
+        """Make `card` the console's card and read it; `mounted` is its mount
+        when the caller has already made it (retry_refused)."""
         for other in self.cards.values():
-            if other is not card and other.active and not other.holds:
+            if other is card:
+                continue
+            if other.retry:
+                # Refused for want of a process and never mounted: it waits
+                # as a second card does, and is read when this one goes.
+                self._wait(other)
+            elif other.active and not other.holds:
                 # Released and still in the reader: no longer the card shown,
                 # now that another is. One card is active at a time.
                 other.active = False
@@ -1159,11 +1241,13 @@ class CardManager:
         card.state = "reading"
         card.error = None
         card.info = None
+        card.retry = False
         self._emit(card)
         generation = card.generation
         try:
-            card.mount = self.mounter.mount(card, path)
+            card.mount = mounted if mounted is not None else self.mounter.mount(card, path)
         except CardError as exc:
+            card.retry = isinstance(exc, Unstarted)
             self._finish(card, generation, None, exc.to_dict())
             return
         except OSError as exc:
@@ -1276,7 +1360,7 @@ class CardManager:
         answer given on the way (a selection taken up when a release ends
         or its card is pulled) may already have given the console to
         another title. One title holds the console at a time."""
-        if any(card.holds for card in self.cards.values()):
+        if any(card.holds and not card.retry for card in self.cards.values()):
             return
         for card in self.cards.values():
             if card.state == "waiting":
@@ -1372,6 +1456,30 @@ class CardManager:
             running.done.wait(wait)
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    """Write all of `data`: a write may take only part of it (a full or limited file system), and what it did not
+    take is written again; one that takes nothing is an error. A failing write raises as it does."""
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError(errno.EIO, "a write took nothing")
+        view = view[written:]
+
+
+def _check_copy(path: Path, size: int, sha256: str) -> None:
+    """The copy at `path` is exactly `size` bytes with digest `sha256`, read back, or OSError: only a copy that is
+    the source's, byte for byte, is ever published as `game`."""
+    digest = hashlib.sha256()
+    read = 0
+    with open(path, "rb") as copy:
+        while chunk := copy.read(1 << 20):
+            read += len(chunk)
+            digest.update(chunk)
+    if read != size or digest.hexdigest() != sha256:
+        raise OSError(errno.EIO, f"the copy is not the entry: {read} of {size} bytes")
+
+
 def _copy_bounded(source: Path, dest_dir: Path, generation: int, current_generation: Callable[[], int]) -> dict:
     """Copy one regular file (no symlinks, size-capped) and publish it atomically as `game`."""
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -1407,12 +1515,13 @@ def _copy_bounded(source: Path, dest_dir: Path, generation: int, current_generat
                 if copied > STAGE_MAX_BYTES:
                     raise CardError("entry_too_large", "El ejecutable supera el tamaño permitido")
                 digest.update(chunk)
-                os.write(out, chunk)
+                _write_all(out, chunk)
             os.fsync(out)
         finally:
             os.close(out)
         if current_generation() != generation:
             raise CardError("card_removed", "La tarjeta se retiró durante la preparación")
+        _check_copy(part, copied, digest.hexdigest())
         os.chmod(part, 0o555)
         os.replace(part, final)   # published only now, complete and read-only
         return {"ok": True, "path": str(final), "size": copied, "sha256": digest.hexdigest()}
@@ -1717,6 +1826,12 @@ def clear_shape_root(root: Path) -> None:
 MOUNT_TIMEOUT = 10.0
 
 
+class Unstarted(CardError):
+    """A mount-family command that could not start: no process to be had
+    (the service's task limit, memory). Nothing changed on the card, and
+    the same command may succeed once processes are free again."""
+
+
 class Mounter:
     """Real mounts under MOUNT_ROOT. Slot names come from the manager, never from the card."""
 
@@ -1837,7 +1952,7 @@ class Mounter:
         except OSError as exc:
             # No process to be had (the service's task limit, memory): the
             # operation fails as itself, and nothing changed on the card.
-            raise CardError(code, message, f"{kind} no pudo empezar: {exc}") from exc
+            raise Unstarted(code, message, f"{kind} no pudo empezar: {exc}") from exc
         try:
             out, err = proc.communicate(timeout=MOUNT_TIMEOUT)
         except subprocess.TimeoutExpired:
@@ -2022,9 +2137,13 @@ def read_package(path: Path, scratch: Path) -> dict:
 
 
 def validate_mount(mount: Path) -> dict:
-    """Validate a mounted card and attach the cover bytes (already size-checked)."""
+    """Validate a mounted card, hold its content to the bounds every edition is read within, and attach the cover
+    bytes (already size-checked). A whole medium plays before its edition is read (_start_edition): content the
+    console would never name an edition of (edition_too_large) is refused here, before it can be chosen, as a
+    package of the library is when its edition is read."""
     source = DirectorySource(mount)
     info = validate_card(source).to_dict()
+    card_edition.check_tree(mount, info["root"])
     if info.get("cover"):
         data = source.read(info["cover"], COVER_MAX_BYTES)
         info["cover_data"] = base64.b64encode(data[:COVER_MAX_BYTES]).decode("ascii")
@@ -2076,15 +2195,27 @@ def enumerate_devices() -> List[tuple]:
 # ------------------------------------------------------------------ udev monitor
 
 def start_udev_monitor(callback: Callable[[str, str, str, str], None]) -> Optional[threading.Thread]:
-    """Feed add/remove block events to `callback(action, device, serial, path)`."""
+    """Feed add/remove block events to `callback(action, device, serial, path)`.
+
+    The monitor listens before this returns. A netlink monitor receives no
+    event before it is started, and poll() would start it only once the
+    thread first runs: an insertion or removal in between, after the first
+    scan, would wait for the next rescan. Started here, before the first
+    scan, every later event is queued for the thread."""
     try:
         import pyudev
     except ImportError:
         log("pyudev not available; relying on periodic rescans only")
         return None
-    context = pyudev.Context()
-    monitor = pyudev.Monitor.from_netlink(context)
-    monitor.filter_by("block", "disk")
+    try:
+        context = pyudev.Context()
+        monitor = pyudev.Monitor.from_netlink(context)
+        monitor.filter_by("block", "disk")
+        monitor.start()
+    except OSError as exc:
+        # The first scan must still run, as it does on a system without pyudev.
+        log(f"udev monitor unavailable ({exc}); relying on device scans")
+        return None
 
     def loop() -> None:
         for device in iter(monitor.poll, None):
@@ -2157,6 +2288,7 @@ def main(argv=None) -> int:
             if name not in present and manager.cards[name].package is None:
                 manager.device_removed(name)
         manager.library_scan()
+        manager.retry_refused()
     guarded("the first device scan", rescan)  # cards already inserted when the service starts
 
     stop = {"flag": False}

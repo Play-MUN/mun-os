@@ -157,6 +157,13 @@ holds, and a session being played. One game is held at a time.
 - A medium put in while a game is held waits, as a second card does.
 - A second game of the library is chosen after the first is given back.
 
+Reading a package hashes every byte of its content, so its cost grows with
+the game. Measured on the Q6A with the console on its SSD: about 0.3 s for
+a package of 100 MiB of content and 2.6 s for one of 1 GiB, read cold. From a
+microSD the read itself bounds it: the card read at 82 MiB/s, so a 1 GiB
+game costs about 13 s each time it is read (a calculation from that speed,
+not a measured read through the library).
+
 The package is read again as it is opened, from the mount it will be
 played from. If it is not the edition the player chose (the file was
 replaced since the list showed it), nothing is opened: the console reads
@@ -222,9 +229,10 @@ many games it has, not that a slot is empty.
 - No catalogue is shipped, so every package is `local`.
 - The library does not yet support apps as a separate type, deleting
   a game or save, or moving saves.
-- The host tool reads an image without mounting it and cannot read
-  exactly a name that begins or ends with a space or holds a quote or a
-  control character: it says so instead of computing an edition. The
-  console, which mounts, reads any name.
+- The host tool reads an image without mounting it, through debugfs: it
+  reads every name byte for byte and gets the edition the console gets.
+  When debugfs's answer is not whole (a line that is not an entry, a file
+  shorter than listed), it refuses the image (`source_unreadable`) rather
+  than compute an edition from part of it.
 - *Reset console* does not know the library or the save store: it deletes
   neither, and still refuses while a medium is in the reader.

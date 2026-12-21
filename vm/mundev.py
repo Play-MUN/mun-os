@@ -521,9 +521,9 @@ def cmd_shell(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------- build
 
-# The start-up's sound is not part of this repository (NAME-AND-LOGO.txt):
-# a build takes it from a file of its own and the image carries it, as the
-# shell plays it (services/mun-shell/src/systemsounds.cpp).
+# The start-up's sound: the image carries the repository's
+# (services/mun-shell/startup.wav), or a file given to the build in its place,
+# where the shell plays it (services/mun-shell/src/systemsounds.cpp).
 STARTUP_SOUND_MAX = 4 * 1024 * 1024
 
 
@@ -1061,12 +1061,10 @@ def cmd_play(args: argparse.Namespace) -> int:
 
 # --------------------------------------------------------------- smoke check
 
-# Run in the guest as root through qemu-ga: wait for the card service to show
-# a valid game card, then ask the launcher to start it, as the shell's Play
-# does (the launcher's own protocol, so the check does not depend on the
-# shell's navigation). Prints one JSON line.
-GUEST_LAUNCH = r"""python3 - <<'EOF'
-import json, socket, time
+# Python run in the guest as root through qemu-ga: wait until the card
+# service lists the medium with serial SERIAL as a valid game, SECONDS at
+# most; `card` is its entry. Both scripts below begin with it.
+GUEST_CARD_WAIT = r"""import json, socket, time
 def first_message(path, wanted):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(20)
@@ -1091,9 +1089,18 @@ while time.time() < deadline and card is None:
     if card is None:
         time.sleep(2)
 if card is None:
-    print(json.dumps({"ok": False, "why": "the card never became a valid game card"}))
+    print(json.dumps({"ok": False, "why": "the medium never became a valid game"}))
     raise SystemExit(1)
-def launch(card):
+"""
+
+# Only the wait: the shell's Games shows the games the card service lists.
+GUEST_CARD_VALID = "python3 - <<'EOF'\n" + GUEST_CARD_WAIT + "EOF"
+
+# Run in the guest as root through qemu-ga: wait for the card service to show
+# a valid game card, then ask the launcher to start it, as the shell's Play
+# does (the launcher's own protocol, so the check does not depend on the
+# shell's navigation). Prints one JSON line.
+GUEST_LAUNCH = "python3 - <<'EOF'\n" + GUEST_CARD_WAIT + r"""def launch(card):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(30)
         sock.connect("/run/mun/launchd.sock")
@@ -1152,9 +1159,10 @@ MOTION_SAID = ("journalctl -u mun-shell -b --no-pager -o cat | "
 
 def shell_plays_motion(timeout: float) -> str:
     """Wait up to `timeout` seconds for the selected guest's shell to say it
-    plays the inserted card's motion; what it said of it (backend, look,
-    images, memory). A LabError if it shows the package's v1 look instead, or
-    says nothing of the motion in time."""
+    plays the motion of the card whose world is shown (enter_card_world);
+    what it said of it (backend, look, images, memory). A LabError if it
+    shows the package's v1 look instead, or says nothing of the motion in
+    time."""
     deadline = time.monotonic() + timeout
     while True:
         said = vm.guest_command(MOTION_SAID, timeout=60).stdout.strip()
@@ -1164,6 +1172,67 @@ def shell_plays_motion(timeout: float) -> str:
     if "motion: backend " not in said:
         raise vm.LabError(f"the shell does not play the card's motion: {said or 'it said nothing of it'}")
     return said.split("motion: ", 1)[-1]
+
+
+# The shell's settings (services/mun-shell/src/shellsettings.cpp, in the
+# unit's StateDirectory): whether this console has shown its welcome.
+SHELL_WELCOMED = "grep -qx 'welcomed=on' /var/lib/mun-shell/settings.ini"
+# What this boot's shell says as the welcome ends (qml/stage/Welcome.qml).
+WELCOME_ENDED = ("journalctl -u mun-shell -b --no-pager -o cat | "
+                 "grep -c 'mun-shell: welcome: internet .*; welcomed'")
+# When this boot's start-up began (qml/BootLayer.qml) on the guest's
+# monotonic clock, then that clock now: "BEGAN NOW", or only "NOW" before.
+START_UP_BEGAN = ("journalctl -u mun-shell -b --no-pager -o short-monotonic | "
+                  r"grep -m1 'mun-shell: start-up: waited' | sed 's/^\[ *\([0-9.]*\)\].*/\1/'; "
+                  "cut -d' ' -f1 /proc/uptime")
+# The start-up hands the screen over this long after it began at the latest:
+# its intro ends within its own 5 s, and the system it waits for is taken as
+# ready kReady (20 s) after the start whatever it does (qml/BootLayer.qml).
+# Until then a key does nothing, or A ends the start-up.
+START_UP_LIMIT = 20.0
+
+
+def press(guest: str, *keys: str) -> None:
+    """Press `keys`, in order, on guest `guest`'s virtual keyboard."""
+    if vm.main(["--instance", guest, "send-key", *keys]) != 0:
+        raise vm.LabError(f"keys {' '.join(keys)} could not be pressed")
+
+
+def enter_card_world(guest: str, serial: str, timeout: float) -> None:
+    """Take guest `guest`'s shell to the world of the inserted card with
+    serial `serial` as a player goes there: through the welcome, which a
+    console shows until it is answered, each question with the choice it
+    shows selected (A); then to Games, the arc's first destination, and A
+    on its first tile, the card's (a smoke guest holds no other game). The
+    shell shows a game's MUN Shape identity and motion in its world only
+    (services/mun-shell/qml/stage/GameWorld.qml); whether it plays the
+    motion there is shell_plays_motion's to say. A LabError if the card is
+    not listed, or the welcome not over, within `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    listed = vm.guest_command(GUEST_CARD_VALID.replace("SECONDS", str(timeout)).replace("SERIAL", serial),
+                              timeout=timeout + 60)
+    if listed.returncode != 0:
+        raise vm.LabError(f"the card is not listed as a game: {listed.stdout.strip()[-300:]}")
+    if vm.guest_command(SHELL_WELCOMED, timeout=60).returncode != 0:
+        # Until the start-up hands the screen over, A does nothing or ends
+        # it; then each A answers one question. One at a time, the journal
+        # read after each, so that no A goes on to Home's action.
+        while vm.guest_command(WELCOME_ENDED, timeout=60).stdout.strip() in ("", "0"):
+            if time.monotonic() >= deadline:
+                raise vm.LabError("the shell's welcome did not end")
+            press(guest, "ret")
+            time.sleep(2)
+    else:
+        # A console welcomed before says nothing when its start-up ends:
+        # wait for the start-up's limit.
+        while len(said := vm.guest_command(START_UP_BEGAN, timeout=60).stdout.split()) < 2:
+            if time.monotonic() >= deadline:
+                raise vm.LabError("the shell's start-up did not begin")
+            time.sleep(2)
+        time.sleep(max(0.0, float(said[0]) + START_UP_LIMIT - float(said[1])))
+    # Left along the arc stops at its first destination, wherever the
+    # controller was; A opens Games, A again the world of its first tile.
+    press(guest, "left", "left", "left", "left", "ret", "ret")
 
 
 def bundled_card_digest(source: str, card: str) -> Optional[str]:
@@ -1237,7 +1306,10 @@ def cmd_smoke(args: argparse.Namespace) -> int:
             raise vm.LabError(f"card {card} could not be inserted")
         step("card inserted")
         if args.motion:
-            # A card dressed in a package with motion (collect-reef).
+            # A card dressed in a package with motion (collect-reef), shown
+            # in its world.
+            enter_card_world(guest, vm.card_serial(card), args.card_timeout)
+            step("world entered")
             report["motion"] = shell_plays_motion(args.card_timeout)
             step("motion drawn", report["motion"])
         launch = vm.guest_command(GUEST_LAUNCH.replace("SECONDS", str(args.card_timeout))
@@ -1302,8 +1374,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also compile a game from a recipe kept outside this repository (os/builder/recipes.py); "
                         "repeatable")
     p.add_argument("--startup-sound", metavar="FILE",
-                   help="the start-up's sound for the image, from a file kept outside this repository (PCM, 16-bit, "
-                        "48 kHz, stereo, at most 4 MiB); without it the image starts with no intro")
+                   help="a start-up sound for the image in place of the repository's "
+                        "services/mun-shell/startup.wav (PCM, 16-bit, 48 kHz, stereo, at most 4 MiB)")
     p.add_argument("--allow-dirty", action="store_true", help="build uncommitted changes (recorded in BUILD-INFO)")
     p.add_argument("--keep-builder", action="store_true", help="leave the builder VM's disk for inspection")
     p.set_defaults(func=cmd_build)
@@ -1347,9 +1419,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--build", help="build to check (default: the latest, or the bundle's)")
     p.add_argument("--bundle", help="install this bundle first (address as for ./mun get)")
     p.add_argument("--guest", default="smoke", help="guest name (default smoke)")
-    p.add_argument("--card", default="collect", help="game card to play (default collect)")
+    p.add_argument("--card", default="collect", help="the game to play (default collect)")
     p.add_argument("--motion", action="store_true",
-                   help="the card's MUN Shape has motion (collect-reef): the shell must say it plays it")
+                   help="the card's MUN Shape has motion (collect-reef): the shell, taken through its welcome "
+                        "to the card's world, must say it plays it")
     p.add_argument("--wait", type=int, default=1500, help="seconds to wait for the guest (emulated hosts are slow)")
     p.add_argument("--card-timeout", type=int, default=240, help="seconds for the card and for the game's end")
     p.add_argument("--play", type=int, default=15, help="seconds the game runs before Esc")

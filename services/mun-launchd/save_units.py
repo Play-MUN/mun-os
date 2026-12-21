@@ -18,13 +18,31 @@ SAVE_FORMATS = {"earlier": "neptune-save/1", "mun": "mun-save/1"}
 
 
 def card_naming(record: dict) -> str:
+    """The generation a session or its record names; any other value is read
+    as earlier, as a record from before the generations is. Never raises:
+    a record is read to close what it describes."""
     naming = record.get("naming")
-    return naming if naming in SAVE_FORMATS else "earlier"
+    return naming if isinstance(naming, str) and naming in SAVE_FORMATS else "earlier"
+
+
+def launch_naming(info: dict) -> str:
+    """The generation of a card about to be launched, as the card service
+    described it. A description without one is from before the generations,
+    so earlier. Any other value is refused (ValueError): the card service
+    only ever says one of the two, and guessing would give the game's saves
+    a format the card does not keep."""
+    if "naming" not in info:
+        return "earlier"
+    naming = info["naming"]
+    if isinstance(naming, str) and naming in SAVE_FORMATS:
+        return naming
+    raise ValueError(f"naming {str(naming)[:80]!r}")
 
 
 UNIT_CHECKS = ("zlib-xml", "zlib", "xml", "any")
 DIRECTORY_SAVES_MAX_BYTES = 8 * 1024 * 1024   # the card format's ceiling (validator)
 MAX_UNIT_FILES = 64                           # the card service's ceiling per snapshot
+SAVE_DIRECTORY_SEGMENTS = 8                   # folders in saves.directory; the validator refuses more
 # How far a unit may inflate and still be a save. The launcher inflates every
 # unit of every capture on its own loop, so the work is bounded twice: by a
 # multiple of what the card declared for all its saves, and absolutely. XML
@@ -49,7 +67,7 @@ def directory_saves_spec(info: dict) -> Optional[dict]:
     directory, units, checks, max_bytes = (info.get("saves_directory"), info.get("saves_units"),
                                            info.get("saves_checks"), info.get("saves_max_bytes"))
     segments = directory.split("/") if isinstance(directory, str) else []
-    if not segments or len(segments) > 8 or any(not _SEGMENT.fullmatch(p) or p in (".", "..") for p in segments):
+    if not segments or len(segments) > SAVE_DIRECTORY_SEGMENTS or any(not _SEGMENT.fullmatch(p) or p in (".", "..") for p in segments):
         raise ValueError(f"saves.directory {str(directory)[:80]!r}")
     if not isinstance(units, list) or not isinstance(checks, list) or not 1 <= len(units) <= 8 or len(units) != len(checks) \
             or any(not isinstance(u, str) or not _UNIT_PATTERN.fullmatch(u) for u in units) \

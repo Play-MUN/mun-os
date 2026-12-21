@@ -67,7 +67,9 @@ tarjeta no pudo cerrarse; no la retires todavía": the bytes are on the card,
 but a card pulled while writable is one the console would refuse. The
 console does not leave it so: it tries the remount again every 5 s and before
 any safe removal, which answers `card_busy` for as long as the card is still
-writable (`game_busy` for a game of the library, which cannot be taken out).
+writable (`game_busy` for a game of the library, which cannot be taken out),
+with `cause: "close_failed"` and `pending: false`: the release is called off,
+the card must not be pulled, and the release may be asked again.
 
 The writer reaches the save directory one component at a time without
 following links; a link or a component of the wrong type anywhere on the way
@@ -150,7 +152,7 @@ are saves:
 ```toml
 [saves]
 location = "saves"
-directory = ".mygame/save"           # relative to the game's HOME
+directory = ".mygame/save"           # relative to the game's HOME, 8 folders at most
 units = ["*.sav", "screen-*.zsc"]     # file name patterns in that directory, "*" the only wildcard
 checks = ["zlib-xml", "zlib"]         # one completeness check per pattern
 max_bytes = 8388608                   # bound on the sum of the saved files, 1 KiB to 8 MiB

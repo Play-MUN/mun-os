@@ -3,13 +3,13 @@
 
 The console returns to how it was the first time it started: the player's
 settings (the language included), the system's history and the shell's
-caches go. Nothing of a Game Card, a game or a save is ever touched, and
+caches go. Nothing of a game package, a game or a save is ever touched, and
 nothing is reinstalled, downgraded or securely erased: the files are deleted,
 not overwritten. Two steps, both as root:
 
   mun-reset request   asked by the shell through sudo (the exact rule is in
                       services/mun-shell/deploy/mun-shell.sudoers). Refuses
-                      while a Game Card is in the slot, while a game runs or
+                      while a game is in the slot, while a game runs or
                       starts, while the console is shutting down, or when the
                       card service or the launcher does not answer; otherwise
                       starts COMMIT_UNIT and waits for it.
@@ -66,6 +66,18 @@ PLAN: Tuple[Tuple[str, str], ...] = (
     # The controllers paired over Bluetooth (BlueZ, services/mun-bluetooth):
     # each has to be paired again.
     ("var/lib/bluetooth", "contents"),
+    # The front display's own settings (services/mun-displayd): the language
+    # its scenes are in, the player's Off and brightness, and a write of
+    # either cut short. It starts again as the first time: lit, at the
+    # normal level, its scenes in their own files until a language is said.
+    ("var/lib/mun/display/language", "file"),
+    ("var/lib/mun/display/language.part", "file"),
+    ("var/lib/mun/display/preferences.json", "file"),
+    ("var/lib/mun/display/preferences.json.part", "file"),
+    # The launcher's record of launches, refused and accepted, and the part
+    # it rotated out (services/mun-launchd): the system's history too.
+    ("var/lib/mun/launchd/launches.jsonl", "file"),
+    ("var/lib/mun/launchd/launches.jsonl.1", "file"),
     # The system's history: which cards and games were used, errors.
     ("var/log/journal", "contents"),
     # The record of boots and sessions.
@@ -82,7 +94,7 @@ LAUNCHD_SOCKET = "/run/mun/launchd.sock"
 ANSWER_TIMEOUT = 5.0
 
 # Exit statuses of `request`, which the shell words for the player.
-EXIT_CARD = 65        # a Game Card is in the slot
+EXIT_CARD = 65        # a game is in the slot
 EXIT_GAME = 66        # the launcher is not idle: a game is prepared, starts, runs, saves or stops
 EXIT_STOPPING = 67    # the console is shutting down
 EXIT_NO_ANSWER = 68   # the card service or the launcher did not answer
@@ -136,7 +148,7 @@ def refusal(cardd: str = CARDD_SOCKET, launchd: str = LAUNCHD_SOCKET, system_sta
     # Any card the service knows of, whatever its state (being read, valid,
     # not valid, released but not yet removed): the slot must be empty.
     if cards:
-        raise Refused(EXIT_CARD, "a Game Card is in the slot")
+        raise Refused(EXIT_CARD, "a game is in the slot")
     try:
         state = snapshot(launchd).get("state")
     except (OSError, ValueError) as exc:

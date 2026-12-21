@@ -6,8 +6,9 @@ language and touches nothing but the settings file.
 
 What it never does:
 
-- touch a card, a game or a save: it refuses while a card is in the
-  slot, and it deletes nothing outside its plan;
+- touch a card, a game or a save, on a medium or in the console's
+  library: it refuses while a card is in the slot, and it deletes nothing
+  outside its plan;
 - run during a game, or while a game starts;
 - reinstall the system, go back to an earlier version, or erase securely:
   the files are deleted, not overwritten;
@@ -21,6 +22,8 @@ What it never does:
 | `/var/cache/mun-shell/` | the shell's font cache | emptied; fontconfig makes it again | MUN Shell, fontconfig |
 | `/var/lib/mun-wifi/` | the Wi-Fi networks the player chose, their passphrases, and whether Wi-Fi was turned off | emptied: Wi-Fi is on and knows no network | mun-network, wpa_supplicant |
 | `/var/lib/mun-internet/` | the player's leave for the console to connect at all | emptied: the console is offline until it is given again | mun-network |
+| `/var/lib/mun/display/language`, `/var/lib/mun/display/preferences.json`, and `/var/lib/mun/display/language.part`, `/var/lib/mun/display/preferences.json.part` (a write cut short) | the front display's language, and the player's Off and brightness for it | deleted: the display starts lit, at the normal level (12), its scenes in English until the console's language is chosen again | mun-displayd |
+| `/var/lib/mun/launchd/launches.jsonl`, `/var/lib/mun/launchd/launches.jsonl.1` (the part rotated out) | the record of launches, refused and accepted ([launch record](../../docs/runtime.md#launch-record)) | deleted | mun-launchd |
 | `/var/log/journal/` | the system's history: which cards and games were used, errors | emptied | journald |
 | `/var/log/wtmp`, `/var/log/btmp`, `/var/log/lastlog` | the record of boots and sessions | emptied | systemd, login |
 | `/etc/machine-id` | this installation's identifier | kept | systemd |
@@ -31,7 +34,9 @@ What it never does:
 | In the laboratory image: `/etc/localtime`, `/etc/timezone` | the host's time zone | kept (`mun-lab-timezone` sets it again) | the `qemu-dev` profile |
 | `/var/lib/bluetooth/` | the Bluetooth controllers paired, and the adapter's own settings | emptied: every controller has to be paired again | BlueZ, mun-bluetooth |
 | A network cable's address | given by the network each time (DHCP), not kept | nothing to delete | systemd-networkd |
-| An account, digital content | none of these exist today | not included by assumption: when one exists, whether a reset takes it is decided then | — |
+| `/var/lib/mun/library/` | the game packages in the console's library | kept | mun-cardd |
+| `/var/lib/mun/saves/` | the saves the console keeps for its library's games | kept | mun-cardd |
+| An account | none exists today | not included by assumption: when one exists, whether a reset takes it is decided then | — |
 
 `PLAN` in `reset.py` is this table's *deleted* and *emptied* rows, and
 nothing else; `tests/test_reset.py` checks that the two agree.

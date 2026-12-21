@@ -4,10 +4,23 @@ Copyright 2026 Iván Moreno Mendoza
 MUN is developed by Play MUN, the studio of Iván Moreno Mendoza, who holds
 the rights to MUN OS's own work and to the MUN and Play MUN names and logos.
 
-MUN OS's own work, except the MUN and Play MUN logos, is licensed under the
-Apache License, Version 2.0 (see LICENSE). The MUN and Play MUN names and
-logos are not licensed under it; their terms are in NAME-AND-LOGO.txt,
-beside this file. MUN™ is a trademark of Iván Moreno Mendoza.
+MUN OS's own work is licensed under the Apache License, Version 2.0 (see
+LICENSE), except for the following, which are not licensed under it:
+
+- the MUN and Play MUN names and logos, and the logos' drawings in MUN OS's
+  source: services/mun-shell/qml/Logo.js;
+- MUN's start-up, the short intro played as the console turns on: its source,
+  services/mun-shell/src/shortintro.h, services/mun-shell/src/shortintro.cpp,
+  services/mun-shell/src/shortintromark.h,
+  services/mun-shell/src/shortintroitem.h and
+  services/mun-shell/src/shortintroitem.cpp, and its sound,
+  services/mun-shell/startup.wav;
+- the interface sounds: services/mun-shell/sounds/*.wav;
+- the front display's scenes: services/mun-displayd/scenes/*.bin.
+
+Their terms are in NAME-AND-LOGO.txt, beside this file. Earlier releases
+distributed the interface sounds under the Apache License 2.0; those copies
+keep that licence. MUN™ is a trademark of Iván Moreno Mendoza.
 
 Third-party components keep their own copyright notices and licences, which
 come with them; docs/licensing.md in MUN OS's source

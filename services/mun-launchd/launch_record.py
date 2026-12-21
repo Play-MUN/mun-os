@@ -19,10 +19,20 @@ session whose last line is not `shell_restored` did not come back to the
 shell under this launcher; the next launcher to start closes it with
 `not_finished`, saying whether the console or only the launcher restarted.
 
+A launch refused before it became a session (preflight.py: no display, too
+hot) leaves a line too, kept apart from the sessions: it has no session and
+no stage, so the walk that closes sessions never meets it, and a launcher
+that does not know such lines skips them (read()). It says what was asked
+for and why it was refused (LaunchRecord.refused):
+
+    {"v": 1, "boot": "…", "up": 41.2, "at": 1797214790.5, "event": "refused",
+     "attempt": {"card_id": "…", "version": "…", "where": "card", …},
+     "refusal": {"code": "too_hot", "detail": "…"}}
+
 The record is bounded: past `MAX_BYTES` the file becomes its one kept
 predecessor (`.1`), so at most twice that is ever on disk. A record that
 cannot be written never stops a launch: the failure is logged once per
-launcher and the game starts all the same.
+launcher and the game starts all the same, or is refused all the same.
 """
 
 import json
@@ -38,6 +48,8 @@ MAX_BYTES = 256 * 1024
 # The stage after which a session owes nothing more.
 LAST_STAGE = "shell_restored"
 NOT_FINISHED = "not_finished"
+# The event of a launch refused before it became a session.
+REFUSED = "refused"
 BOOT_ID_FILE = Path("/proc/sys/kernel/random/boot_id")
 
 
@@ -61,19 +73,31 @@ def read(path: Path) -> List[dict]:
     and the next append starts on a line of its own (LaunchRecord._append).
     Lines end at LF alone: a title may hold characters that str.splitlines()
     would also break at, such as U+2028, which JSON keeps as they are."""
-    entries: List[dict] = []
+    return [entry for entry in _objects(path)
+            if isinstance(entry.get("session"), str) and isinstance(entry.get("stage"), str)]
+
+
+def read_refused(path: Path) -> List[dict]:
+    """The launches refused before they became sessions in `path`, oldest
+    first, read the way read() reads the stages."""
+    return [entry for entry in _objects(path)
+            if entry.get("event") == REFUSED and isinstance(entry.get("attempt"), dict)]
+
+
+def _objects(path: Path) -> List[dict]:
+    objects: List[dict] = []
     try:
         lines = path.read_text(errors="replace").split("\n")
     except OSError:
-        return entries
+        return objects
     for line in lines:
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if isinstance(entry, dict) and isinstance(entry.get("session"), str) and isinstance(entry.get("stage"), str):
-            entries.append(entry)
-    return entries
+        if isinstance(entry, dict):
+            objects.append(entry)
+    return objects
 
 
 class LaunchRecord:
@@ -94,25 +118,31 @@ class LaunchRecord:
 
     def stage(self, session: str, stage: str, **detail) -> None:
         """Append one stage and sync it. Never raises."""
-        path = self.path
-        if path is None:
-            return
-        entry = {"v": VERSION, "boot": self.boot, "up": round(self.uptime(), 3), "at": round(self.wall(), 3),
-                 "session": session, "stage": stage}
+        entry = {"session": session, "stage": stage}
         entry.update({key: value for key, value in detail.items() if value is not None})
-        try:
-            self._rotate(path)
-            _append(path, json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
-        except (OSError, TypeError, ValueError) as exc:
-            if not self._failed:
-                self._failed = True
-                self.log(f"warning: the launch record {self.path} could not be written: {exc}")
+        self._write(entry)
+
+    def refused(self, attempt: dict, code: str, detail: Optional[str] = None) -> None:
+        """Append a launch refused before it became a session and sync it:
+        `attempt` is what was asked for, `code` and `detail` the refusal.
+        Never raises: a refusal is answered the same whether or not it could
+        be kept."""
+        refusal = {"code": code, "detail": detail}
+        self._write({"event": REFUSED, "attempt": {key: value for key, value in attempt.items() if value is not None},
+                     "refusal": {key: value for key, value in refusal.items() if value is not None}})
 
     def entries(self) -> List[dict]:
         """Every kept stage, oldest first."""
         if self.path is None:
             return []
         return read(_predecessor(self.path)) + read(self.path)
+
+    def refusals(self) -> List[dict]:
+        """Every kept launch refused before it became a session, oldest
+        first. Nothing that closes or tells about sessions reads them."""
+        if self.path is None:
+            return []
+        return read_refused(_predecessor(self.path)) + read_refused(self.path)
 
     def unfinished(self) -> Dict[str, dict]:
         """The last stage of each session that never reached the shell again
@@ -132,6 +162,20 @@ class LaunchRecord:
             cause = "launcher_restarted" if self.boot and entry.get("boot") == self.boot else "console_restarted"
             self.stage(sid, NOT_FINISHED, last_stage=entry["stage"], cause=cause)
         return closed
+
+    def _write(self, fields: dict) -> None:
+        path = self.path
+        if path is None:
+            return
+        try:
+            entry = {"v": VERSION, "boot": self.boot, "up": round(self.uptime(), 3), "at": round(self.wall(), 3)}
+            entry.update(fields)
+            self._rotate(path)
+            _append(path, json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+        except (OSError, TypeError, ValueError) as exc:
+            if not self._failed:
+                self._failed = True
+                self.log(f"warning: the launch record {self.path} could not be written: {exc}")
 
     def _rotate(self, path: Path) -> None:
         try:

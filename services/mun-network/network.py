@@ -564,6 +564,13 @@ def put_wired_dropin(on: bool) -> None:
         # link-local address for the laboratory until the player allows more.
         WIRED_DROPIN.write_text("# Written by mun-network: the player allowed the console to connect.\n"
                                 "[Link]\nActivationPolicy=up\n\n[Network]\nDHCP=yes\nIPv6AcceptRA=yes\n")
+        # systemd-networkd reads it as its own unprivileged user, and the
+        # units that write it run with UMask=0077: left as created, the
+        # directory and the file are root's alone, networkd skips them
+        # without a word and the cable never asks for an address.
+        for directory in (NETWORKD_RUN, WIRED_DROPIN.parent):
+            os.chmod(directory, 0o755)
+        os.chmod(WIRED_DROPIN, 0o644)
     else:
         WIRED_DROPIN.unlink(missing_ok=True)
 

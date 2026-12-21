@@ -343,5 +343,176 @@ class MountReadOnceTests(unittest.TestCase):
         self.assertEqual(ran, [("/run/mun/cards/c1", "/run/mun/cards/c1")])
 
 
+class RefusalCauseTests(unittest.TestCase):
+    """A release refused because the card is still in use says why beside
+    its code, as data (`cause`), and whether the release goes on
+    (`pending`): the interface words its notice from them, never from the
+    service's sentence. What each cause promises is held against what the
+    card then does. A refusal the service gives no reason for carries no
+    cause."""
+
+    def setUp(self):
+        self.h = Harness(validator=lambda mount: game_info())
+        self.timers = []
+        self.h.manager.later = lambda seconds, fn: self.timers.append(fn)
+        self.h.manager.device_added("vdc", "NPT-game", "/dev/vdc")
+        self.h.pump()
+        self.card = self.h.manager.cards["vdc"]
+
+    def release(self, **named):
+        answers = []
+        self.h.manager.release({**RELEASE, "insertion": self.card.insertion, **named}, answers.append)
+        return answers
+
+    def test_a_reading_not_over_by_the_deadline_is_reading_and_the_release_goes_on_by_itself(self):
+        self.card.edition_reading = True     # the console's own reading of the card has not ended
+        answers = self.release()
+        self.assertEqual((answers, len(self.timers)), ([], 1), "it waits, to a deadline")
+        self.timers.pop()()
+        self.assertEqual([(a["ok"], a["insertion"]) for a in answers], [(False, self.card.insertion)])
+        error = answers[0]["error"]
+        self.assertEqual((error["code"], error["cause"], error["pending"]), ("card_busy", "reading", True))
+        self.assertEqual(error["message"], "La tarjeta sigue en uso; no la retires", "the existing fields stay")
+        self.assertTrue(self.card.releasing)
+        self.assertNotIn(("umount", "c1"), self.h.mounter.log)
+        # The reading ends: the release finishes with no one asking again,
+        # and the card is published as released.
+        self.h.manager._edition_ended(self.card, self.card.generation, None)
+        self.assertEqual((self.card.state, self.h.states()[-1][1]), ("released", "released"))
+        self.assertEqual(self.h.mounter.log[-1], ("umount", "c1"))
+        self.assertEqual(len(answers), 1)
+
+    def test_a_card_that_cannot_be_closed_is_close_failed_and_the_release_is_called_off(self):
+        self.card.writable = True            # a save left it writable
+        self.h.mounter.refuse_read_only = True
+        answers = self.release()
+        error = answers[0]["error"]
+        self.assertEqual((answers[0]["ok"], answers[0]["insertion"]), (False, self.card.insertion))
+        self.assertEqual((error["code"], error["cause"], error["pending"]), ("card_busy", "close_failed", False))
+        self.assertEqual((self.card.state, self.card.releasing), ("valid", False), "called off: in use, as before")
+        self.assertEqual(self.timers, [], "nothing goes on by itself")
+        # Asked again once the card can be closed, it is released.
+        self.h.mounter.refuse_read_only = False
+        self.assertEqual([a["ok"] for a in self.release()], [True])
+        self.assertEqual(self.card.state, "released")
+
+    def test_a_refusal_given_no_reason_carries_no_cause(self):
+        refusals = []
+        self.h.mounter.fail_strict_unmount = True
+        refusals += self.release()                              # unmount_failed
+        self.h.mounter.fail_strict_unmount = False
+        refusals += self.release(insertion="0" * 16)            # card_mismatch
+        self.card.edition_reading = True
+        waiting = [self.release() for _ in range(cardd.RELEASE_WAITERS_MAX)]
+        refusals += self.release()                              # release_pending
+        self.h.manager.device_removed("vdc")
+        refusals += waiting[0]                                  # card_removed
+        self.assertEqual([a["error"]["code"] for a in refusals],
+                         ["unmount_failed", "card_mismatch", "release_pending", "card_removed"])
+        self.assertEqual([("cause" in a["error"], "pending" in a["error"]) for a in refusals], [(False, False)] * 4)
+
+
+class PendingReleaseOutcomeTests(unittest.TestCase):
+    """A release answered at the deadline that it goes on by itself
+    (`pending`) still ends, and how is told once nobody is left to answer:
+    the card published as `released`, or, if it could not be let go of,
+    published with `release_failed` for that attempt and in use again.
+    Each request is answered once; nothing is taken from time or from the
+    card being taken out."""
+
+    def setUp(self):
+        self.h = Harness(validator=lambda mount: game_info())
+        self.timers = []
+        self.h.manager.later = lambda seconds, fn: self.timers.append(fn)
+        self.h.manager.device_added("vdc", "NPT-game", "/dev/vdc")
+        self.h.pump()
+        self.card = self.h.manager.cards["vdc"]
+
+    def pending(self):
+        """Eject safely asked while the console still reads the card, past the deadline."""
+        self.card.edition_reading = True
+        answers = []
+        self.h.manager.release({**RELEASE, "insertion": self.card.insertion}, answers.append)
+        self.timers.pop()()
+        self.assertEqual([(a["error"]["cause"], a["error"]["pending"]) for a in answers], [("reading", True)])
+        self.events = len(self.h.events)
+        return answers
+
+    def reading_ends(self):
+        self.h.manager._edition_ended(self.card, self.card.generation, None)
+
+    def published(self):
+        return [e for e in self.h.events[self.events:] if e["type"] in ("card", "removed")]
+
+    def test_it_ends_released_and_says_so_with_the_card(self):
+        answers = self.pending()
+        self.reading_ends()
+        self.assertEqual([(e["card"]["state"], e["card"]["release_failed"]) for e in self.published()], [("released", None)])
+        self.assertEqual(len(answers), 1)
+
+    def failed_after_the_wait(self, fault):
+        answers = self.pending()
+        fault()
+        self.reading_ends()
+        published = self.published()
+        self.assertEqual(len(published), 1, "said once, with the card")
+        record = published[0]["card"]
+        self.assertEqual((record["insertion"], record["state"]), (self.card.insertion, "valid"))
+        self.assertEqual(record["release_failed"]["attempt"], answers[0]["attempt"], "for the attempt the wait was for")
+        self.assertFalse(self.card.releasing, "called off: in use again")
+        self.assertEqual(len(answers), 1, "each request answered once")
+        self.assertEqual(self.h.manager.snapshot()["cards"][0]["release_failed"], record["release_failed"])
+        return answers, record["release_failed"]["error"]
+
+    def test_a_card_that_cannot_be_closed_at_the_end_is_published_as_not_released(self):
+        def unclosable():
+            self.card.writable = True
+            self.h.mounter.refuse_read_only = True
+        _, error = self.failed_after_the_wait(unclosable)
+        self.assertEqual((error["code"], error["cause"], error["pending"]), ("card_busy", "close_failed", False))
+
+    def test_an_unmount_that_fails_at_the_end_is_published_as_not_released(self):
+        def stuck():
+            self.h.mounter.fail_strict_unmount = True
+        _, error = self.failed_after_the_wait(stuck)
+        self.assertEqual(error["code"], "unmount_failed")
+        self.assertNotIn("cause", error)
+
+    def test_tried_again_after_that_failure_a_new_attempt_ends_released(self):
+        def stuck():
+            self.h.mounter.fail_strict_unmount = True
+        answers, _ = self.failed_after_the_wait(stuck)
+        self.h.mounter.fail_strict_unmount = False
+        again = []
+        self.h.manager.release({**RELEASE, "insertion": self.card.insertion}, again.append)
+        self.assertEqual([a["ok"] for a in again], [True])
+        self.assertGreater(again[0]["attempt"], answers[0]["attempt"], "a later attempt than the one that failed")
+        self.assertEqual(self.card.state, "released")
+
+    def test_taken_out_during_the_wait_only_its_removal_is_said(self):
+        answers = self.pending()
+        insertion = self.card.insertion
+        self.h.manager.device_removed("vdc")
+        self.assertEqual([(e["type"], e.get("insertion")) for e in self.published()], [("removed", insertion)])
+        self.assertEqual(len(answers), 1, "nobody is told it was released")
+        # Put in again: another insertion, which nothing of that release speaks for.
+        self.h.manager.device_added("vdc", "NPT-game", "/dev/vdc")
+        self.h.pump()
+        again = self.h.manager.cards["vdc"]
+        self.assertNotEqual(again.insertion, insertion)
+        self.assertEqual((again.state, again.releasing, again.to_dict()["release_failed"]), ("valid", False, None))
+
+    def test_a_failure_with_its_requests_still_waiting_is_their_answer_and_not_published(self):
+        self.card.edition_reading = True
+        answers = []
+        self.h.manager.release({**RELEASE, "insertion": self.card.insertion}, answers.append)
+        self.events = len(self.h.events)
+        self.h.mounter.fail_strict_unmount = True
+        self.reading_ends()                     # before the deadline
+        self.assertEqual([a["error"]["code"] for a in answers], ["unmount_failed"])
+        self.assertEqual(self.published(), [])
+        self.assertIsNone(self.card.release_failed)
+
+
 if __name__ == "__main__":
     unittest.main()

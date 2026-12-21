@@ -6,6 +6,7 @@ mount and no root. e2fsprogs on macOS is keg-only in Homebrew; the tools are
 located explicitly rather than through PATH changes.
 """
 
+import contextlib
 import hashlib
 import os
 import re
@@ -18,15 +19,34 @@ import tempfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
+from . import edition
+from . import saves as save_files
 from . import validate
 from .errors import CardError
 from .validate import MANIFEST_NAMES
 
 CARD_LABEL_PREFIX = "MUNCARD"
-DEFAULT_SIZE_MIB = 64
 MIN_SIZE_MIB = 8
+# A size the tool computes (create_image with no size): the content, then room kept free for the game's saves,
+# which a whole card keeps on itself (docs/saves.md): the save, the previous one and the one being written,
+# each at most the envelope the card's saves allow (saves.save_bounds), and SAVES_SLACK for the directory that
+# holds them and a damaged file the console moves aside. The image is made, its free blocks read back, and made
+# again larger, FIT_GROWTH at a time, until that room is there: the rule is checked, not estimated.
+SAVE_COPIES = 3
+SAVES_SLACK = 1024 * 1024
+# Inodes too, not only bytes: a save needs files and directories to exist, and a content of many small files can
+# leave the bytes but no inode free. SAVES_DIRECTORIES for the save directory, the game's directory in it and the
+# directories a directory save may name (8 components, launchd's bound), and SAVE_COPIES of each file a save may
+# hold at once (one envelope, or FILES_PAYLOAD_MAX_FILES files of directory saves), and one damaged file set aside.
+SAVES_DIRECTORIES = 10
+FIT_GROWTH = 1.25
+FIT_ATTEMPTS = 8
+# The `full` laboratory variant (fill_to_capacity): blocks kept back from its first, large write for that file's
+# extent blocks, and a bound on its writes, far above the few dozen a fill takes.
+FILL_KEEP = 64
+FILL_WRITES = 4096
 
 
 def find_tool(name: str) -> str:
@@ -58,9 +78,149 @@ def tool_version(tool: str) -> str:
     return text[0] if text else "unknown"
 
 
-def create_image(destination: Path, staging: Path, size_mib: int = DEFAULT_SIZE_MIB,
-                 label: str = CARD_LABEL_PREFIX) -> Dict[str, str]:
-    """Build `destination` as an ext4 image populated from `staging`."""
+def saves_room(saves_max_bytes: Optional[int] = None) -> int:
+    """The bytes a card keeps free for its saves: SAVE_COPIES envelopes of the size its saves allow (a
+    single-object save's, or the directory saves' `max_bytes`), and SAVES_SLACK."""
+    _, envelope = save_files.save_bounds({"saves_max_bytes": saves_max_bytes})
+    return SAVE_COPIES * envelope + SAVES_SLACK
+
+
+def _staged_bytes(staging: Path) -> int:
+    """The staged tree's files rounded up to 4 KiB, and 4 KiB for each entry's inode and name."""
+    total = 0
+    for path in [staging, *staging.rglob("*")]:
+        info = os.lstat(path)
+        total += 4096
+        if stat.S_ISREG(info.st_mode):
+            total += -(-info.st_size // 4096) * 4096
+    return total
+
+
+def saves_inodes(directory_saves: bool = False) -> int:
+    """The inodes a card keeps free for its saves (SAVES_DIRECTORIES, then SAVE_COPIES of every file a save may
+    hold at once, and one damaged file)."""
+    files = save_files.FILES_PAYLOAD_MAX_FILES if directory_saves else 1
+    return SAVES_DIRECTORIES + SAVE_COPIES * files + 1
+
+
+def _counts(image_file: Path) -> Dict[str, int]:
+    """The superblock's free blocks, reserved blocks, block size and free inodes of an image, from `dumpe2fs -h`;
+    CardError when the tool fails or does not say them all."""
+    result = subprocess.run([find_tool("dumpe2fs"), "-h", str(image_file)], capture_output=True, text=True,
+                            check=False)
+    fields = dict(line.split(":", 1) for line in result.stdout.splitlines() if ":" in line)
+    try:
+        if result.returncode != 0:
+            raise ValueError(result.returncode)
+        return {name: int(fields[name].strip())
+                for name in ("Free blocks", "Reserved block count", "Block size", "Free inodes")}
+    except (KeyError, ValueError):
+        raise CardError("mke2fs_failed", "No se pudo leer el espacio libre de la imagen",
+                        (result.stderr or result.stdout).strip()[:200])
+
+
+def _free(image_file: Path) -> Tuple[int, int]:
+    """(bytes an unprivileged writer may use, free inodes) of an image (_counts)."""
+    counts = _counts(image_file)
+    return max(0, counts["Free blocks"] - counts["Reserved block count"]) * counts["Block size"], counts["Free inodes"]
+
+
+def _out_of_room(error: CardError) -> bool:
+    """Whether mke2fs failed because the tree did not fit (blocks or inodes), the one failure a larger size
+    mends; any other is the tool's own and is said as it is."""
+    return error.code == "mke2fs_failed" and any(
+        sign in (error.detail or "") for sign in ("Could not allocate block", "Could not allocate inode",
+                                                    "No space left on device"))
+
+
+def _available_bytes(image_file: Path) -> int:
+    return _free(image_file)[0]
+
+
+@contextlib.contextmanager
+def private_workspace(destination: Path) -> Iterator[Path]:
+    """A directory of this invocation's own beside `destination`, on its file system, under a name no one else
+    holds (mkdtemp), removed whole when done. Every trial and partial image lives in it: nothing beside the
+    destination is created or removed under a name another file may have."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", suffix=".mun-card", dir=destination.parent))
+    try:
+        yield work
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def build_image(work: Path, staging: Path, size_mib: Optional[int] = None, label: str = CARD_LABEL_PREFIX,
+                saves_room_bytes: Optional[int] = None, saves_inodes_needed: Optional[int] = None
+                ) -> Tuple[Path, Dict[str, str]]:
+    """An ext4 image populated from `staging`, built in the private directory `work` (private_workspace), and
+    what create_image returns of it: `size_mib` MiB; with no size, the smallest of the sizes it tries (from the
+    content, FIT_GROWTH larger each time) that keeps `saves_room_bytes` (saves_room()) and `saves_inodes_needed`
+    inodes (saves_inodes()) free. Its digest is read back from the built file. Nothing is published."""
+    if size_mib is not None:
+        built = work / "image"
+        return built, dict(_make_image(built, staging, size_mib, label), size_mib=str(size_mib))
+    room = saves_room() if saves_room_bytes is None else saves_room_bytes
+    inodes = saves_inodes() if saves_inodes_needed is None else saves_inodes_needed
+    size = max(MIN_SIZE_MIB, -(-(_staged_bytes(staging) + room) * 9 // 8 // (1024 * 1024)))
+    last, tried = "", size
+    for attempt in range(FIT_ATTEMPTS):
+        trial = work / f"trial-{attempt}"
+        try:
+            info = _make_image(trial, staging, size, label)
+        except CardError as error:
+            if not _out_of_room(error):
+                raise
+            last = f"; mke2fs: {error.detail}"
+        else:
+            free_bytes, free_inodes = _free(trial)
+            if free_bytes >= room and free_inodes >= inodes:
+                return trial, dict(info, size_mib=str(size))
+            trial.unlink()
+            last = f"; libres {free_bytes} bytes y {free_inodes} inodos de {room} y {inodes}"
+        tried, size = size, int(size * FIT_GROWTH) + 1
+    raise CardError("image_size", "No se encontró un tamaño de imagen con sitio para las partidas",
+                    f"probado hasta {tried} MiB{last}")
+
+
+def publish(built: Path, destination: Path, replace: bool) -> None:
+    """Make the finished image `built` (in a private_workspace beside `destination`) the destination, in one
+    operation of the file system. With `replace`, a rename over it: an earlier destination is replaced whole, or
+    left as it was. Without, a hard link, which fails if anything has taken the name since it was looked at
+    (image_exists): a second look would leave a race. A file system without hard links is refused, with --force
+    as the way. A destination that is a link or not a regular file is never written through."""
+    destination = Path(destination)
+    if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+        raise CardError("image_path", "El destino existe y no es un archivo normal", str(destination))
+    if replace:
+        os.replace(built, destination)
+        return
+    try:
+        os.link(built, destination)
+    except FileExistsError:
+        raise CardError("image_exists", f"{destination} ya existe; usa --force para sobrescribir")
+    except OSError as error:
+        raise CardError("image_path", "El sistema de archivos del destino no admite enlaces; usa --force",
+                        f"{destination}: {error.strerror or error}")
+    os.unlink(built)
+
+
+def create_image(destination: Path, staging: Path, size_mib: Optional[int] = None,
+                 label: str = CARD_LABEL_PREFIX, saves_room_bytes: Optional[int] = None,
+                 saves_inodes_needed: Optional[int] = None, replace: bool = True) -> Dict[str, str]:
+    """build_image in a private_workspace, then publish it as `destination` (`replace`: over an earlier one;
+    without, never over a file that is there). Every fallible step comes before the image is published, so a
+    failure leaves an earlier `destination` and whatever lies beside it as they were. The returned "size_mib"
+    says which size it got."""
+    destination = Path(destination)
+    with private_workspace(destination) as work:
+        built, info = build_image(work, staging, size_mib, label, saves_room_bytes, saves_inodes_needed)
+        publish(built, destination, replace)
+    return info
+
+
+def _make_image(destination: Path, staging: Path, size_mib: int, label: str) -> Dict[str, str]:
     if size_mib < MIN_SIZE_MIB:
         raise CardError("image_size", f"El tamaño mínimo es {MIN_SIZE_MIB} MiB")
     destination = Path(destination)
@@ -93,7 +253,11 @@ def create_image(destination: Path, staging: Path, size_mib: int = DEFAULT_SIZE_
         partial.unlink()
         raise
     partial.replace(destination)
-    return {"tool": mke2fs, "version": tool_version(mke2fs), "sha256": sha256_file(destination)}
+    try:
+        digest = sha256_file(destination)
+    except OSError as error:
+        raise CardError("image_path", "No se pudo leer la imagen creada", f"{destination}: {error.strerror or error}")
+    return {"tool": mke2fs, "version": tool_version(mke2fs), "sha256": digest}
 
 
 FIXED_EPOCH = 1700000000
@@ -228,6 +392,30 @@ cover = "cover.png"
 location = "saves"     # reserved for future save data; empty in v0
 """
 
+
+def _rewrite(manifest: str, pattern: str, replacement: str, what: str) -> str:
+    """Replace the one match of `pattern` with `replacement`, taken literally.
+
+    The variants are written by rewriting the template above. Its text is
+    not a contract: if an edit to it (a comment, spacing, a removed line)
+    left a variant's key unmatched, the template's own value would stay
+    without a word, and a game variant would come out as a valid test card.
+    So the key must be there exactly once, or nothing is written."""
+    found = len(re.findall(pattern, manifest))
+    if found != 1:
+        raise CardError("template_drift",
+                        "La plantilla del manifiesto no tiene, una sola vez, la línea que la variante reescribe",
+                        f"{what}: {found}")
+    return re.sub(pattern, lambda _match: replacement, manifest, count=1)
+
+
+def _set_line(manifest: str, line: str, *lines: str) -> str:
+    """Replace the template's line `line`, with whatever spacing and comment
+    follow it, by `lines` (none deletes it). The comment is never part of
+    the match, nor of what replaces it."""
+    pattern = r"(?m)^" + re.escape(line) + r"[ \t]*(?:#[^\n]*)?\n"
+    return _rewrite(manifest, pattern, "".join(text + "\n" for text in lines), line)
+
 # Each variant is a deliberate defect for tests and demos. Keys are stable CLI names.
 VARIANTS = {
     "valid": "Tarjeta válida: MUN Test Card con portada y contenido de ejemplo",
@@ -244,7 +432,7 @@ VARIANTS = {
     "symlink": "content/ es un enlace simbólico fuera de la tarjeta",
     "cover-too-big": "Portada PNG de 2048×2048",
     "cover-near-limit": "Portada PNG válida de ruido, unos 3 KiB por debajo del límite de 1 MiB",
-    "full": "Tarjeta válida casi llena: un relleno en content/ deja menos de 16 KiB libres, para provocar falta de espacio al guardar",
+    "full": "Tarjeta válida llena: un relleno en content/ y debugfs no dejan ningún bloque libre, para provocar falta de espacio al guardar",
     "cover-not-png": "cover.png no es un PNG",
     "game-without-entry": "kind = game sin content.entry",
     "game": "Juego: kind = game con content.entry apuntando a un ejecutable proporcionado (--game)",
@@ -259,6 +447,8 @@ def copy_content_tree(source: Path, content: Path) -> int:
     the number of files copied. Lab packaging, not a card feature."""
     if not source.is_dir():
         raise CardError("content_dir_missing", "El directorio de contenido no existe", str(source))
+    # What the console would refuse to read is refused before a file is copied: too deep, too many entries.
+    edition.check_tree(source, ".", named="content")
     count = 0
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)
@@ -336,7 +526,7 @@ def stage_card(staging: Path, spec: CardSpec, game: GameFiles = GameFiles(),
     if variant not in VARIANTS:
         raise CardError("variant_unknown", f"Variante desconocida: {variant}", ", ".join(VARIANTS))
     staging = Path(staging)
-    manifest = VALID_MANIFEST.replace('title = "MUN Test Card"', f'title = "{title}"')
+    manifest = _set_line(VALID_MANIFEST, 'title = "MUN Test Card"', f'title = "{title}"')
     content = staging / "content"
     content.mkdir(parents=True)
     (staging / "saves").mkdir()
@@ -391,21 +581,21 @@ def _apply_variant(staging: Path, manifest: str, spec: CardSpec, game: GameFiles
     content = staging / "content"
     variant, title, game_binary = spec.variant, spec.title, game.binary
     if variant == "bad-toml":
-        manifest = manifest.replace('title = "', 'title = "MUN Test Card\n[broken')
+        manifest = _rewrite(manifest, r'(?m)^title = "', 'title = "MUN Test Card\n[broken', "title")
     elif variant == "missing-fields":
-        manifest = manifest.replace('version = "0.1.0"\n', "").replace('root = "content"\n', "")
+        manifest = _set_line(_set_line(manifest, 'version = "0.1.0"'), 'root = "content"')
     elif variant == "bad-schema":
-        manifest = manifest.replace("schema = 1", "schema = 99")
+        manifest = _set_line(manifest, "schema = 1", "schema = 99")
     elif variant == "bad-arch":
-        manifest = manifest.replace('arch = "aarch64"', 'arch = "x86_64"')
+        manifest = _set_line(manifest, 'arch = "aarch64"', 'arch = "x86_64"')
     elif variant == "bad-profile":
-        manifest = manifest.replace('profile = "linux-arm64-v0"', 'profile = "windows-v9"')
+        manifest = _set_line(manifest, 'profile = "linux-arm64-v0"', 'profile = "windows-v9"')
     elif variant == "unsafe-path":
-        manifest = manifest.replace('root = "content"', 'root = "../../etc"')
+        manifest = _set_line(manifest, 'root = "content"', 'root = "../../etc"')
     elif variant == "absolute-path":
-        manifest = manifest.replace('cover = "cover.png"', 'cover = "/etc/passwd"')
+        manifest = _set_line(manifest, 'cover = "cover.png"', 'cover = "/etc/passwd"')
     elif variant == "missing-file":
-        manifest = manifest.replace('cover = "cover.png"', 'cover = "art/cover.png"')
+        manifest = _set_line(manifest, 'cover = "cover.png"', 'cover = "art/cover.png"')
     elif variant == "symlink":
         shutil.rmtree(content)
         os.symlink("/etc", content)
@@ -414,40 +604,43 @@ def _apply_variant(staging: Path, manifest: str, spec: CardSpec, game: GameFiles
     elif variant == "cover-near-limit":
         write_noise_cover(staging / "cover.png", 590)   # ~1,045,000 bytes: incompressible, under COVER_MAX_BYTES
     elif variant == "full":
-        manifest = _full_card(content, manifest, game_binary)
+        manifest = _full_card(content, manifest, game_binary, title)
     elif variant == "cover-not-png":
         (staging / "cover.png").write_bytes(b"GIF89a not a png")
     elif variant == "game-without-entry":
-        manifest = manifest.replace('kind = "test"', 'kind = "game"')
+        # Only the value: the line keeps its comment, as this variant always wrote it.
+        manifest = _rewrite(manifest, r'(?m)^kind = "test"(?=[ \t]*(?:#[^\n]*)?$)', 'kind = "game"', "kind")
     elif variant == "game":
         if game_binary is None or not Path(game_binary).is_file():
             raise CardError("game_binary_missing", "La variante game necesita --game <ejecutable>")
         shutil.copyfile(game_binary, content / "mun-collect")
         os.chmod(content / "mun-collect", 0o755)
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     'kind = "game"\nentry = "content/mun-collect"')
-                            .replace('id = "mun.testcard"', 'id = "mun.collect"')
-                            .replace(f'title = "{title}"', f'title = "{title if title != "MUN Test Card" else "MUN Collect"}"'))
+        manifest = _as_game(manifest, "content/mun-collect", "mun.collect",
+                            title, title if title != "MUN Test Card" else "MUN Collect")
     elif variant == "game-gl":
         manifest = _gl_card(content, manifest, title, game)
     elif variant == "game-bad-entry":
         (content / "not-a-binary").write_text("this is text, not an ELF executable\n", encoding="utf-8")
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     'kind = "game"\nentry = "content/not-a-binary"')
-                            .replace('id = "mun.testcard"', 'id = "mun.badentry"'))
+        manifest = _as_game(manifest, "content/not-a-binary", "mun.badentry", title, title)
     return manifest
 
 
-def _full_card(content: Path, manifest: str, game_binary: Optional[Path]) -> str:
+def _as_game(manifest: str, entry: str, card_id: str, title: str, new_title: str, *more: str) -> str:
+    """The test card's manifest made a game's: its kind, entry (and `more`
+    lines after it), identifier and title."""
+    manifest = _set_line(manifest, 'kind = "test"', 'kind = "game"', f'entry = "{entry}"', *more)
+    manifest = _set_line(manifest, 'id = "mun.testcard"', f'id = "{card_id}"')
+    return _set_line(manifest, f'title = "{title}"', f'title = "{new_title}"')
+
+
+def _full_card(content: Path, manifest: str, game_binary: Optional[Path], title: str) -> str:
     remaining = FULL_FILLER_BYTES
     if game_binary is not None:
         # A full *game* card: the save path meets ENOSPC on the first write.
         shutil.copyfile(game_binary, content / "mun-collect")
         os.chmod(content / "mun-collect", 0o755)
-        manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                     'kind = "game"\nentry = "content/mun-collect"')
-                            .replace('id = "mun.testcard"', 'id = "mun.collect"')
-                            .replace('title = "MUN Test Card"', 'title = "MUN Collect"'))
+        manifest = _as_game(manifest, "content/mun-collect", "mun.collect",
+                            title, title if title != "MUN Test Card" else "MUN Collect")
         remaining -= (content / "mun-collect").stat().st_size
     # Non-zero data keeps mke2fs -d from creating holes. The 64 MiB
     # fixture must leave less than 16 KiB, even for the card service.
@@ -481,13 +674,9 @@ def _gl_card(content: Path, manifest: str, title: str, game: GameFiles) -> str:
     os.chmod(content / name, 0o755)
     if sha256_file(content / name) != sha256_file(Path(game_binary)):
         raise CardError("entry_mismatch", "La entrada empaquetada no coincide con el ejecutable elegido", name)
-    access_line = f'\naccess = "{access}"' if access else ""
-    manifest = (manifest.replace('kind = "test"          # a test card: described by the console, never executed',
-                                 f'kind = "game"\nentry = "content/{name}"{access_line}')
-                        .replace('profile = "linux-arm64-v0"', 'profile = "linux-arm64-gl-v0"')
-                        .replace('id = "mun.testcard"', f'id = "mun.{name.replace("-", "").lower()}"')
-                        .replace(f'title = "{title}"', f'title = "{title if title != "MUN Test Card" else name}"'))
-    return manifest
+    manifest = _as_game(manifest, f"content/{name}", f'mun.{name.replace("-", "").lower()}',
+                        title, title if title != "MUN Test Card" else name, *([f'access = "{access}"'] if access else []))
+    return _set_line(manifest, 'profile = "linux-arm64-v0"', 'profile = "linux-arm64-gl-v0"')
 
 
 def _with_saves(manifest: str, saves: Dict[str, object]) -> str:
@@ -497,10 +686,7 @@ def _with_saves(manifest: str, saves: Dict[str, object]) -> str:
              f'units = {toml_list(saves["units"])}\n'
              f'checks = {toml_list(saves["checks"])}\n'
              f'max_bytes = {int(saves["max_bytes"])}\n')
-    old_saves = 'location = "saves"     # reserved for future save data; empty in v0\n'
-    assert old_saves in manifest
-    manifest = manifest.replace(old_saves, 'location = "saves"\n' + extra, 1)
-    return manifest
+    return _set_line(manifest, 'location = "saves"', 'location = "saves"', extra.rstrip("\n"))
 
 
 def _with_identity(manifest: str, spec: CardSpec) -> str:
@@ -509,10 +695,10 @@ def _with_identity(manifest: str, spec: CardSpec) -> str:
         if not validate.ID_PATTERN.fullmatch(card_id):
             raise CardError("id_invalid", "El identificador de la tarjeta no es válido",
                             "3-64 caracteres: minúsculas, dígitos, punto, guion o guion bajo")
-        manifest = re.sub(r'(?m)^id = "[^"]*"$', f'id = "{card_id}"', manifest, count=1)
+        manifest = _rewrite(manifest, r'(?m)^id = "[^"\n]*"$', f'id = "{card_id}"', "id")
     if version is not None:
         validate.check_version(version)
-        manifest = re.sub(r'(?m)^version = "[^"]*"$', f'version = "{version}"', manifest, count=1)
+        manifest = _rewrite(manifest, r'(?m)^version = "[^"\n]*"$', f'version = "{version}"', "version")
     return manifest
 
 
@@ -520,32 +706,44 @@ FULL_FILLER_BYTES = 57290000   # what mke2fs -d still accepts on the 64 MiB imag
 
 
 def fill_to_capacity(destination: Path) -> int:
-    """Consume the blocks mke2fs leaves free, so the first save hits ENOSPC.
+    """Take every free block of the image, so the first save meets ENOSPC, and make sure of it: the blocks it
+    added, or CardError (image_size) when it could not leave the file system without a free block.
 
-    `mke2fs -d` refuses a tree that does not fit but keeps a margin of a few
-    dozen blocks; debugfs can allocate those one file at a time until the
-    filesystem is genuinely full. Returns the number of blocks it managed to add.
-    Used only by the `full` variant; a lab tool, not a card feature.
+    debugfs allocates as root, so it takes the blocks reserved for root too, as the card service, which writes
+    the saves, would. It writes most of the free space as one large file, keeping back FILL_KEEP blocks for that
+    file's own extent blocks, then halves its requests down to single blocks for what is left. Each write is
+    judged by the free count dumpe2fs reads after it, never by debugfs's status, which is 0 also when it could
+    not allocate. Used only by the `full` variant; a lab tool, not a card feature.
     """
     debugfs = find_tool("debugfs")
-    dumpe2fs = find_tool("dumpe2fs")
-    with tempfile.NamedTemporaryFile("wb", suffix=".blk", delete=False) as block:
-        block.write(b"MUN-FILL" * 128)   # exactly one 1 KiB block
-        block_path = block.name
-    added = 0
-    try:
-        for index in range(4096):
-            result = subprocess.run([debugfs, "-w", "-R", f'write {block_path} content/fill-{index:04d}.bin', str(destination)],
-                                    capture_output=True, text=True, check=False)
-            if result.returncode != 0 or "Could not allocate" in (result.stderr + result.stdout):
+    added, want = 0, 0
+    with tempfile.TemporaryDirectory(prefix="mun-fill-") as tmp:
+        source = Path(tmp) / "fill.bin"
+        for index in range(FILL_WRITES):
+            counts = _counts(destination)
+            free, block = counts["Free blocks"], counts["Block size"]
+            if free == 0:
+                return added
+            if not want:
+                want = free - FILL_KEEP if free > 2 * FILL_KEEP else max(1, free // 2)
+            with open(source, "wb") as out:
+                # Non-zero data: a file of zeros may be written with holes, which take no block.
+                pattern = b"MUN-FILL" * (block // 8)
+                for _ in range(want):
+                    out.write(pattern)
+            subprocess.run([debugfs, "-w", "-R", f"write {source} content/fill-{index:04d}.bin", str(destination)],
+                           capture_output=True, check=False)
+            taken = free - _counts(destination)["Free blocks"]
+            if taken > 0:
+                added, want = added + taken, 0
+            elif want == 1:
                 break
-            added += 1
-            free = subprocess.run([dumpe2fs, "-h", str(destination)], capture_output=True, text=True, check=False).stdout
-            for line in free.splitlines():
-                if line.startswith("Free blocks:") and int(line.split(":")[1]) == 0:
-                    return added
-    finally:
-        os.unlink(block_path)
+            else:
+                want //= 2
+    free = _counts(destination)["Free blocks"]
+    if free:
+        raise CardError("image_size", "La variante full no pudo dejar la imagen sin bloques libres",
+                        f"{destination}: quedan {free} bloques libres tras añadir {added}")
     return added
 
 

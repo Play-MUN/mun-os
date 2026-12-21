@@ -48,7 +48,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `src/renderinfo.*` | How the window is drawn: the software renderer or a graphics API, whether that API is accelerated, the renderer and render loop, in the journal |
 | `src/memory.*` | Once the start-up is over, most of the memory the shell frees goes back to the system (glibc's thresholds fixed, then a trim) |
 | `src/launchclient.*` | Client of `mun-launchd`: `launch(slot, serial, version)`, `release(serial)`, `acknowledge()`, launcher state and the last session result (read from `/run/mun/launch/last-result.json` at start, then over the socket) |
-| `src/frontdisplay.*` | Client of `mun-displayd` ([services/mun-displayd](../mun-displayd/README.md)): Settings › Display › Front display (Off, Night, Normal, High) as the service holds it, whether a change was kept, and the player's activity: an application-wide filter sends `activity` at most once a second on any key press, the controllers' included, never which key. With no service, the row says the display is not found |
+| `src/frontdisplay.*` | Client of `mun-displayd` ([services/mun-displayd](../mun-displayd/README.md)): Settings › Display › Front display (Off, Night, Normal, High) as the service holds it, whether a change was kept, and the player's activity: an application-wide filter sends `activity` at most once a second on any key press, the controllers' included, never which key; and `dashboard` once a start, when the dashboard is on the TV (the service ends its start-up scene and greets once a boot); and the console's language (`language`), told at the start ahead of the dashboard and again whenever the player changes it (`src/main.cpp`), so the service's scenes, its next start's included, are in it. With no service, the row says the display is not found |
 | `src/backdrop.*`, `src/heroicon.*` | Home's painted layers: the network of light behind everything, and the large object of the entry in focus |
 | `src/networknode.*`, `shaders/network.*` | The network on a graphics API: one geometry, built once, that the GPU places on every frame |
 | `src/orbitalbackdrop.*`, `shaders/eclipse.*`, `shaders/wave.*` | Home's background in the orbital design: the night and its haze, the eclipse, the orbit and its dots, the waves; on a graphics API meshes and shaders moving at 10 frames a second, on the software renderer one still picture |
@@ -69,6 +69,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `qml/stage/`, `src/stageimages.*`, `src/arcline.*`, `icons/`, `images/stage/`, `tools/icon_atlas.py` | The stage, the interface the shell starts (*The stage*): its design values, text, icons, top bar, navigation arc and hints, Home, Games, Universe, Settings and the dialogs; the pictures it is given; the icons' SVG sources, the atlas made from them and the tool that makes it |
 | `fonts/` | Archivo, Michroma and Outfit, compiled in, with their licences |
 | `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`launch.wav`, `game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`); the start-up's sound is not among them: the image carries it (`/usr/share/mun-shell/startup.wav`, `MUN_SHELL_STARTUP_SOUND`) |
+| `startup.wav` | The start-up's sound (16-bit 48 kHz stereo PCM), not compiled in: the image build installs it as `/usr/share/mun-shell/startup.wav`, under its own terms (`NAME-AND-LOGO.txt`) |
 | `deploy/mun-shell.service` | systemd unit on tty1 as user `mun-shell` with the display (DRM) and evdev environment and the state directory |
 | `deploy/mun-shell.sudoers` | Allows that user exactly the words of five root helpers: `mun-power`, `mun-reset`, `mun-time`, `mun-network` and `mun-bluetooth` |
 | `deploy/mun-power` | Root-side helper with a fixed vocabulary in front of `systemctl` |
@@ -181,8 +182,9 @@ service and the launcher have answered, "A Skip" shows at the bottom right
 and A (or Enter, or Space) ends the start-up; until then no key does
 anything. When the intro is over (5 s), Home comes in if they have
 answered; if not, the mark stays, still, until they do, or 20 s after the
-start whatever they do. The start-up's sound is not part of this source:
-an image carries it (`/usr/share/mun-shell/startup.wav`, or the file
+start whatever they do. The start-up's sound, `startup.wav` here (under
+its own terms: `NAME-AND-LOGO.txt`), is not compiled in: an image carries
+it (`/usr/share/mun-shell/startup.wav`, or the file
 `MUN_SHELL_STARTUP_SOUND` names; 16-bit 48 kHz stereo PCM, at most
 4 MiB). Without it there is no intro: the screen stays black until the
 system is ready (or 20 s), and Home comes in; the intro never holds the
@@ -536,8 +538,9 @@ its leaving. Its menu sounds play there too, MUN's under a dialog.
 
 A launch the launcher refuses, and an ejection or a giving back it
 refuses, are said in a dialog with the reason; the world stays as it was,
-so that either can be tried again, and a medium not ejected is said to be
-still in use.
+so that either can be tried again. A medium still in use is told why, as
+on Home ([Safe eject](#safe-eject)); a medium not ejected for another
+reason is also said to be still in use.
 
 A whole card the console refuses (a manifest it cannot read, a version
 longer than it accepts, a file system with errors) has no cover and no
@@ -895,7 +898,11 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
   - the dressed arc's and panel's contrast measured on grabbed frames: the
     two samples and a palette at the rule's limit, over a white and a black
     world, on Home, with the options focused, and mid-transition; and on
-    the real world during a tide.
+    the real world during a tide;
+  - what the shell tells the front display's service, against a stand-in
+    on `MUN_DISPLAYD_SOCKET`: the console's language at the start, ahead
+    of a dashboard told at once, and again at each change of the language
+    alone.
 
   A player's steps and a card's events follow the shell's states rather
   than two clocks: a scene's step waits for the state it needs, a stand-in
@@ -1068,7 +1075,7 @@ it cannot do.
 | | Ethernet | Informs: not detected, off (the internet off), not connected or connected, and its address; a cable connects by itself |
 | | Wi-Fi | Works, with the internet on: On (default) or Off; Network, the one joined and its address; Find networks, what a scan found, A joins one (its password asked on the keyboard on screen); Saved networks, A forgets one after asking (*The network*); kept by wpa_supplicant |
 | Controllers | Bluetooth | Works: Find controllers scans for 10 s, A pairs one (Just Works) and the console says whether it did; Paired lists them, connected or not, and A disconnects one, connects it again or forgets it (*Controllers*); kept by BlueZ. No adapter: says so |
-| System | Auto power off | Works: Never, or after 1 (default), 3 or 6 hours without input on the menus; kept. A game in progress does not count: the shell is stopped while it runs |
+| System | Auto power off | Works: Never, or after 1, 2 (default), 3 or 6 hours without input on the menus; kept. A game in progress does not count: the shell is stopped while it runs |
 | | Turn off console, About | Work |
 | | Updates | Not available yet |
 | | Developer mode | Informs: set by the image (on for a development build) |
@@ -1331,6 +1338,41 @@ dialogs comes from the game.
 on its socket): refused with a visible reason while a session uses the card,
 otherwise the card service flushes, unmounts and publishes `released`, and
 Home says "You can remove the card". The shell never touches the device.
+
+A release the card service refuses because the medium is still in use
+(`card_busy`) is worded from the `cause` and `pending` it sends
+([mun-cardd](../mun-cardd/README.md)), never from its sentence, on Home and
+on the stage alike:
+
+| The card service says | Shown (English) | Shown (Spanish) |
+| --- | --- | --- |
+| `cause: "reading"`, `pending: true` | The console is still reading the card. Wait for confirmation before removing it. | La consola sigue leyendo la tarjeta. Espera a que te avise antes de retirarla. |
+| `cause: "close_failed"` | The card couldn’t be ejected. Do not remove it. Try again in a moment. | No se pudo expulsar la tarjeta. No la retires. Vuelve a intentarlo en un momento. |
+| no cause, or one the shell does not know | The card is still in use. Do not remove it. | La tarjeta sigue en uso. No la retires. |
+| `game_busy` (a game of the library), whatever the cause | The game is still in use. | El juego sigue en uso. |
+
+Only the card's `released` state says that it can be taken out. The
+storage a game package is on has the same lines with its own words
+(`busyTexts` in `qml/I18n.qml`). An answer about an insertion that is no
+longer the card on screen (taken out, and another put in before the answer
+came) changes nothing on screen.
+
+A release that goes on by itself (`pending: true`) is shown as a wait: on
+the stage under the title "Ejecting…", for a game of the library under
+"The game is still open". The card's record says how it ends, and the
+wait, while it is still shown, gives way to it:
+
+- The same insertion `released`: "You can remove the card." on Home; on
+  the stage, "You can remove the card" with "The console is done with it.",
+  as the card's own panel says it, and the eject sound.
+- Its `release_failed` for that attempt or a later one: the refusal, as
+  if the release had been answered so (`close_failed`'s words, or
+  `unmount_failed`'s), also where nothing else is shown.
+- The card taken out or replaced: the wait goes, and nothing is said of it.
+
+The record may say how the release ended before the answer that it goes on
+arrives through the launcher: the answer then shows that end, not a wait.
+Only the wait is ever replaced, never another line or dialog.
 
 ## Controls
 

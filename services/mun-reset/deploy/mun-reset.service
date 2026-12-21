@@ -12,10 +12,11 @@ DefaultDependencies=no
 ConditionPathExists=/var/lib/mun-reset/pending
 After=systemd-remount-fs.service
 Before=systemd-journal-flush.service systemd-update-utmp.service systemd-tmpfiles-setup.service
-Before=mun-cardd.service mun-launchd.service mun-shell.service
+Before=mun-cardd.service mun-launchd.service mun-shell.service mun-displayd.service
 Before=sysinit.target shutdown.target
 Conflicts=shutdown.target
 RequiresMountsFor=/var/lib/mun-reset /var/lib/mun-shell /var/cache/mun-shell /var/log/journal
+RequiresMountsFor=/var/lib/mun/display /var/lib/mun/launchd
 
 [Service]
 Type=oneshot

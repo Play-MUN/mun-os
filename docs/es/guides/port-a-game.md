@@ -17,7 +17,7 @@ y las partidas de la tarjeta como dicen los contratos
 | | `linux-arm64-v0` | `linux-arm64-gl-v0` (provisional) |
 | --- | --- | --- |
 | Para | un juego que dibuja en el framebuffer y lee la entrada de evdev | un juego con SDL2, OpenGL y OpenAL |
-| Se enlaza con | nada, o solo las bibliotecas de C del propio sistema (lo más sencillo es estático) | las bibliotecas que trae la imagen: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, GBM), ALSA, libstdc++ |
+| Se enlaza con | nada, o solo las bibliotecas de C del propio sistema (lo más sencillo es estático) | las bibliotecas que trae la imagen: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, OpenGL ES, GBM), udev, ALSA, libstdc++ |
 | Pantalla | el framebuffer, al tamaño que fijó el núcleo al arrancar | la resolución de la consola, la vigente cuando arranca el juego (`MUN_DISPLAY_MODE`) |
 | Tarjeta | `./mun card create … --variant game` | `./mun card create … --variant game-gl` |
 
@@ -69,8 +69,12 @@ inglés):
     --content ~/mygame-data --title "My Game" --id org.example.mygame --version 1.0.0
 ```
 
-La tarjeta, con los datos dentro, se queda en `.local/`. No hagas nunca
-commit de datos de juego que no tengas derecho a distribuir.
+Los datos pueden anidar carpetas hasta 64 niveles por debajo de `content/`;
+una carpeta más profunda, aunque esté vacía, se rechaza antes de copiar nada
+(`edition_too_large`), como la rechazaría la consola
+([límites](../../runtime.md#bounds-and-their-reasons), en inglés). La
+tarjeta, con los datos dentro, se queda en `.local/`. No hagas nunca commit de
+datos de juego que no tengas derecho a distribuir.
 
 ## Sus partidas
 

@@ -168,7 +168,7 @@ private:
     QString m_clockFormat;
     int m_safeArea = 100;
     bool m_systemSounds = true;
-    int m_autoPowerOffHours = 1;
+    int m_autoPowerOffHours = 2;   // kAutoOffDefault (shellsettings.cpp)
     QString m_shapeMode;
     bool m_reduceMotion = false;
     bool m_gameSounds = true;

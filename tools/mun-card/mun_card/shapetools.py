@@ -310,7 +310,7 @@ def read_palette(data: bytes) -> Dict[str, Optional[str]]:
 
 TEMPLATE_README = """# MUN Shape package
 
-This folder becomes `content/mun-shape/` on the Game Card. `shape.json`
+This folder becomes `content/mun-shape/` in the game's package. `shape.json`
 describes how the console dresses itself while the card is in; every file it
 names lives here. The contract is `docs/shape.md` in MUN OS.
 

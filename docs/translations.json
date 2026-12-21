@@ -6,15 +6,15 @@
       "translation": "CONTRIBUTING.es.md",
       "source": "CONTRIBUTING.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "212c068c6096284db9e8acac24a18ae4c634b9aba853bd349bae0f7d0f7ebffd"
+      "reviewed": "2026-12-19",
+      "source_sha256": "46ad42ecae4b8e996c23832896af19283b5fcbf7df5ae76b593329e9b28393e4"
     },
     {
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "19c501258af098edbd04a4781bf205f8bd5dd3173d6ce28ccbfbd2cc350d2b47"
+      "reviewed": "2026-12-19",
+      "source_sha256": "0f141b511782531bfa45498eb9263c3aab939e6099ddbdfbf952c76c7ffa7b7c"
     },
     {
       "translation": "SECURITY.es.md",
@@ -56,14 +56,14 @@
       "source": "docs/guides/create-game-card.md",
       "language": "es",
       "reviewed": "2026-12-16",
-      "source_sha256": "aae9b535453f8b5b53bdf20fcc89ed8040ba0e384c1208b7c6b493a6d2238db1"
+      "source_sha256": "08c5252ada855d5593f36169b84fb01937a3b183c8ef52bcb42ed5ebaf1e67ae"
     },
     {
       "translation": "docs/es/guides/port-a-game.md",
       "source": "docs/guides/port-a-game.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "5195510657669dba4ea7d47b3870b92fc8a16ece2bab2ef118c51374f917fe0a"
+      "reviewed": "2026-12-20",
+      "source_sha256": "76e3dc48948f7317d84666e417e05e0cb02c3bb45e89a89a8e2cddcebd2a377a"
     },
     {
       "translation": "docs/es/guides/see-shape-in-action.md",
@@ -76,8 +76,8 @@
       "translation": "docs/es/guides/shape-your-game.md",
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "c51374cf9a7562d86ac0d4c1bb38297cf83117ead77b40f897dd3920cbfdb7c2"
+      "reviewed": "2026-12-17",
+      "source_sha256": "5d4cac59407ca0b2898fc87b4c6ce740ed5de6f8b840c0d987bba3956f207241"
     },
     {
       "translation": "examples/README.es.md",
@@ -104,8 +104,8 @@
       "translation": "docs/es/contributor-map.md",
       "source": "docs/contributor-map.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "765e13bf94464ef51c9b22e5b3c9bff80f45f2798eb543099be42603f0f3bc95"
+      "reviewed": "2026-12-19",
+      "source_sha256": "c2076813a50dea7c493eecf670e54ba52071f82a38820e72ec250c4dc012af5f"
     },
     {
       "translation": "examples/shape/reef-studio/README.es.md",

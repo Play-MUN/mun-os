@@ -56,6 +56,11 @@ class Reader(lib.LibraryHarness):
         saved = []
         self.manager.save(dict(SAVE, slot=self.disc.slot, insertion=self.disc.insertion, payload={"n": n}), saved.append)
         self.settle()
+        # The reply comes from the card service's writer thread: on a loaded
+        # host it can come after settle's fixed pumps. Wait for it, bounded.
+        deadline = time.monotonic() + 5
+        while not saved and time.monotonic() < deadline:
+            self.h.pump(0.1)
         self.assertEqual([reply["ok"] for reply in saved], [True], saved)
 
     def disc_save(self):
@@ -142,6 +147,7 @@ class SetAsideTests(Reader):
         self.manager.release({"serial": "NPT-disc"}, card.append)
         self.assertEqual([(reply["error"]["code"], "no la retires" in reply["error"]["message"]) for reply in card],
                          [("card_busy", True)])
+        self.assertEqual([(reply["error"]["cause"], reply["error"]["pending"]) for reply in card], [("close_failed", False)])
         self.h.mounter.refuse_read_only = False
         self.ask()
         game = self.held()
@@ -151,6 +157,7 @@ class SetAsideTests(Reader):
         self.manager.release({"serial": game.serial}, package.append)
         self.assertEqual([(reply["error"]["code"], "retire" in reply["error"]["message"]) for reply in package],
                          [("game_busy", False)])
+        self.assertEqual([(reply["error"]["cause"], reply["error"]["pending"]) for reply in package], [("close_failed", False)])
         self.assertTrue(game.holds)
 
     def test_an_unmount_that_fails_refuses_the_choice_and_keeps_the_card(self):
@@ -361,6 +368,7 @@ class FailedChoiceTests(Choosing):
         self.choose()
         self.timers.pop()()
         self.assertEqual([reply["error"]["code"] for reply in self.chosen], ["card_busy"])
+        self.assertNotIn("cause", self.chosen[0]["error"], "a choice refused is no release the player asked for")
         self.assertFalse(self.disc.releasing, "nothing is pending for a choice already refused")
         self.reading_ends()
         self.assertNotIn(("umount", self.disc.slot), self.h.mounter.log)
@@ -407,6 +415,8 @@ class FailedChoiceTests(Choosing):
         self.manager.release({"serial": "NPT-disc", "insertion": self.insertion}, ejected.append)
         self.timers.pop()()
         self.assertEqual([reply["error"]["code"] for reply in self.chosen + ejected], ["card_busy", "card_busy"])
+        self.assertEqual((ejected[0]["error"]["cause"], ejected[0]["error"]["pending"]), ("reading", True))
+        self.assertNotIn("cause", self.chosen[0]["error"])
         self.assertTrue(self.disc.releasing, "the player's release stays pending")
         self.reading_ends()
         self.assertEqual((self.disc.state, self.disc.mount), ("released", None))

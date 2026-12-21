@@ -43,7 +43,7 @@ import preflight
 from front_display import FrontDisplay
 from system_button import SystemButton
 from save_gate import SaveGate, SAVE_CLIENTS_MAX as SAVE_CLIENTS_MAX
-from save_units import card_naming, directory_saves_spec
+from save_units import card_naming, directory_saves_spec, launch_naming
 
 PROTOCOL = 1
 SOCKET_PATH = Path(os.environ.get("MUN_LAUNCHD_SOCKET", "/run/mun/launchd.sock"))
@@ -369,13 +369,27 @@ class SessionManager:
         info = card.get("info") or {}
         entry = request.get("entry") or ""
         try:
+            naming = launch_naming(info)
+        except ValueError as exc:
+            return {"accepted": False, "error": {"code": "not_runnable", "message": "La tarjeta no dice en qué formato guarda sus partidas", "detail": str(exc)}}
+        try:
             saves = directory_saves_spec(info)
         except ValueError as exc:
             return {"accepted": False, "error": {"code": "not_runnable", "message": "La declaración de partidas de la tarjeta no es válida", "detail": str(exc)}}
+        # Where this game's saves are kept (docs/library.md): on the console
+        # for a game of the library, on its card otherwise. What the player
+        # is told names that place.
+        where = "console" if card.get("library") else "card"
         refused = self.preflight() if self.preflight is not None else None
         if refused is not None:
             # Nothing was prepared and the shell was never stopped.
             log(f"launch of {info.get('id')} refused: {refused['code']}" + (f" ({refused['detail']})" if refused.get("detail") else ""))
+            # Kept as an attempt, never as a session: the next launcher would
+            # close a session that has no last stage as one cut short, and
+            # tell the player a game was interrupted that never started.
+            self.record.refused({"card_id": info.get("id"), "title": info.get("title"), "version": info.get("version"),
+                                 "profile": info.get("profile"), "where": where, "edition": _edition_of(card)},
+                                refused["code"], refused.get("detail"))
             return {"accepted": False, "error": refused}
         # Retry only completed sessions, once per new launch request. Never
         # stage more data on a mount we could not reclaim.
@@ -390,11 +404,7 @@ class SessionManager:
                         # read it (_learn_edition: it may come after the launch).
                         "edition": _edition_of(card),
                         "profile": info.get("profile"), "started_at": self.clock(), "saves": saves,
-                        "naming": card_naming(info),
-                        # Where this game's saves are kept (docs/library.md): on
-                        # the console for a game of the library, on its card
-                        # otherwise. What the player is told names that place.
-                        "where": "console" if card.get("library") else "card", "entry": entry,
+                        "naming": naming, "where": where, "entry": entry,
                         "front_display": info.get("front_display")}
         try:
             dest = self.runner.prepare_dir(sid)
@@ -413,6 +423,8 @@ class SessionManager:
         if self.button is not None:
             self.button.watch()
         if self.front is not None:
+            # Played from now until the session's end, whatever the game may draw: panel care waits meanwhile.
+            self.front.game(sid, active=True)
             self.front.loading(sid, until_picture=_sees_first_image(self.session.get("profile")))
         log(f"session {sid}: launch accepted for {info.get('id')} {info.get('version')} on {card['slot']} ({card['serial']})"
             + (f", menu option {entry}" if entry else "") + "; staging")
@@ -690,6 +702,10 @@ class SessionManager:
         """
         self.session = dict(session, id=sid)
         self.record.stage(sid, "adopted")
+        if self.front is not None:
+            # Said again: a display service that missed the first word (it was down as the launch was accepted)
+            # learns it here. If the adoption fails, reconcile_sessions says the game is over.
+            self.front.game(sid, active=True)
         self.session["saving"] = False
         self.session["unit_started"] = True
         # A record of this format always names an edition, known or not
@@ -902,6 +918,7 @@ class SessionManager:
         if self.session is None:
             return
         elapsed = self.clock() - self.session.get("started_at", self.clock())
+        self.session["ended_as"] = reason   # the front display's farewell (_cleanup)
         log(f"session {self.session['id']}: result {reason} (code={code}, signal={signal}) after {elapsed:.2f}s"
             + (f": {detail}" if detail else ""))
         self.record.stage(self.session["id"], "result", reason=reason, code=code, signal=signal,
@@ -956,6 +973,7 @@ class SessionManager:
             self.unsettled = {self.session["id"]: self.asked}
         self.asked = None
         ended = self.session["id"] if self.session else None
+        ended_as = self.session.get("ended_as") if self.session else None
         if self.session:
             if self.remove_ended(self.session["id"], self.runner.remove_dir):
                 log(f"session {self.session['id']}: cleaned up, restoring shell")
@@ -974,10 +992,18 @@ class SessionManager:
             self.front.done(ended)
             if endpoint:
                 self.front.close_session(ended)
+            self.front.game(ended, active=False)
+            self.front.farewell(ended, ended_as)    # whatever the result, said by it; not at a shutdown
         self._set_state("idle")
         self.shell.start()
         if ended:
             self.record.stage(ended, "shell_restored")
+
+    def game_over(self, sid: str) -> None:
+        """Session `sid`, found ended at the launcher's start, is over for the front display too: a display
+        service that still takes its game as played lets panel care sweep again (front_display.py)."""
+        if self.front is not None:
+            self.front.game(sid, active=False)
 
     def remove_ended(self, sid: str, remove_dir: Callable[[str], None]) -> bool:
         """Release a finished session after its final save has been accounted for."""
@@ -1876,12 +1902,14 @@ def reconcile_sessions(runner: "Runner", manager: SessionManager, root: Path,
                     manager.sync.close()
                 manager.session, manager.sync, manager.reader_lost_at, manager.state = None, None, None, "idle"
         runner.stop_unit(sid)
+        manager.game_over(sid)
         if (root / sid).is_dir() and (manager.results.current() or {}).get("session") != sid:
             record_interrupted(manager.results, sid, root / sid, status, notices.pop(sid, None))
         manager.remove_ended(sid, runner.remove_dir)
         runner.forget_unit(sid)
     for leftover in sorted(root.iterdir()):
         if leftover.is_dir() and leftover.name != adopted and leftover.name not in manager.pending_dirs:
+            manager.game_over(leftover.name)
             # A completed session can also leave a directory after an I/O
             # error. Preserve the result, including its save confirmation.
             if (manager.results.current() or {}).get("session") != leftover.name:
@@ -1910,6 +1938,10 @@ def close_lost_launches(record: LaunchRecord, manager: SessionManager) -> None:
         same_boot = bool(record.boot) and last.get("boot") == record.boot
         log(f"session {sid}: its launch stopped at stage {last['stage']} "
             + ("when the launcher restarted" if same_boot else "when the console restarted"))
+        if same_boot:
+            # Also a session whose files were already gone (a launcher stopped in its cleanup, before it told the
+            # front display): reconcile_sessions did not see it. A console restart left no display service to tell.
+            manager.game_over(sid)
         if same_boot or manager.results.current() is not None:
             continue
         game = accepted.get(sid, {})

@@ -1,5 +1,7 @@
 """State-machine tests for mun-cardd with injected platform pieces (no udev, no root)."""
 
+import hashlib
+import shutil
 import sys
 from unittest.mock import Mock, patch
 import os
@@ -125,6 +127,107 @@ class Harness:
 
     def states(self):
         return [(e["card"]["slot"], e["card"]["state"], e["card"]["active"]) for e in self.events if e["type"] == "card"]
+
+
+class NoProcessMounter(FakeMounter):
+    """A mount that cannot start its process while `lacking` holds the device, as the
+    service's task limit makes it (Mounter._run raises Unstarted); `broken` mounts run and fail."""
+
+    def __init__(self):
+        super().__init__()
+        self.lacking, self.broken, self.attempts = set(), set(), []
+
+    def mount(self, card, path):
+        self.attempts.append(card.device)
+        if card.device in self.lacking:
+            raise cardd.Unstarted("mount_failed", "No se pudo montar la tarjeta en solo lectura",
+                                  "mount no pudo empezar: [Errno 11] Resource temporarily unavailable")
+        if card.device in self.broken:
+            raise CardError("mount_failed", "No se pudo montar la tarjeta en solo lectura", "wrong fs type")
+        return super().mount(card, path)
+
+
+class RefusedForWantOfAProcessTests(unittest.TestCase):
+    """A card refused only because its mount could not start a process is read again at a rescan,
+    silently until a mount starts, and never keeps another card waiting: it never mounted."""
+
+    def setUp(self):
+        self.mounter = NoProcessMounter()
+        self.h = Harness(self.mounter)
+        self.lines = []
+        patcher = patch.object(cardd, "log", self.lines.append)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def insert(self, device, serial, reads=False):
+        # `reads`: the card is mounted and its validation worker schedules its result.
+        self.h.manager.device_added(device, serial, f"/dev/{device}")
+        self.h.pump(5 if reads else 0.05)
+        return self.h.manager.cards[device]
+
+    def refusals(self):
+        return [line for line in self.lines if "refused" in line]
+
+    def test_a_card_refused_for_want_of_a_process_is_read_once_processes_are_free(self):
+        self.mounter.lacking.add("vdc")
+        card = self.insert("vdc", "NPT-a")
+        self.assertEqual((card.state, card.error["code"], card.retry), ("invalid", "mount_failed", True))
+        told, logged = len(self.h.events), len(self.refusals())
+        for _ in range(3):                                    # rescans while processes still lack
+            self.h.manager.retry_refused(); self.h.pump(0.05)
+        self.assertEqual(self.mounter.attempts, ["vdc"] * 4)
+        self.assertEqual((len(self.h.events), len(self.refusals())), (told, logged), "no flicker, no repeated line")
+        self.mounter.lacking.clear()
+        self.h.manager.retry_refused(); self.h.pump()
+        self.assertEqual((card.state, card.active, card.retry, card.error), ("valid", True, False, None))
+        self.assertEqual(self.h.states()[-2:], [(card.slot, "reading", True), (card.slot, "valid", True)])
+
+    def test_a_promoted_waiting_card_refused_for_want_of_a_process_is_read_again(self):
+        first = self.insert("vdc", "NPT-a", reads=True)
+        self.mounter.lacking.add("vdd")
+        second = self.insert("vdd", "NPT-b")
+        self.assertEqual(second.state, "waiting")
+        self.h.manager.device_removed("vdc"); self.h.pump(0.05)   # the second is promoted, and cannot mount
+        self.assertEqual((second.state, second.retry), ("invalid", True))
+        self.mounter.lacking.clear()
+        self.h.manager.retry_refused(); self.h.pump()
+        self.assertEqual(second.state, "valid")
+        self.assertNotIn("vdc", self.h.manager.cards, first.slot)
+
+    def test_a_mount_that_ran_and_failed_or_an_invalid_card_is_not_tried_again(self):
+        self.mounter.broken.add("vdc")
+        broken = self.insert("vdc", "NPT-a")
+        self.assertEqual((broken.state, broken.retry), ("invalid", False))
+        self.h.manager.retry_refused(); self.h.pump(0.05)
+        self.assertEqual(self.mounter.attempts, ["vdc"])
+        self.h.manager.device_removed("vdc"); self.h.pump(0.05)
+        invalid = Harness(NoProcessMounter(), validator=lambda mount: (_ for _ in ()).throw(
+            CardError("manifest_syntax", "El manifiesto no es TOML válido")))
+        invalid.manager.device_added("vde", "NPT-c", "/dev/vde"); invalid.pump()
+        card = invalid.manager.cards["vde"]
+        self.assertEqual((card.state, card.retry), ("invalid", False))
+        invalid.manager.retry_refused(); invalid.pump(0.05)
+        self.assertEqual(invalid.mounter.attempts, ["vde"])
+
+    def test_a_new_card_goes_ahead_of_a_card_that_could_not_start_and_that_one_waits(self):
+        self.mounter.lacking.add("vdc")
+        refused = self.insert("vdc", "NPT-a")
+        newer = self.insert("vdd", "NPT-b", reads=True)       # processes free for the newer one
+        self.assertEqual((newer.state, newer.active), ("valid", True))
+        self.assertEqual((refused.state, refused.active, refused.retry), ("waiting", False, False))
+        self.assertEqual([c.slot for c in self.h.manager.cards.values() if c.active], [newer.slot], "one active card")
+        self.mounter.lacking.clear()
+        self.h.manager.retry_refused(); self.h.pump(0.05)     # the newer holds the console: nothing happens
+        self.assertEqual(refused.state, "waiting")
+        self.h.manager.device_removed("vdd"); self.h.pump()
+        self.assertEqual((refused.state, refused.active), ("valid", True))
+
+    def test_a_refused_card_taken_out_while_it_waits_for_a_process_is_simply_gone(self):
+        self.mounter.lacking.add("vdc")
+        self.insert("vdc", "NPT-a")
+        self.h.manager.device_removed("vdc"); self.h.pump(0.05)
+        self.h.manager.retry_refused(); self.h.pump(0.05)
+        self.assertEqual((self.h.manager.cards, self.mounter.attempts), ({}, ["vdc"]))
 
 
 class CardManagerTests(unittest.TestCase):
@@ -608,6 +711,50 @@ class StagingCopyTests(unittest.TestCase):
         with self.assertRaises(CardError) as ctx:
             cardd._copy_bounded(self.src / "game", self.dest, 1, lambda: 2)   # card generation moved on
         self.assertEqual(ctx.exception.code, "card_removed")
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
+
+
+class StageCopyIsWhole(unittest.TestCase):
+    """The executable's copy is published only whole: a write that takes part of a chunk is written again, one
+    that takes nothing fails, and a copy that is not the entry byte for byte is never published."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.src = self.tmp / "content"; self.src.mkdir()
+        self.dest = self.tmp / "session"; self.dest.mkdir()
+        # An AArch64 ELF header, then 3 MiB of bytes that differ: more than one chunk of the copy.
+        self.entry = (b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\0" * 8 + (2).to_bytes(2, "little")
+                      + (183).to_bytes(2, "little") + bytes(range(256)) * (3 * 4096))
+        (self.src / "game").write_bytes(self.entry)
+
+    def copy(self):
+        return cardd._copy_bounded(self.src / "game", self.dest, 1, lambda: 1)
+
+    def test_writes_that_take_part_of_a_chunk_still_give_the_whole_entry(self):
+        real = os.write
+        with patch.object(cardd.os, "write", lambda fd, data: real(fd, bytes(data[:4096]))):
+            reply = self.copy()
+        self.assertEqual((self.dest / "game").read_bytes(), self.entry)
+        self.assertEqual((reply["size"], reply["sha256"]), (len(self.entry), hashlib.sha256(self.entry).hexdigest()))
+
+    def test_a_write_that_takes_nothing_fails_and_publishes_nothing(self):
+        real, calls = os.write, []
+
+        def first_part_then_nothing(fd, data):
+            calls.append(len(data))
+            return real(fd, bytes(data[:4096])) if len(calls) == 1 else 0
+        with patch.object(cardd.os, "write", first_part_then_nothing):
+            with self.assertRaises(OSError):
+                self.copy()
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [], "no game and no game.part")
+
+    def test_a_copy_that_is_not_the_entry_is_not_published(self):
+        # A write that says it took everything and kept only part: what reading the copy back catches.
+        real = os.write
+        with patch.object(cardd.os, "write", lambda fd, data: (real(fd, bytes(data[:4096])), len(data))[1]):
+            with self.assertRaises(OSError):
+                self.copy()
         self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
 
 

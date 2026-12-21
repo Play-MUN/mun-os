@@ -70,7 +70,17 @@ signals:
     // A result of another session (an earlier one, or the game this shell
     // was started again after) is not this.
     void launchFailed(const QString &reason);
-    void releaseFinished(bool ok, const QString &code, const QString &message);
+    // A safe release, or a game of the library given back, answered.
+    // `cause` and `pending`, of a medium still in use, as the card service
+    // says them (services/mun-cardd/README.md): why, and whether the
+    // release goes on by itself; empty and false when it says neither.
+    // `insertion`: the insertion the answer is about, empty when it names
+    // none; `attempt`: the card service's number for that insertion's
+    // release, 0 when it names none. A release that goes on ends in the
+    // card's record (CardClient): `released`, or its `release_failed` for
+    // that attempt or a later one.
+    void releaseFinished(bool ok, const QString &code, const QString &message, const QString &cause, bool pending,
+                         const QString &insertion, int attempt);
     void selectFinished(bool ok, const QString &code, const QString &message);
 
 private:

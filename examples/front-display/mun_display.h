@@ -7,7 +7,8 @@
  * Every call is valid whether or not the console gave an endpoint: without
  * one, or when the endpoint is full or gone, a frame is dropped and the game
  * goes on. Nothing says whether a frame was seen. mun_display_open waits at
- * most 100 ms for the panel's answer; every other call returns at once. No
+ * most 100 ms for the panel's answer, a signal included; every other call
+ * returns at once. No
  * allocation, no signal (a gone endpoint gives no SIGPIPE). Not thread-safe:
  * one MunDisplay for each thread that uses it.
  */
@@ -29,7 +30,7 @@ typedef struct {
 typedef enum {
     MUN_DISPLAY_SENT = 0,     /* handed to the console (not a sign that it was seen) */
     MUN_DISPLAY_ABSENT = 1,   /* no endpoint: none given, or it went */
-    MUN_DISPLAY_BUSY = 2,     /* the endpoint is full: this frame is dropped, the next may go */
+    MUN_DISPLAY_BUSY = 2,     /* the endpoint is full, or memory short for a moment: this frame is dropped, the next may go */
     MUN_DISPLAY_INVALID = 3   /* a bad argument: nothing was sent */
 } MunDisplayResult;
 

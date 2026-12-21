@@ -381,13 +381,68 @@ Item {
         ejecting = true
         LaunchClient.release(CardClient.card.serial, CardClient.card.insertion)
     }
-    // Something the launcher refused, in the player's words; nothing else
-    // changes, so it can be tried again.
-    function explain(title, code, more) {
+    // Something the launcher refused, in the player's words (`text`, worded
+    // from its code); nothing else changes, so it can be tried again.
+    function explain(title, text, more) {
         sound("warning")
         const facts = more ? [more] : []
-        host.openModal({ title: title, text: I18n.launchError({ code: code }, fromLibrary), facts: facts,
+        host.openModal({ title: title, text: text, facts: facts,
                          actions: [{ label: I18n.t("Close", "Cerrar"), run: host.closeModal }], dismiss: host.closeModal })
+    }
+    // Eject safely (`ejected`), or a game given back, refused: the medium
+    // is still in use, and the player is told so before taking it out. A
+    // medium still in use (`card_busy`) is told why, and what to do, by
+    // its cause; for anything else an ejected medium is also said to be in
+    // use. `error` is the card service's or the launcher's.
+    function releaseRefused(ejected, error, ofPackage) {
+        explain(ejected ? I18n.t("The medium was not ejected", "El medio no se ha retirado")
+                        : I18n.t("The game is still open", "El juego sigue abierto"),
+                I18n.releaseError(error, ofPackage),
+                ejected && error.code !== "card_busy" ? I18n.t("It is still in use. Do not take it out yet.", "Sigue en uso. No lo saques todavía.") : "")
+    }
+    // A safe release the card service said goes on by itself (`pending`):
+    // the insertion and attempt it is for, whether a medium was ejected or
+    // a game given back, whether what holds the game is a game package,
+    // and the key of the dialog that asks to wait; null when none goes on.
+    property var releaseWait: null
+    // What became of that release, once the card's record says it: the
+    // same insertion `released`, or its `release_failed` for that attempt
+    // or a later one; a card taken out or replaced says nothing of it, and
+    // its dialog closes. Only the dialog that asks to wait is replaced,
+    // while it is open (`unseen`: about to be), and a failure also where
+    // no dialog is open: the player was told to wait for an end that will
+    // not come. True once settled.
+    function settleRelease(unseen) {
+        const wait = releaseWait
+        if (!wait)
+            return false
+        const card = CardClient.card
+        const shown = unseen || (!!host.modal && host.modal.releaseWait === wait.key)
+        if ((card.insertion || "") !== wait.insertion) {
+            releaseWait = null
+            if (shown && !unseen)
+                host.closeModal()
+            return true
+        }
+        if (card.state === "released") {
+            releaseWait = null
+            if (shown) {
+                sound("eject")
+                host.openModal({ title: I18n.t("You can remove the card", "Puedes retirar la tarjeta"),
+                                 text: I18n.t("The console is done with it.", "La consola ha terminado con ella."), facts: [],
+                                 actions: [{ label: I18n.t("Close", "Cerrar"), run: host.closeModal }], dismiss: host.closeModal })
+            }
+            return true
+        }
+        const failed = card.release_failed
+        if (failed && failed.attempt >= wait.attempt) {
+            releaseWait = null
+            releasedSerial = ""
+            if (shown || !host.modal)
+                releaseRefused(wait.ejected, failed.error, wait.ofPackage)
+            return true
+        }
+        return false
     }
     // B: back to the grid, on the cover the world was entered from. A game
     // of the library stops being the card the console holds.
@@ -525,6 +580,7 @@ Item {
     Connections {
         target: CardClient
         function onChanged() {
+            root.settleRelease(false)
             root.follow()
             root.returnToWorld()
             root.noteSession()
@@ -547,7 +603,7 @@ Item {
         // Play refused: said, with the reason; the world stays as it was,
         // Play in focus, to be pressed again.
         function onLaunchRejected(code, message) {
-            root.explain(I18n.t("The game could not start", "El juego no pudo arrancar"), code)
+            root.explain(I18n.t("The game could not start", "El juego no pudo arrancar"), I18n.launchError({ code: code }, root.fromLibrary))
         }
         // Accepted, then over with this shell still here: the game never
         // started, so it is not the last one played. (What it came to is
@@ -555,20 +611,39 @@ Item {
         function onLaunchFailed(reason) {
             root.notedSession = String(LaunchClient.lastResult.session || "")
         }
-        // Eject safely, or a game given back, refused: the medium is still
-        // in use, and the player is told so before taking it out.
-        function onReleaseFinished(ok, code, message) {
+        // Eject safely, or a game given back, answered (releaseRefused). An
+        // answer about an insertion that is no longer the card on screen
+        // (taken out, another put in before the answer came) says nothing
+        // of the card there now. One that says the release goes on by
+        // itself (`pending`) is a wait, not a refusal, settled by the
+        // card's record (settleRelease), which may have said how it ended
+        // before this answer came.
+        function onReleaseFinished(ok, code, message, cause, pending, insertion, attempt) {
             const ejected = root.ejecting
             root.ejecting = false
+            const waiting = !ok && pending === true && !!insertion
+            if (!ok && !waiting)
+                root.releasedSerial = ""
+            if (insertion && insertion !== (CardClient.card.insertion || ""))
+                return
+            root.releaseWait = null
             if (ok) {
                 if (ejected)
                     root.sound("eject")
                 return
             }
-            root.releasedSerial = ""
-            root.explain(ejected ? I18n.t("The medium was not ejected", "El medio no se ha retirado")
-                                 : I18n.t("The game is still open", "El juego sigue abierto"), code,
-                         ejected ? I18n.t("It is still in use. Do not take it out yet.", "Sigue en uso. No lo saques todavía.") : "")
+            const error = { code: code, cause: cause, pending: pending }
+            if (!waiting)
+                return root.releaseRefused(ejected, error, root.fromLibrary)
+            const key = insertion + "/" + attempt
+            root.releaseWait = { insertion: insertion, attempt: attempt, ejected: ejected, ofPackage: root.fromLibrary, key: key }
+            if (root.settleRelease(true))
+                return
+            root.sound("warning")
+            root.host.openModal({ title: ejected ? I18n.t("Ejecting…", "Retirando…") : I18n.t("The game is still open", "El juego sigue abierto"),
+                                  text: I18n.releaseError(error, root.fromLibrary), facts: [], releaseWait: key,
+                                  actions: [{ label: I18n.t("Close", "Cerrar"), run: root.host.closeModal }],
+                                  dismiss: root.host.closeModal })
         }
     }
     Connections {

@@ -20,7 +20,8 @@ LaunchClient::LaunchClient(QObject *parent) : QObject(parent)
         m_requestPending = false;
         if (m_releasePending) {
             m_releasePending = false;
-            emit releaseFinished(false, QStringLiteral("launcher_unavailable"), QStringLiteral("Se perdió la conexión con el lanzador"));
+            emit releaseFinished(false, QStringLiteral("launcher_unavailable"), QStringLiteral("Se perdió la conexión con el lanzador"),
+                                 QString(), false, QString(), 0);
         }
         if (m_selectPending) {
             m_selectPending = false;
@@ -180,7 +181,10 @@ void LaunchClient::handleMessage(const QJsonObject &message)
         m_releasePending = false;
         const bool ok = message.value("ok").toBool();
         const QJsonObject error = message.value("error").toObject();
-        emit releaseFinished(ok, error.value("code").toString(), ok ? QString() : error.value("message").toString());
+        // A field of another type than the protocol's reads as absent.
+        emit releaseFinished(ok, error.value("code").toString(), ok ? QString() : error.value("message").toString(),
+                             error.value("cause").toString(), error.value("pending").toBool(),
+                             message.value("insertion").toString(), message.value("attempt").toInt());
     } else if (type == QLatin1String("launch_result")) {
         m_requestPending = false;
         m_launchSession = message.value("accepted").toBool() ? message.value("session").toString() : QString();

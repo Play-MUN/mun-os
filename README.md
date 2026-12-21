@@ -135,9 +135,9 @@ the same console, slower.
 
 | Your computer | The console's processor | Checked |
 | --- | --- | --- |
-| macOS, Apple Silicon | Virtualized (HVF) | v0.1.0-dev.5 on a Mac (macOS 27) and in CI on macOS 15, headless and emulated |
-| Linux, x86_64 or ARM64 | Emulated; KVM on ARM64 not tried yet | v0.1.0-dev.5 in CI, headless |
-| Windows, x86_64 or ARM64 | Emulated | v0.1.0-dev.5 in CI (Windows Server 2025; Windows 11 ARM64), headless |
+| macOS, Apple Silicon | Virtualized (HVF) | v0.1.0-dev.6 on a Mac (macOS 27) and in CI on macOS 15, headless and emulated |
+| Linux, x86_64 or ARM64 | Emulated; KVM on ARM64 not tried yet | v0.1.0-dev.6 in CI, headless |
+| Windows, x86_64 or ARM64 | Emulated | v0.1.0-dev.6 in CI (Windows Server 2025; Windows 11 ARM64), headless |
 
 "In CI" is the Hosts workflow: download a preview, start the console, play
 its game, power off, in GitHub's virtual machines, without a window. It

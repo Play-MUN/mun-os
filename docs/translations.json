@@ -13,8 +13,8 @@
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-12-19",
-      "source_sha256": "0f141b511782531bfa45498eb9263c3aab939e6099ddbdfbf952c76c7ffa7b7c"
+      "reviewed": "2026-12-21",
+      "source_sha256": "83949585f23b3eba0e856491250c24a4eec806dc4930b9a5132141e5cd2448e1"
     },
     {
       "translation": "SECURITY.es.md",
@@ -34,8 +34,8 @@
       "translation": "docs/es/compatibility.md",
       "source": "docs/compatibility.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "127992ca22d81e06e1a8a106a3f669b35b0870d342085d33e8bfa99196803d98"
+      "reviewed": "2026-12-21",
+      "source_sha256": "ae57e6accfd39dcc5f014590ec19f7650e54a4f7d5d27c3a48e622f920ec594b"
     },
     {
       "translation": "docs/es/getting-started.md",

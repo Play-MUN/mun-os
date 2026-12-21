@@ -134,7 +134,7 @@ de otro juego no lleva el de MUN Collect.
 Lo que muestra una consola es el paquete reproducido por el reproductor de
 MUN Shell: imágenes renderizadas de antemano, movidas en pasos fijos al
 ritmo de la escena (20 por segundo), dibujadas con el aspecto de píxel de
-640 × 360 ampliado, detrás de Home, y respondiendo a los eventos de la
+640 × 360 ampliado, en el mundo del juego, y respondiendo a los eventos de la
 consola (Jugar en foco, Jugar pulsado, una tarjeta que llega, la vuelta de
 un juego, la tarjeta retirada). Las capturas y grabaciones de eso, de una
 consola o de MUN Shell construido desde este código, son lo que demuestra

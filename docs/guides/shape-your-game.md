@@ -2,13 +2,11 @@
 
 **English** · [Español](../es/guides/shape-your-game.md)
 
-While your card is in the console, MUN can take your game's identity:
-its colours on the menu, glass or paper under the words, the card object
-showing your art, a world moving behind Home, a transition that brings it
-in and takes it away, and your game's sounds on the menus. This is MUN
-Shape v1. It is optional and offline, it is a folder on your card, and the
-console draws it with its own code: you write no software for it and
-nothing in your game changes.
+Choose your game in **Games** to enter its world. MUN Shape lets you
+design the backdrop, transitions and sounds for that screen. The package
+can also define colours, materials and a card object for interfaces that
+use them. MUN Shape v1 is optional and works offline. The console reads a
+folder of data on the card and draws the scene itself.
 
 This guide goes from an empty folder to a card you play and eject, with the
 sample packages in [`examples/shape`](../../examples/shape/README.md):
@@ -53,7 +51,7 @@ build refuses a checkout with files Git does not know.
 .local/mypkg/
   shape.json            the package: JSON, format "mun-shape/1"
   card/window.png       the card object's screen
-  world/backdrop.png    the world behind Home: backdrop, layers, sprites, light
+  world/backdrop.png    the world of the game: backdrop, layers, sprites, light
   world/…
   sfx/move.wav          the menus' sounds, and the insertion cue
   sfx/enter.wav
@@ -67,7 +65,7 @@ build refuses a checkout with files Git does not know.
 | --- | --- | --- |
 | `palette` | six colours: `light`, `mid`, `deep`, `plate`, `text`, `accent` (the focus) | none |
 | `card` | the card object: its window image (or your cover), `card` or `organic` outline, its light | `window` |
-| `world` | behind Home: a backdrop (image or gradient), up to 3 layers, 2 sprite emitters (128 sprites) and 2 light textures, at 10 or 20 frames per second | images |
+| `world` | the game world, with a backdrop (image or gradient), up to 3 layers, 2 sprite emitters (128 sprites) and 2 light textures, at 10 or 20 frames per second | images |
 | `surfaces` | the material of the menu's entries and your game's panel: `solid`, `glass` or `paper` | none |
 | `transition` | how the identity comes in and leaves: `tide`, `sweep` or `fade`, 0.8–4 s | none |
 | `sounds` | `move`, `enter`, `back` on the menus, and the optional `insert` cue | WAV |
@@ -132,14 +130,15 @@ yet.
 ./mun dev shape .local/mypkg --watch --window
 ```
 
-A laboratory console starts in a window (the guest `shape`, made the first
-time from your latest image) with a disposable card: MUN Collect dressed in
-your package. You see it as a player will: the transition, the world, the
-menus' sounds, the panel. Edit a file and save: once the folder is still for
-a second, the preview checks it, waits until no game is being played and
-the console's menu is back, takes the card out by the console's safe removal
-and inserts a new one with your change. Each change is a new insertion, so you see your arrival
-transition and hear your cue every time.
+The first run creates a guest named `shape` from your latest image.
+The preview inserts a temporary copy of MUN Collect dressed in your
+package. Complete the welcome screens if prompted. Open **Games** and
+choose **Shape preview** to see the transition and the world behind its options.
+
+Save a change and leave the folder untouched for a second. The preview
+checks the package, waits for the console menu, safely ejects the old
+card and inserts a new one. Open the game in **Games** again to see
+the change.
 
 - The console must show MUN Shape (`./mun dev list` shows
   `shape mun-shape/1` for its build and guest). A guest made earlier from
@@ -189,17 +188,14 @@ Then check the card itself, as the console will find it:
 ./mun dev vm play card-attach mygame        # once Home is on screen, from another terminal
 ```
 
-`./mun play --card mygame` puts the card in as the console starts: the
-console finds it there and is dressed at once, without the arrival and the
-cue. To see them, put the card in once Home is up, as above ([see MUN Shape
-in action](see-shape-in-action.md) walks through it).
+You can also start with the card in the slot using
+`./mun play --card mygame`. Both routes lead to the same steps. For the full walk,
+see [MUN Shape in action](see-shape-in-action.md).
 
-- **Insert.** The card is read, the card object takes your window, then
-  your transition brings the identity in from the object outwards and your
-  cue plays once. Navigate: your sounds on the menu, your panel, MUN's words.
-- **Play.** *Play* starts the game at once: the game's deep colour grows from
-  the card object while the console hands the screen over. No animation
-  makes it wait.
+- **Open the game.** Once the console reads the card, choose **My Game**
+  in **Games**. Opening its pre-screen brings in your world with the
+  package's transition.
+- **Play.** Choose *Play* to start the game immediately.
 - **Come back.** When the game ends the console returns with your identity
   already in place: a short fade, no transition from the object, no cue, even
   under the *Session ended* dialog.
@@ -214,20 +210,14 @@ in action](see-shape-in-action.md) walks through it).
 
 ## What you dress, and what stays MUN's
 
-Dressed while your card is the active one:
+In the default interface of v0.1.0-dev.6, the game's world appears
+over the sky when you open the game. The horizon, ground and arc stay
+in place. Your menu sounds play in that world. Dialogs use MUN's sounds.
+MUN controls the text, language, layout, settings and system dialogs.
 
-- Home's world behind the menu, and the card object;
-- the main menu's entries and your game's panel: plates in your material,
-  your text colour and focus;
-- the bands under the status line, the path and the hints;
-- the menus' sounds, and your insertion cue.
-
-MUN's always: Settings (its menu, panels, focus and sounds), every dialog and
-its sounds, the start-up and power-off, the hand-over's words, the layout,
-sizes and order, every word and its language, the indicator lights' colours
-(they sit on sockets of MUN's own over your bands). Settings and dialogs
-appear over your world under a fixed MUN scrim, so they read the same with
-every game.
+The earlier interface (`MUN_SHELL_DESIGN=orbital`) also uses the package's
+card object, plates and bands on Home. See [how each interface draws the
+game](../../services/mun-shell/README.md#the-stage).
 
 ## When a resource is missing or fails
 
@@ -265,11 +255,10 @@ one small defective package per case, to see them in the console.
   still.
 - **MUN Shape: Full, Colors only, Off.** Colors only keeps your palette
   and plates, without world, images or sounds; Off is MUN alone.
-- **Sounds.** *System sounds* off silences all of them, yours included;
-  *Game sounds on the menus* off keeps MUN's sounds on your menus and leaves
-  the cue out. The cue plays once per insertion, for a card inserted while
-  the console is on (in Settings or under a dialog it waits for Home), never
-  for a card found at start or after a game.
+- **Sounds.** Turn off *System sounds* to silence menu sounds. Turn off
+  *Game sounds on the menus* to use MUN's sounds instead of the game's.
+  The [earlier interface](../../services/mun-shell/README.md#the-stage)
+  can also play a cue once for a card inserted while the console is on.
 
 ## Compatibility and degradation
 

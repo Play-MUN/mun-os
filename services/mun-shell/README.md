@@ -639,8 +639,8 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
   - The world behind Home (`ShapeWorld`): the package's backdrop, layers,
     sprite emitters and light textures, in motion (docs/shape.md, "How the
     console draws a world").
-  - For a package with motion (format `mun-shape/1.1`, a draft in no
-    release), its scene in place of the world (`MotionScene`,
+  - For a package with motion (format `mun-shape/1.1`, an experimental draft
+    supported since v0.1.0-dev.5), its scene in place of the world (`MotionScene`,
     [docs/shape-motion.md](../../docs/shape-motion.md)): its planes,
     characters, particles and lights, the moments of activity, and its
     reactions to Play in focus, Play pressed, the card coming in, coming

@@ -1,17 +1,13 @@
 # MUN Shape
 
-MUN Shape (Shape for short) lets a game dress the console in its own
-identity while the card is in: a palette, the card object, a world behind the
-menus, the materials of the menu entries and the game's panel, a transition
-and the menu sounds. The card describes it with data; MUN™ draws every
-package with the same code, and nothing on the card runs.
+MUN Shape (Shape for short) gives a game its own visual identity and
+menu sounds. In v0.1.0-dev.6, open the game in **Games** to see its
+world. MUN™ draws the package from data, without running game code.
 
-**Status.** This document is the package contract of MUN Shape v1, format
-`mun-shape/1`, and its checker, `mun-card shape`. The card service copies a valid card's
-package, checked, to RAM for the shell, and the shell draws all of it: the
-palette and materials of the eligible surfaces, the card object, the world
-behind Home with its motion, the transitions that bring the identity in and
-take it away, the menu sounds and the insertion cue. How the console draws
+**Status.** This document describes MUN Shape v1 (`mun-shape/1`) and
+its checker, `mun-card shape`. The card service checks the package and
+copies it to RAM for the shell. The interface determines which surfaces
+display the package's colours, materials and artwork. How the console draws
 each part is under [How the console draws a world](#how-the-console-draws-a-world)
 and [How the console uses a package](#how-the-console-uses-a-package); what
 it was measured to cost, in a virtual machine, is under
@@ -558,7 +554,10 @@ The algorithm, exact so that the console and the checker agree:
   ones after each game included: the insertion stays skipped until the card
   is put in again, which is another insertion, or the console restarts. The
   shell ending for another reason while it reads has the same effect.
-- Dressed:
+- On the [stage](../services/mun-shell/README.md#the-stage), the default
+  since v0.1.0-dev.6, the shell brings in the game's world when the player
+  opens its pre-screen. The horizon, ground and arc stay in place.
+- The earlier Home designs (`orbital` and `previous`) dress these elements:
   - the world behind Home;
   - the main arc's entries, the game's panel and the bands of the status
     line, the path and the hints: plates in their material at their

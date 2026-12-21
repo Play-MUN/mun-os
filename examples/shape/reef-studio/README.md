@@ -123,7 +123,7 @@ does not carry MUN Collect's.
 
 What a console shows is the package played by MUN Shell's player: images
 rendered in advance, moved in fixed steps of the scene's rate (20 a second),
-drawn at the pixel look's 640 × 360 and enlarged, behind Home, answering the
+drawn at the pixel look's 640 × 360 and enlarged in the game world, answering the
 console's events (Play in focus, Play pressed, a card coming in, coming back
 after a game, released). Captures and recordings of that, from a console
 or from MUN Shell built from this source, are what show it working; say

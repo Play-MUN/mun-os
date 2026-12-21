@@ -77,7 +77,7 @@
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
       "reviewed": "2026-12-21",
-      "source_sha256": "c173e2b1e9b3ba55f9f4f0d7c801c380e5231882ef48fc98114f99abefafa641"
+      "source_sha256": "ed80725c6bd2d82b4606b1c475eb6ec215a247637ea36d60fb35f3d4e280d289"
     },
     {
       "translation": "examples/README.es.md",
@@ -98,7 +98,7 @@
       "source": "examples/shape/README.md",
       "language": "es",
       "reviewed": "2026-12-21",
-      "source_sha256": "4b94d2632fc58c5988e7137b36ebf4d189e0e503362e010bc5385313f09e6cb7"
+      "source_sha256": "831758397fdef7af0ff9037ebf4197ca5691bfc6e3bb0d23b8c6ebff0042a35d"
     },
     {
       "translation": "docs/es/contributor-map.md",
@@ -112,14 +112,14 @@
       "source": "examples/shape/reef-studio/README.md",
       "language": "es",
       "reviewed": "2026-12-21",
-      "source_sha256": "92451e733c6cbbbc7d5fd64572d3b7da29382d9ece71456edc40cfdbff854bf2"
+      "source_sha256": "680b1a5e12e68edd939d3d3116ecfeba9254f7e3ab401ac4d0ea01def9871b4e"
     },
     {
       "translation": "docs/es/mun-dev.md",
       "source": "docs/mun-dev.md",
       "language": "es",
       "reviewed": "2026-12-21",
-      "source_sha256": "7e589e1a3d290d9832e48b5122d4916aa96278cd82265044e9a4e8a02e78ac04"
+      "source_sha256": "4c811f9fd42fa238b02f2485bea68806e8d6840e67c1a81235d5afcb09fea3f8"
     }
   ]
 }

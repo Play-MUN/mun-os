@@ -137,8 +137,11 @@ git archive <commit> | tar -x -C "$fresh"
 
 The console starts, plays MUN Collect, gives the card back and powers off.
 The second run, in a guest of its own with the card dressed in Reef (the
-bundle is installed already), also requires the shell to say it plays the
-card's motion, not the package's v1 look.
+bundle is installed already), first goes as a player would through the
+welcome, each question answered with the choice it shows selected, to
+Games and the card's world, where the shell shows a game's motion; there
+it requires the shell to say it plays the card's motion, not the
+package's v1 look.
 The copy installs the image and the cards in its own `.local/`; remove
 `"$fresh"` afterwards. Installing never replaces a card that exists, so in
 a copy that already had one the check would play that card: it says so

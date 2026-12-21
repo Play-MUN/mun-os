@@ -146,9 +146,9 @@ más lenta.
 
 | Tu ordenador | El procesador de la consola | Comprobado |
 | --- | --- | --- |
-| macOS, Apple Silicon | Virtualizado (HVF) | v0.1.0-dev.5 en un Mac (macOS 27) y en CI en macOS 15, sin ventana y emulado |
-| Linux, x86_64 o ARM64 | Emulado; KVM en ARM64 todavía sin probar | v0.1.0-dev.5 en CI, sin ventana |
-| Windows, x86_64 o ARM64 | Emulado | v0.1.0-dev.5 en CI (Windows Server 2025; Windows 11 ARM64), sin ventana |
+| macOS, Apple Silicon | Virtualizado (HVF) | v0.1.0-dev.6 en un Mac (macOS 27) y en CI en macOS 15, sin ventana y emulado |
+| Linux, x86_64 o ARM64 | Emulado; KVM en ARM64 todavía sin probar | v0.1.0-dev.6 en CI, sin ventana |
+| Windows, x86_64 o ARM64 | Emulado | v0.1.0-dev.6 en CI (Windows Server 2025; Windows 11 ARM64), sin ventana |
 
 «En CI» es el flujo Hosts: descargar una versión preliminar, arrancar la
 consola, jugar su juego y apagar, en las máquinas virtuales de GitHub, sin

@@ -30,9 +30,9 @@ partes.
 
 ## Interfaz experimental
 
-En esta rama, la shell arranca con la interfaz de
+Desde la v0.1.0-dev.6, la shell arranca con la interfaz de
 `services/mun-shell/qml/stage/`. `MUN_SHELL_DESIGN=orbital` recupera la
-interfaz anterior. La versión publicada dev.5 no incluye esta interfaz. En
+interfaz anterior, la de la v0.1.0-dev.5 y anteriores. En
 el entorno de compilación de la shell, `make shell-check` ejecuta el caso
 `stage` con el binario real y servicios simulados. Para comprobar el
 recorrido completo, usa un invitado con los servicios reales.

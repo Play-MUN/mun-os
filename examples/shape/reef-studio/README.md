@@ -7,8 +7,8 @@
 which are in development; names, limits and budgets may still change.
 Consoles that only read `mun-shape/1`, the previews up to v0.1.0-dev.4
 among them, show its v1 look: the still poster, the palette, the sounds and
-the window; only v0.1.0-dev.5 or a console built from this source plays the
-motion
+the window; only v0.1.0-dev.5 and later, or a console built from this source, play
+the motion
 ([trying it](../../../docs/shape-motion.md#trying-it)).
 
 Reef — MUN Shape example, the reef for short, is a sea scene built in code
@@ -123,7 +123,7 @@ does not carry MUN Collect's.
 
 What a console shows is the package played by MUN Shell's player: images
 rendered in advance, moved in fixed steps of the scene's rate (20 a second),
-drawn at the pixel look's 640 × 360 and enlarged, behind Home, answering the
+drawn at the pixel look's 640 × 360 and enlarged in the game world, answering the
 console's events (Play in focus, Play pressed, a card coming in, coming back
 after a game, released). Captures and recordings of that, from a console
 or from MUN Shell built from this source, are what show it working; say

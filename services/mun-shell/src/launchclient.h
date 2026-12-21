@@ -35,6 +35,9 @@ public:
     Q_INVOKABLE void launch(const QString &slot, const QString &serial, const QString &version,
                             const QString &entry = QString());
     Q_INVOKABLE void acknowledge();
+    // The console's language ("en", "es"), sent with every launch for the game to read
+    // (docs/runtime.md, Environment); set from the shell's settings and kept current (main.cpp).
+    void setLanguage(const QString &language) { m_language = language; }
     // Safe removal (docs/saves.md): the launcher refuses while a session uses the
     // card, otherwise the card service flushes and unmounts; the card then
     // shows as released and may be pulled. `insertion` is the insertion on
@@ -102,4 +105,5 @@ private:
     QVariantMap m_session;
     QVariantMap m_lastResult;
     QString m_lastError;
+    QString m_language;
 };

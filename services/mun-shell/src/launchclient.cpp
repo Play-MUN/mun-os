@@ -78,6 +78,8 @@ void LaunchClient::launch(const QString &slot, const QString &serial, const QStr
     QJsonObject request{{"type", "launch"}, {"slot", slot}, {"serial", serial}, {"version", version}};
     if (!entry.isEmpty())
         request.insert(QStringLiteral("entry"), entry);
+    if (!m_language.isEmpty())
+        request.insert(QStringLiteral("language"), m_language);
     send(request);
 }
 

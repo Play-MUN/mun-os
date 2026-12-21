@@ -10,8 +10,8 @@ you put it determines where progress is saved.
 | File in `MUN/` on a microSD | On the console, even after you remove the microSD |
 | Whole card | On that card |
 
-The library is experimental on this branch. The published dev.5 release
-does not include it. An image with the library disabled follows the
+The library is experimental. v0.1.0-dev.6 is the first preview that
+includes it; v0.1.0-dev.5 and earlier do not. An image with the library disabled follows the
 [card](game-cards.md), [save](saves.md) and [runtime](runtime.md)
 contracts.
 
@@ -122,7 +122,7 @@ and drops it from the list when it disappears.
 ## Choosing a game
 
 **Games** replaces **Card** when the library is enabled. The stage, the
-interface this branch starts ([contributor map](contributor-map.md#experimental-interface)),
+interface the shell starts ([contributor map](contributor-map.md#experimental-interface)),
 shows a grid of covers in Games; the interface before it
 (`MUN_SHELL_DESIGN=orbital`) lists the available editions. Use **All**, **Console** or **Removable**
 to choose where to look. When the same edition is in both places, **All**

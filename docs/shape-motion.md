@@ -2,7 +2,7 @@
 
 **Status: experimental draft, in development.** This page describes the
 motion blocks of format `mun-shape/1.1` as the package checker reads them
-today. v0.1.0-dev.5 and consoles built from this source play them; the
+today. v0.1.0-dev.5 and later, and consoles built from this source, play them; the
 previews up to v0.1.0-dev.4 do not. Names, defaults, limits and budgets are provisional
 until the console's player is measured; any of them may change in a later
 version, which the draft's revision tells apart (below). [MUN Shape](shape.md)
@@ -351,7 +351,7 @@ other:
 ```
 
 Only a console whose shell has the player draws the motion: v0.1.0-dev.5
-([getting started](getting-started.md#3-the-image)), or an image built
+and later ([getting started](getting-started.md#3-the-image)), or an image built
 from this source (`./mun dev build`,
 [build the image yourself](getting-started.md#build-the-image-yourself)).
 The previews up to v0.1.0-dev.4 read `mun-shape/1` and show such a
@@ -359,13 +359,15 @@ package's v1 look: its still poster, palette, sounds and window. A release
 or a bundle of a build with the player (`./mun dev bundle`) carries MUN
 Collect dressed in the reef, the card `collect-reef`, beside `collect-sea`
 (the `sea` sample, v1): `./mun play --card collect-reef` plays it without
-the card tools. In a guest of such an image,
-`./mun dev shape examples/shape/reef --window` shows the motion behind Home
+the card tools. To preview it from source, run
+`./mun dev shape examples/shape/reef --window`. In v0.1.0-dev.6,
+finish the welcome screens if needed, open **Games** and select the
+game called **Shape preview** to see its motion
 ([see MUN Shape in action](guides/see-shape-in-action.md)).
 
 While it is a draft:
 
-- v0.1.0-dev.5, and a build from this source, record, beside the MUN Shape its console reads
+- v0.1.0-dev.5 and later, and a build from this source, record, beside the MUN Shape its console reads
   (`"format": "mun-shape/1"`, what every tool reads), the revision of the
   motion draft its shell plays: `"minor": 1, "motion": {"draft": 1}` in
   `BUILD-INFO.json` (`./mun dev list`: `with motion (draft 1)`). The
@@ -378,14 +380,11 @@ While it is a draft:
   declares; whether the console draws the motion is not observed (the
   guest is not asked: `./mun dev vm shape shell-log` shows what its shell
   says of it).
-- The motion is drawn behind Home as Home is: its orbital design, on the
-  software renderer (as the virtual console draws it) or on a graphics API,
-  or its previous design (`MUN_SHELL_DESIGN=previous`, the reference the
-  shell's checks compare with). Fixed positions in a package assume where Home's
-  card object is; the `disc` anchor, and points measured from it
-  (`origin`), follow it wherever it is. In the reef, the light, the dive
-  into the disc, the school's milling with Play in focus (below the card
-  object) and the portal opening there all do.
+- In the default interface since v0.1.0-dev.6 the motion plays in the
+  game's world. Its `disc` anchor is at (960, 470) on the 1920 × 1080
+  canvas, between the title and the row of options. In the earlier
+  Home designs (`orbital` and `previous`), the anchor follows the card
+  object. Points measured from the anchor (`origin`) move with it.
 
 ## Where it stands
 

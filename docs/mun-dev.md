@@ -111,19 +111,26 @@ says why each of these is there.
 
 ## What has been checked
 
-By us, on our one board, with a person at the display. A build's
-`BUILD-INFO.json` names its commit; the candidate here is the one this
-page's release is made from.
+We ran these checks on one Q6A with a person at the display. Each
+build's `BUILD-INFO.json` identifies its commit. The November checks
+refer to earlier builds. The 20 December results below cover the system
+in v0.1.0-dev.6.
 
 | What | State |
 | --- | --- |
-| Arrival of a card, navigation, playing MUN Collect and coming back, a save written to the physical card, safe and abrupt removal | Checked on 13 November 2026, with an earlier build of this preview installed whole on the eMMC |
+| Arrival of a card, navigation, playing MUN Collect and coming back, a save written to the physical card, safe and abrupt removal | Checked on 13 November 2026, with an earlier image installed on the eMMC |
 | Reef behind the menus (MUN Shape's motion), dimming after ten minutes, *Reduce motion* | Checked the same day: left running for 33.6 minutes with no restart of the shell or of the services, the display dimming after ten. Frame times were not recorded in that run and it says nothing about a frame rate: [where the motion stands](shape-motion.md#where-it-stands) has what was measured on this board, where the motion does not hold 60 frames a second |
-| Start-up: one change of picture after the firmware's, standby picture, sound from its first note | Checked on 14 November 2026 on three kinds of start (after unplugging, after a power cut, power button), with a television; with the candidate's shell and board files put over the earlier installation |
-| The candidate's image installed whole, and a walk on it | Checked on 16 November 2026: build `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) installed whole on the eMMC and read back; start-up (picture and sound), Reef on Home, a card put in and pulled while running, safe removal, playing MUN Collect and coming back, a save written to the card, power-off from the menu. A change of resolution and a save read back after a new insertion were not part of that walk |
+| Start-up: one change of picture after the firmware's, standby picture, sound from its first note | Checked on 14 November 2026 on three kinds of start (after unplugging, after a power cut, power button), with a television; with the November candidate's shell and board files on the earlier installation |
+| An earlier candidate's image installed whole, and a walk on it | Checked on 16 November 2026: build `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) installed whole on the eMMC and read back; start-up (picture and sound), Reef on Home, a card put in and pulled while running, safe removal, playing MUN Collect and coming back, a save written to the card, power-off from the menu. A change of resolution and a save read back after a new insertion were not part of that walk |
+| Installation on 20 December 2026 | We installed `20261220T125618Z-3be61b834089` on the NVMe SSD and verified it by reading it back. The build used the same source tree as `75ec2bd`. The only changes for v0.1.0-dev.6 after that commit were documentation and host tools. |
+| Start-up and power | The system reported four starts of about 17 s each with no failed service. Three followed a full power-off, once automatically after two hours without input and twice from the menu. |
+| Controller and network | The controller reconnected after every start. We also paired it again in Settings › Controllers. Ethernet and network time worked. |
+| Game and saves | On the first launch of a Godot 3.6.3 test game (`linux-arm64-gl-v0`), the launcher recorded the first picture after 1.75 s. The game restored its save after each power cycle and after *Reset settings*. Holding the system button during play closed the game. |
+| Front display | The display service logged 57 frames sent and 0 dropped in the test game. It also reported no drops during the console's own scenes. |
+| Outside the December tests | Starting without the front display, 20 launches in a row, holding the system button during loading, *Reset console*, both ends of the volume range and disconnecting the television while running. |
 | A start with no sound device | Pending on the board; the shell's own checks cover it |
 | Displays | A 1080p monitor, a 3440x1440 monitor (the shell at 1080p) and a television, all on HDMI |
-| Controllers | One pad, a GameSir Nova Lite over Bluetooth, drove the menus on this board with an earlier laboratory image, Bluetooth set up by hand. On this branch Settings › Controllers pairs them ([`services/mun-bluetooth`](../services/mun-bluetooth/README.md)): in December 2026 a DualShock 4-type pad, paired there on build `20261213T193241Z-a1478649703b` with this branch's Bluetooth files installed by hand, came back by itself about 14 s after a cold power-on and sent a report every 9 ms (median; 26 ms at most over 150 s). One pad of one kind, on one board |
+| Controllers | One pad, a GameSir Nova Lite over Bluetooth, drove the menus on this board with an earlier laboratory image, Bluetooth set up by hand. From v0.1.0-dev.6 on, Settings › Controllers pairs them ([`services/mun-bluetooth`](../services/mun-bluetooth/README.md)): in December 2026 a DualShock 4-type pad, paired there on build `20261213T193241Z-a1478649703b` with Bluetooth files installed by hand, came back by itself about 14 s after a cold power-on and sent a report every 9 ms (median; 26 ms at most over 150 s). One pad of one kind, on one board |
 
 ## Known limits
 
@@ -138,12 +145,15 @@ page's release is made from.
   (16 November 2026). The kernel reports PCIe completion timeouts on the
   network's link, and the link comes back at the next start. The cause
   remains undetermined. The console goes on: cards, games and saves work.
-- The board has no clock battery: without a time server its clock starts
-  from an old time at every boot.
+- Until it reaches a time server, the console's clock can be wrong: on 20
+  December 2026 our board started at a date in 2147 until the wired
+  network brought the time, which was then written to the board's clock.
+  Whether that clock keeps the time while the board is off has not been
+  checked.
 - Sound is HDMI only. The radio's driver and firmware are in the image, and
   Wi-Fi joins networks from Settings › Network, and Bluetooth
   controllers pair from Settings › Controllers; on this board each has been
   checked with one network and one pad, no more.
 - Power cuts have been survived, not studied: nothing here establishes
   what a card or the system disk holds after one.
-- Figures measured here say nothing about the console's board.
+- These measurements apply only to the Q6A and configurations tested here.

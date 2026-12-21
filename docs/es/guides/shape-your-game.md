@@ -2,13 +2,12 @@
 
 [English](../../guides/shape-your-game.md) · **Español**
 
-Mientras tu tarjeta está en la consola, MUN puede tomar la identidad de tu
-juego: sus colores en el menú, cristal o papel bajo las palabras, el objeto
-de la tarjeta con tu arte, un mundo que se mueve detrás de la pantalla
-principal, una transición que la trae y se la lleva, y los sonidos de tu
-juego en los menús. Esto es MUN Shape v1. Es opcional y funciona sin
-conexión, es una carpeta de tu tarjeta, y la consola lo dibuja con su propio
-código: no escribes software para ello y nada de tu juego cambia.
+Selecciona tu juego en **Juegos** para entrar en su mundo. MUN Shape
+permite diseñar el fondo, las transiciones y los sonidos de esa pantalla.
+El paquete también puede definir colores, materiales y un objeto de
+tarjeta para las interfaces que los usan. MUN Shape v1 es opcional y
+funciona sin conexión. La consola lee una carpeta de datos de la tarjeta
+y dibuja la escena con su propio código.
 
 Esta guía va de una carpeta vacía a una tarjeta que juegas y retiras, con los
 paquetes de ejemplo de [`examples/shape`](../../../examples/shape/README.es.md):
@@ -22,7 +21,7 @@ cambia en *Settings* › *Language and time* › *Language*
 
 ## Antes de empezar
 
-- Las herramientas y una imagen que muestre MUN Shape: la v0.1.0-dev.5, como
+- Las herramientas y una imagen que muestre MUN Shape: la v0.1.0-dev.6, como
   en [primeros pasos](../getting-started.md) (secciones 1 a 3), o una
   construida desde tu copia del repositorio como en
   [construir la imagen tú mismo](../getting-started.md#construir-la-imagen-tú-mismo)
@@ -59,7 +58,7 @@ repositorio con archivos que Git no conoce.
 .local/mypkg/
   shape.json            el paquete: JSON, formato "mun-shape/1"
   card/window.png       la pantalla del objeto de la tarjeta
-  world/backdrop.png    el mundo detrás de la pantalla principal: fondo, capas, sprites, luz
+  world/backdrop.png    el mundo del juego: fondo, capas, sprites, luz
   world/…
   sfx/move.wav          los sonidos de los menús, y el aviso de inserción
   sfx/enter.wav
@@ -73,7 +72,7 @@ repositorio con archivos que Git no conoce.
 | --- | --- | --- |
 | `palette` | seis colores: `light`, `mid`, `deep`, `plate`, `text`, `accent` (el foco) | ninguno |
 | `card` | el objeto de la tarjeta: la imagen de su ventana (o tu portada), el contorno `card` u `organic`, su luz | `window` |
-| `world` | detrás de la pantalla principal: un fondo (imagen o degradado), hasta 3 capas, 2 emisores de sprites (128 sprites) y 2 texturas de luz, a 10 o 20 fotogramas por segundo | imágenes |
+| `world` | el mundo del juego, con un fondo (imagen o degradado), hasta 3 capas, 2 emisores de sprites (128 sprites) y 2 texturas de luz, a 10 o 20 fotogramas por segundo | imágenes |
 | `surfaces` | el material de las entradas del menú y del panel de tu juego: `solid`, `glass` o `paper` | ninguno |
 | `transition` | cómo entra y se va la identidad: `tide`, `sweep` o `fade`, de 0,8 a 4 s | ninguno |
 | `sounds` | `move`, `enter` y `back` en los menús, y el aviso `insert`, opcional | WAV |
@@ -140,15 +139,16 @@ que señale y vuelve a comprobar; todavía no hace falta ninguna consola.
 ./mun dev shape .local/mypkg --watch --window
 ```
 
-Una consola del laboratorio arranca en una ventana (el invitado `shape`,
-creado la primera vez a partir de tu imagen más reciente) con una tarjeta
-desechable: MUN Collect vestido con tu paquete. Lo ves como lo verá un
-jugador: la transición, el mundo, los sonidos de los menús, el panel. Edita
-un archivo y guárdalo: cuando la carpeta lleva un segundo quieta, la vista
-previa la comprueba, espera a que no se esté jugando y a que vuelva el menú
-de la consola, saca la tarjeta con la retirada segura de la consola e inserta
-una nueva con tu cambio. Cada cambio es una inserción nueva, así que ves tu
-transición de llegada y oyes tu aviso cada vez.
+La primera vez se crea un invitado llamado `shape` con tu imagen más
+reciente. La vista previa inserta una copia temporal de MUN Collect
+vestida con tu paquete. Si aparece la bienvenida, complétala. Abre
+**Juegos** y elige **Shape preview** para ver la transición y el mundo detrás
+de sus opciones.
+
+Guarda un cambio y deja la carpeta sin tocar durante un segundo. La
+vista previa comprueba el paquete, espera a que vuelva el menú de la
+consola, retira la tarjeta anterior de forma segura e inserta otra.
+Vuelve a elegir el juego en **Juegos** para ver el cambio.
 
 - La consola tiene que mostrar MUN Shape (`./mun dev list` muestra
   `shape mun-shape/1` para su build y su invitado). Un invitado creado antes a
@@ -199,18 +199,14 @@ Después comprueba la propia tarjeta, como la encontrará la consola:
 ./mun dev vm play card-attach mygame        # cuando se vea la pantalla principal, desde otro terminal
 ```
 
-`./mun play --card mygame` mete la tarjeta al arrancar la consola: la consola
-la encuentra ahí y se viste enseguida, sin la llegada ni el aviso. Para
-verlos, mete la tarjeta cuando ya se vea la pantalla principal, como arriba
-([ver MUN Shape en acción](see-shape-in-action.md) lo recorre).
+También puedes arrancar con la tarjeta en la ranura mediante
+`./mun play --card mygame`. En ambos casos, sigue estos pasos. La guía
+[Ver MUN Shape en acción](see-shape-in-action.md) muestra el recorrido completo.
 
-- **Insertar.** La tarjeta se lee, el objeto de la tarjeta toma tu ventana,
-  después tu transición trae la identidad desde el objeto hacia fuera y tu
-  aviso suena una vez. Navega: tus sonidos en el menú, tu panel, las palabras
-  de MUN.
-- **Jugar.** *Jugar* arranca el juego enseguida: el color profundo del juego
-  crece desde el objeto de la tarjeta mientras la consola le cede la
-  pantalla. Ninguna animación lo hace esperar.
+- **Abrir el juego.** Cuando la consola lea la tarjeta, elige **My Game**
+  en **Juegos**. Al abrir su prepantalla aparece tu mundo con la transición
+  del paquete.
+- **Jugar.** Elige *Jugar* para iniciar el juego de inmediato.
 - **Volver.** Cuando el juego termina, la consola vuelve con tu identidad ya
   puesta: un fundido breve, sin transición desde el objeto ni aviso, incluso
   bajo el diálogo *Sesión terminada*.
@@ -226,22 +222,16 @@ verlos, mete la tarjeta cuando ya se vea la pantalla principal, como arriba
 
 ## Lo que vistes y lo que sigue siendo de MUN
 
-Se viste mientras tu tarjeta es la activa:
+En la interfaz predeterminada de la v0.1.0-dev.6, el mundo del juego
+aparece sobre el cielo al abrir el juego. El horizonte, el suelo y el arco
+siguen en su lugar. Tus sonidos de menú se oyen en ese mundo. Los diálogos
+usan los sonidos de MUN. MUN controla los textos, el idioma, la disposición
+de la pantalla, la configuración y los diálogos del sistema.
 
-- el mundo de la pantalla principal detrás del menú, y el objeto de la
-  tarjeta;
-- las entradas del menú principal y el panel de tu juego: placas de tu
-  material, tu color de texto y tu foco;
-- las bandas bajo la línea de estado, la ruta y las indicaciones;
-- los sonidos de los menús y tu aviso de inserción.
-
-Siempre de MUN: Configuración (su menú, sus paneles, su foco y sus sonidos),
-todos los diálogos y sus sonidos, el arranque y el apagado, las palabras del
-traspaso al juego, la disposición, los tamaños y el orden, todas las palabras
-y su idioma, y los colores de las luces indicadoras (van sobre zócalos
-propios de MUN encima de tus bandas). Configuración y los diálogos aparecen
-sobre tu mundo bajo un velo fijo de MUN, para que se lean igual con cualquier
-juego.
+La interfaz anterior (`MUN_SHELL_DESIGN=orbital`) también usa el objeto de
+la tarjeta, las placas y las bandas del paquete en Inicio. Consulta
+[cómo dibuja el juego cada interfaz](../../../services/mun-shell/README.md#the-stage)
+(en inglés).
 
 ## Cuando falta o falla un recurso
 
@@ -282,12 +272,11 @@ escribe un paquete defectuoso pequeño por caso, para verlos en la consola.
 - **MUN Shape: Completo, Solo colores, Desactivado.** Solo colores mantiene
   tu paleta y tus placas, sin mundo, imágenes ni sonidos; Desactivado es MUN
   solo.
-- **Sonidos.** Con *Sonidos del sistema* desactivados se callan todos,
-  también los tuyos; con *Sonidos del juego en los menús* desactivados, tus
-  menús tienen los sonidos de MUN y el aviso no suena. El aviso suena una vez
-  por inserción, para una tarjeta insertada con la consola encendida (en
-  Configuración o bajo un diálogo, espera a la pantalla principal), nunca para
-  una tarjeta encontrada al arrancar ni después de una partida.
+- **Sonidos.** Desactiva *Sonidos del sistema* para silenciar los menús.
+  Desactiva *Sonidos del juego en los menús* para usar los sonidos de MUN
+  en lugar de los del juego. La [interfaz anterior](../../../services/mun-shell/README.md#the-stage)
+  (en inglés) también puede emitir un aviso al insertar una tarjeta con
+  la consola encendida.
 
 ## Compatibilidad y degradación
 

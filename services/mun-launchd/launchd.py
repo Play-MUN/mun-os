@@ -852,6 +852,8 @@ class SessionManager:
         is systemd's `timeout`: the game was still there STOP_TIMEOUT after
         SIGTERM and was killed. A signal other than SIGTERM, or an exit code,
         is the game's own fault as it was closing."""
+        if self.session is None:
+            return
         sid = self.session["id"]
         code, signal, unit = status.get("exit_code"), status.get("signal"), status.get("result")
         forced = unit == "timeout"

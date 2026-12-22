@@ -1,0 +1,7 @@
+# The system button of a virtual console (docs/runtime.md, "The system
+# button"). The launcher takes a keyboard's Home page key for it, and QEMU's
+# USB keyboard has none: here its Home key (HID usage 0x07004a) is that key.
+# Only QEMU's own USB keyboard (0627:0001) and only in this profile: any
+# other keyboard keeps its keys, on a virtual console and on a board.
+evdev:input:b0003v0627p0001*
+ KEYBOARD_KEY_7004a=homepage

@@ -13,7 +13,7 @@ QEMU 8.2 or later with its ARM64 UEFI firmware ([getting started](getting-starte
 
 | Computer | Console's processor | Headless (download, start, card, game, power-off) | Window, keyboard, sound |
 | --- | --- | --- | --- |
-| macOS 27, Apple Silicon | Virtualized (HVF) | Checked on a Mac (v0.1.0-dev.6, with MUN Collect and with the card dressed in Reef, whose motion the shell must play; v0.1.0-dev.5 and v0.1.0-dev.4) | Not tried with v0.1.0-dev.6. v0.1.0-dev.5: its sound recorded from a headless console; a window, keyboard and sound (Cocoa, CoreAudio) with an earlier build of the preview. Checked on a Mac with v0.1.0-dev.4 |
+| macOS 27, Apple Silicon | Virtualized (HVF) | Checked on a Mac (v0.1.0-dev.6, with MUN Collect and with the card dressed in Reef, whose motion the shell must play; v0.1.0-dev.5 and v0.1.0-dev.4) | v0.1.0-dev.6: a window and sound (Cocoa, CoreAudio), driven through the virtual keyboard. In six of seven starts the console's journal says the intro's sound was dropped, and it had to reopen the sound device now and then. v0.1.0-dev.5: its sound recorded from a headless console; a window, keyboard and sound (Cocoa, CoreAudio) with an earlier build of the preview. Checked on a Mac with v0.1.0-dev.4 |
 | macOS 15, ARM64 (GitHub's virtual machine) | Emulated: no HVF inside a VM | Checked in CI (v0.1.0-dev.6) | Not tried |
 | Linux x86_64, Ubuntu 24.04 | Emulated | Checked in CI (v0.1.0-dev.6) and in a virtual machine (v0.1.0-dev.2) | Not tried (GTK or SDL) |
 | Linux ARM64, Ubuntu 24.04 | Emulated (no `/dev/kvm` in either) | Checked in CI (v0.1.0-dev.6) and in a virtual machine (v0.1.0-dev.2) | Not tried |

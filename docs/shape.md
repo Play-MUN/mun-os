@@ -571,7 +571,8 @@ The algorithm, exact so that the console and the checker agree:
     card's hue at MUN's own luminance;
   - the menus' sounds on those surfaces;
   - the insertion cue, once, for a card that arrived while the shell was
-    watching, however long its copy took.
+    watching, however long its copy took. Only these designs play it: the
+    stage has no insertion cue.
 - MUN's: Settings, their panels and every dialog, with MUN's focus and
   sounds even for a card that lends colours, over the game's world under a
   fixed MUN scrim. Also the start-up, the hand-over's words, the layout and

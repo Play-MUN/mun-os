@@ -10,13 +10,13 @@ offline. You can try it on your computer today, as a virtual console.
 > a virtual console, not the console itself.
 > [What works and what does not yet](#what-works-today-and-what-does-not-yet).
 
-![MUN OS v0.1.0-dev.6 in the virtual console: MUN Collect's pre-screen dressed in the sea sample, the time and the game's title at the top and its row at the foot: Play and Eject safely](docs/images/opening.en.jpg)
+![MUN OS v0.1.0-dev.6 in the virtual console: Reef, the example of MUN Shape's motion, a coral sea with its portal behind the time and the row at the foot: Play and Eject safely](docs/images/opening.en.jpg)
 
 - **[Try MUN OS](docs/getting-started.md).** Download the preview and start
   the virtual console, without compiling: you need Python and QEMU
   ([compatibility](docs/compatibility.md)). **It brings no games:** only
-  MUN OS's own examples, such as MUN Collect, the small test game in these
-  pictures.
+  MUN OS's own examples, such as Reef, in the picture above, and MUN
+  Collect, a small test game.
 - **[Make a game for MUN](docs/guides/create-game-card.md).** Package your
   game, [bring an existing one](docs/guides/port-a-game.md), and
   [dress the console in it](docs/guides/shape-your-game.md) with MUN Shape.
@@ -42,19 +42,21 @@ that is also a dev kit.
 
 MUN OS v0.1.0-dev.6 is a development preview. In the virtual console:
 
-- **Home** opens with a navigation arc for Games, Universe, Home, Settings
-  and Power off. Builds that include the [start-up sound](os/README.md#the-start-ups-sound)
-  play a short intro first. Settings covers display resolution and refresh
-  rate, sound, network, controllers, language (English or Spanish), time,
-  appearance, privacy, storage and system options.
+- **Home** opens after a short intro, with a navigation arc for Games,
+  Universe, Home, Settings and Power off. Settings covers the display,
+  sound, network, controllers, language (English or Spanish), time,
+  appearance and system options. Its *Storage* and *Privacy* sections are
+  listed and say *Not available yet*.
 - **Games** lists the library: games kept as files on the console, or in a
   folder named `MUN` on an ordinary microSD ([library](docs/library.md),
-  experimental). Choosing one opens its **pre-screen**: the game has the
+  experimental). The interface cannot copy a game to the console yet.
+  Choosing one opens its **pre-screen**: the game has the
   screen, with its own row of options (Play, and the options it declares,
   such as Achievements or Gallery), and B goes back.
-- **Controllers.** A Bluetooth or USB controller drives every menu and is
-  read by games; Settings pairs and forgets Bluetooth controllers, and the
-  top bar shows them with their batteries. The keyboard works too.
+- **Keyboard and controllers.** The keyboard drives the virtual console,
+  which has no Bluetooth. On [MUN Dev](docs/mun-dev.md) a controller drives
+  every menu and is read by games; Settings pairs and forgets Bluetooth
+  controllers, and the top bar shows them with their batteries.
 - **Games run sandboxed**, validated before anything in them runs, and hand
   the console back however they end; the console's system button ends a game
   at any time. Games built on SDL or OpenGL start in the console's
@@ -77,8 +79,7 @@ MUN OS v0.1.0-dev.6 is a development preview. In the virtual console:
 
 These are screenshots of the virtual console
 ([where each image comes from](docs/images/README.md)); the one at the top
-is MUN Collect's pre-screen dressed in the sea sample, MUN Shape's first
-example.
+is the pre-screen of Reef, the example of MUN Shape's motion.
 
 **MUN Dev** is the experimental build for the Radxa Dragon Q6A. It supports
 1080p at 60 Hz over HDMI, audio, Bluetooth controllers and a library on

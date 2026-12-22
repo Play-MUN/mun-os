@@ -9,7 +9,7 @@ retirarla y apagar. Para hacer
 un paquete propio, sigue [vestir la consola con tu juego](shape-your-game.md);
 las reglas están en [MUN Shape](../../shape.md), en inglés.
 
-![La prepantalla de MUN Collect vestida con el ejemplo sea: un mundo bajo el agua detrás de la hora, el título del juego y su fila](../../images/opening.es.jpg)
+![Una prepantalla vestida con Reef: un mar de coral con su portal detrás de la hora, el título y su fila](../../images/opening.es.jpg)
 
 Esta guía cita los menús de la consola en español; la consola pide su idioma
 la primera vez y se cambia después en *Configuración* › *Idioma y hora*
@@ -40,7 +40,7 @@ content/
     sfx/move.wav          los sonidos de los menús…
     sfx/enter.wav
     sfx/back.wav
-    sfx/insert.wav        … y el aviso de inserción
+    sfx/insert.wav        … y el aviso de inserción (solo en la interfaz anterior)
 saves/                    las partidas, que escribe la consola
 ```
 

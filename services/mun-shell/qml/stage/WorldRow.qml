@@ -53,22 +53,13 @@ Item {
                 height: Tokens.px(62)
                 scale: focused ? 1.05 : 1
                 Behavior on scale { NumberAnimation { duration: 240; easing.type: Easing.OutBack } }
-                // Glass: the world's plate, a faint edge and a highlight at the top.
+                // Shape.wordsOpacity proves contrast on the plain plate.
+                // Keep the area behind the words free of highlights.
                 WorldGlass {
                     around: pill
                     x: 0
                     y: 0
                     visible: !pill.focused
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: Math.max(1, Tokens.px(1))
-                        radius: height / 2
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.12) }
-                            GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.02) }
-                            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0) }
-                        }
-                    }
                 }
                 // Lit: cream, ringed with white.
                 Rectangle {

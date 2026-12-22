@@ -355,6 +355,12 @@ def words_hold(checks: "Checks", name: str, world: dict, colours: dict, shown: l
     checks.expect(name, "each reads at 4.5:1 over any world, from black to white",
                   all(shape.proven([("#" + w["colour"], shape.TEXT_RATIO)], w["opacity"],
                                    shape.plate_vertices("#" + w["plate"], "plain")) for w in words), words)
+    plates = world["rowPlates"]
+    checks.expect(name, "every unfocused action keeps its plain plate and text contrast",
+                  len(plates) == len(world["actions"]) - 1 and bool(plates)
+                  and all(p["plain"] and "#" + p["plate"].lower() == colours["plate"].lower()
+                          and shape.proven([(colours["text"], shape.TEXT_RATIO)], p["opacity"],
+                                           shape.plate_vertices("#" + p["plate"], "plain")) for p in plates), plates)
     apart = all(a["glass"][2] <= b["glass"][0] or b["glass"][2] <= a["glass"][0]
                 or a["glass"][3] <= b["glass"][1] or b["glass"][3] <= a["glass"][1]
                 for i, a in enumerate(words) for b in words[i + 1:])

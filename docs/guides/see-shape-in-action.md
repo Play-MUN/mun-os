@@ -9,7 +9,7 @@ off. To make a package
 of your own, follow [dress the console in your game](shape-your-game.md);
 the rules are in [MUN Shape](../shape.md).
 
-![MUN Collect's pre-screen dressed in the sea sample: a world under water behind the time, the game's title and its row](../images/opening.en.jpg)
+![A pre-screen dressed in Reef: a coral sea with its portal behind the time, the title and its row](../images/opening.en.jpg)
 
 ## What a dressed card holds
 
@@ -34,7 +34,7 @@ content/
     sfx/move.wav          the menus' sounds …
     sfx/enter.wav
     sfx/back.wav
-    sfx/insert.wav        … and the insertion cue
+    sfx/insert.wav        … and the insertion cue (earlier interface only)
 saves/                    the saves, written by the console
 ```
 

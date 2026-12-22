@@ -14,7 +14,7 @@
       "source": "README.md",
       "language": "es",
       "reviewed": "2026-12-21",
-      "source_sha256": "83949585f23b3eba0e856491250c24a4eec806dc4930b9a5132141e5cd2448e1"
+      "source_sha256": "bcad6f8de9d56f132ee54faa411e1e9010ceb9f04f3327fae1ad4e841bef644c"
     },
     {
       "translation": "SECURITY.es.md",
@@ -35,14 +35,14 @@
       "source": "docs/compatibility.md",
       "language": "es",
       "reviewed": "2026-12-21",
-      "source_sha256": "ae57e6accfd39dcc5f014590ec19f7650e54a4f7d5d27c3a48e622f920ec594b"
+      "source_sha256": "f8010f6f125db59bd13a69ba547ffd358d87b42c8f5efe2eccbd2bae1cbda14e"
     },
     {
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "e266194a04ffc1deda1d7bf7cc5f2b54ea2168d5835f574c4f2417da939bb2d7"
+      "reviewed": "2026-12-21",
+      "source_sha256": "1248767509d3008e5d6b17453c48b60ef926dde0f5b1beb20c68977b1abc77c9"
     },
     {
       "translation": "docs/es/glossary.md",
@@ -69,15 +69,15 @@
       "translation": "docs/es/guides/see-shape-in-action.md",
       "source": "docs/guides/see-shape-in-action.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "4baa00288b140fd57778fe8593c7eebb2816c32a3a83bc5e0dedcc4368edfdc7"
+      "reviewed": "2026-12-21",
+      "source_sha256": "a5a1e29a78ddfc7f7976082d009c5d071f3ceef0ee3ef5f2272ddd5845ab2489"
     },
     {
       "translation": "docs/es/guides/shape-your-game.md",
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
       "reviewed": "2026-12-21",
-      "source_sha256": "ed80725c6bd2d82b4606b1c475eb6ec215a247637ea36d60fb35f3d4e280d289"
+      "source_sha256": "abd123afa08e2b5b1069a0345a1fc346f7c96b267df7af5807f8de444025c8e6"
     },
     {
       "translation": "examples/README.es.md",

@@ -53,7 +53,7 @@ build refuses a checkout with files Git does not know.
   card/window.png       the card object's screen
   world/backdrop.png    the world of the game: backdrop, layers, sprites, light
   world/…
-  sfx/move.wav          the menus' sounds, and the insertion cue
+  sfx/move.wav          the menus' sounds, and the insertion cue (earlier interface only)
   sfx/enter.wav
   sfx/back.wav
   sfx/insert.wav

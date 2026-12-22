@@ -1029,7 +1029,8 @@ QtObject {
             actions: [
                 { label: t("Reset", "Restablecer"), run: () => { ShellSettings.resetKeepingLanguage(); shell.closeModal() }, sound: "success" },
                 { label: t("Cancel", "Cancelar"), run: shell.closeModal }
-            ]
+            ],
+            initial: 1
         }
     }
 

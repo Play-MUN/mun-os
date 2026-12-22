@@ -74,6 +74,27 @@ class TheStagesOfASession(Recorded):
         self.assertEqual((result["reason"], result["code"]), ("failed", 70))
         self.assertNotIn("signal", result, "a field with nothing to say is left out")
 
+    def test_a_game_the_launcher_ends_leaves_how_it_went_down(self):
+        # What systemd says of a unit it stopped: ended by SIGTERM or by an
+        # exit of its own (success), killed past TimeoutStopSec (timeout), or
+        # with a fault of its own on the way out.
+        ends = ((None, 15, "success", False), (0, None, "success", False), (None, 9, "timeout", True),
+                (None, 11, "core-dump", False), (3, None, "exit-code", False))
+        for code, signal, unit, forced in ends:
+            with self.subTest(code=code, signal=signal, unit=unit):
+                h = self.harness()
+                sid = h.m.launch(REQUEST)["session"]
+                h.pump()
+                h.advance(0.5)
+                h.m.system_button()
+                h.runner.finish(sid, code=code, signal=signal, result=unit)
+                h.advance(0.5)
+                self.assertEqual(self.stages(sid), WHOLE_SESSION[:-1] + ["stopped", "shell_restored"])
+                stopped = next(e for e in launch_record.read(self.path) if e["session"] == sid and e["stage"] == "stopped")
+                self.assertEqual((stopped.get("code"), stopped.get("signal"), stopped["unit"], stopped["forced"]),
+                                 (code, signal, unit, forced))
+                self.assertEqual(h.result()["reason"], "closed_by_player", "the player closed it, however it went down")
+
     def test_a_launch_that_fails_to_stage_never_claims_the_shell_was_stopped(self):
         h = self.harness(stage_ok=False)
         sid = h.m.launch(REQUEST)["session"]

@@ -142,6 +142,24 @@ void CardClient::handleMessage(const QJsonObject &message)
         }
         if (!found)
             return;
+    } else if (type == QLatin1String("edition")) {
+        // A card's edition and trust, read off the card service's event loop
+        // once the card is valid and told apart, after its record: Home
+        // knows the last game by its edition. As for `shape`, it is that
+        // slot's only while the insertion is the same.
+        const QString slot = message.value("slot").toString();
+        const QString insertion = message.value("insertion").toString();
+        bool found = false;
+        for (QVariantMap &existing : m_cards) {
+            if (existing.value("slot").toString() == slot && existing.value("insertion").toString() == insertion) {
+                existing.insert(QStringLiteral("edition"), message.value("edition").toVariant());
+                existing.insert(QStringLiteral("trust"), message.value("trust").toVariant());
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return;
     } else if (type == QLatin1String("removed")) {
         const QString slot = message.value("slot").toString();
         const bool wasActive = m_active.value("slot").toString() == slot;

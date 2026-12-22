@@ -250,7 +250,8 @@ From the moment a launch is accepted until the shell is back, the launcher
 reads one button itself, so that a game that hangs, or never shows a
 picture, does not keep the console: a controller's system button
 (`BTN_MODE`) or a keyboard's Home page key (`KEY_HOMEPAGE`), held for one
-second. The launcher looks twice a second, so the session ends between 1 and
+second. On a virtual console it is the Home key of the computer's keyboard
+([below](#on-a-virtual-console)). The launcher looks twice a second, so the session ends between 1 and
 1.5 s after the press. A press shorter than that is the game's.
 
 - While the game is being prepared or started, or its
@@ -279,6 +280,27 @@ Radxa Dragon Q6A, with a DualShock 4-type controller over Bluetooth, a hold
 closed a running game 22 s into its session and brought the shell back
 (`closed_by_player`); cancelling a launch that is still loading has not been
 seen on a board.
+
+### On a virtual console
+
+QEMU's USB keyboard has no Home page key. The development image (the
+`qemu-dev` profile) makes that keyboard's Home key one, with a rule of
+udev's keyboard database (`71-mun-lab-keyboard.hwdb`), so a game that hangs
+can be left from the computer: hold **Home** for two seconds. On a Mac
+laptop, and on any keyboard without a Home key, it is usually **Fn** + left
+arrow.
+
+- The rule is for QEMU's own keyboard alone. A real keyboard, and every
+  other profile, a board's included, keep their keys; controllers are not
+  affected.
+- Games in a virtual console receive that key as `KEY_HOMEPAGE`, never as
+  `KEY_HOME`.
+- v0.1.0-dev.6 and earlier do not have it.
+
+Checked in a QEMU guest on macOS with keys sent through QEMU: a press of
+0.3 s left the game running; a hold of 2 s closed it, and also a game that
+was stopped (`SIGSTOP`) and one in an endless loop that ignored `SIGTERM`;
+in the menus it does nothing. It has not been tried with every keyboard.
 
 ## Launch record
 

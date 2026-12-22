@@ -4015,9 +4015,10 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                         "entry": "content/north", "root": "content", "runnable": True})
     library = {"locations": ["console", "c1", "usb1"], "packages": packages_list}
 
-    def world_run(name, steps, first=None, launcher=None, answer=None, settings="", late=0, then=(), env=None):
+    def world_run(name, steps, first=None, launcher=None, answer=None, settings="", late=0, then=(), env=None,
+                  shelves=None):
         cardd = Service(shell.work / f"{name}.sock",
-                        [[(0, dict(snapshot(*([first] if first else [])), library=library))] + list(then)])
+                        [[(0, dict(snapshot(*([first] if first else [])), library=shelves or library))] + list(then)])
 
         def reply(service, message):
             kind = message.get("type")
@@ -4120,7 +4121,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         name, [{"wait": 1800, "probe": "start"}] + keys("a") + [{"wait": 400, "probe": "seen"}] + keys("b") + [{"wait": 900, "probe": "back"}],
         first=opened, launcher={"type": "snapshot", "state": "idle",
                                 "last_result": {"session": "s1", "reason": "exited", "title": "Northline", "version": "1.0.0",
-                                                "card_id": "studio.north", "where": "console", "edition": "ed-northline"}})
+                                                "card_id": "studio.north", "where": "console", "storage": "console",
+                                                "edition": "ed-northline"}})
     ok = len(probes) == 3
     checks.expect(name, "the stage answers every step after a session", ok, output[-900:])
     if ok:
@@ -4131,11 +4133,11 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and probes["seen"]["dialog"] is None and probes["seen"]["world"]["open"]
                       and not any(m.get("type") == "release" for m in received[:1]), (at["world"], at["dialog"]))
         kept = (shell.work / name / "state" / "settings.ini").read_text(encoding="utf-8")
-        checks.expect(name, "the game that ran is kept as the last one, with where it saves, in the player's file",
+        checks.expect(name, "the game that ran is kept as the last one, with where it saves and what held it, in the player's file",
                       probes["seen"]["home"]["last"] == {"title": "Northline", "version": "1.0.0", "edition": "ed-northline",
-                                                         "where": "console"}
+                                                         "where": "console", "storage": "console"}
                       and "last-title=Northline" in kept and "last-edition=ed-northline" in kept
-                      and "last-where=console" in kept and "last-key" not in kept
+                      and "last-where=console" in kept and "last-storage=console" in kept and "last-key" not in kept
                       and "last-session=s1" in kept, (probes["seen"]["home"]["last"], kept))
         at = probes["back"]
         checks.expect(name, "B from there returns to that game's cover",
@@ -4207,6 +4209,23 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       probes["games"]["destination"] == "games" and probes["games"]["zone"] == "content"
                       and probes["games"]["games"]["area"] == "grid" and not probes["games"]["world"]["open"]
                       and not any(m.get("type") in ("select", "launch") for m in received), received)
+
+    # Played from removable storage: that storage is asked for while the
+    # reader holds none; with one in, it may be that one, the game no longer
+    # on it, and nothing is asked for. Opened from the console, or by a
+    # console that did not keep what held it: the same.
+    removable = last.format("ed-not-here") + "last-storage=removable\n"
+    alone = {"locations": ["console"], "packages": []}
+    asks = "Insert the storage this game is on to play it."
+    for name, settings, shelf, mode, note in (
+            ("stage-home-storage-out", removable, alone, "insert", asks),
+            ("stage-home-storage-in", removable, dict(alone, locations=["console", "c1"]), "unavailable", "This game is not available."),
+            ("stage-home-console-gone", removable.replace("removable", "console"), alone, "unavailable", "This game is not available."),
+            ("stage-home-storage-unknown", last.format("ed-not-here"), alone, "unavailable", "This game is not available.")):
+        probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}], settings=settings, shelves=shelf)
+        at = (probes.get("home") or {}).get("home") or {}
+        checks.expect(name, "Home asks for the storage only when it is certain that it is out",
+                      (at.get("mode"), at.get("note"), at.get("action")) == (mode, note, "Open Games"), (at, output[-600:]))
 
     # Played from a whole card that is not in the reader: that card is
     # asked for, and Games offered.

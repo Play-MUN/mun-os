@@ -380,6 +380,7 @@ class SessionManager:
         # for a game of the library, on its card otherwise. What the player
         # is told names that place.
         where = "console" if card.get("library") else "card"
+        storage = _storage_of(card)
         refused = self.preflight() if self.preflight is not None else None
         if refused is not None:
             # Nothing was prepared and the shell was never stopped.
@@ -404,7 +405,7 @@ class SessionManager:
                         # read it (_learn_edition: it may come after the launch).
                         "edition": _edition_of(card),
                         "profile": info.get("profile"), "started_at": self.clock(), "saves": saves,
-                        "naming": naming, "where": where, "entry": entry, "language": requested_language(request),
+                        "naming": naming, "where": where, "storage": storage, "entry": entry, "language": requested_language(request),
                         "front_display": info.get("front_display")}
         try:
             dest = self.runner.prepare_dir(sid)
@@ -417,7 +418,7 @@ class SessionManager:
         self.session["stage_insertion"] = card.get("insertion")
         self.record.stage(sid, "accepted", card_id=info.get("id"), title=info.get("title"),
                           version=info.get("version"), profile=info.get("profile"), where=self.session["where"],
-                          edition=self.session["edition"])
+                          storage=storage, edition=self.session["edition"])
         self._set_state("preparing")
         self.deadline = self.clock() + PREPARE_TIMEOUT
         if self.button is not None:
@@ -1145,15 +1146,30 @@ def _edition_of(card: dict) -> Optional[str]:
     return edition if isinstance(edition, str) and edition else None
 
 
+def _storage_of(card: dict) -> Optional[str]:
+    """What holds the package of a game of the library: "console", or
+    "removable" for any medium (the library names a medium by its slot, which
+    does not say what kind it is). None for a whole card, and when it is not
+    said."""
+    library = card.get("library")
+    location = library.get("location") if isinstance(library, dict) else None
+    if not isinstance(location, str) or not location:
+        return None
+    return "console" if location == "console" else "removable"
+
+
 def _played(session: dict) -> dict:
     """What a result says of the game that was played besides its id, title
-    and version: where its saves are kept (`where`, "console" or "card") and
-    its edition, each only when the session knew it. The shell remembers the
+    and version: where its saves are kept (`where`, "console" or "card"),
+    what holds its package when it is one of the library (`storage`,
+    _storage_of()) and its edition, each only when the session knew it. The shell remembers the
     game by these (Home), never by what the console holds when the result
     is read: by then the medium may be another copy, or another edition."""
     told = {}
     if session.get("where") in ("console", "card"):
         told["where"] = session["where"]
+    if session.get("storage") in ("console", "removable"):
+        told["storage"] = session["storage"]
     if _edition_of(session):
         told["edition"] = session["edition"]
     return told

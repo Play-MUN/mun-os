@@ -360,7 +360,7 @@ Item {
             return
         const where = result.where === "console" || result.where === "card" ? result.where : ""
         ShellSettings.rememberGame(result.title, result.version || "", where !== "" ? String(result.edition || "") : "",
-                                   where, session)
+                                   where, String(result.storage || ""), session)
     }
     // Play, or an option of the game's menu (`entry`, "" for Play), in the world.
     function launch(entry) {

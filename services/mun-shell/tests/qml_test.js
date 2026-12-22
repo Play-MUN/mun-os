@@ -1015,5 +1015,20 @@ function sessionChecks() {
 }
 sessionChecks();
 
+// A question that deletes something opens on Cancel (Panels.qml, `initial`
+// as Stage.openModal() reads it: the first action without it): an A pressed
+// twice by habit resets nothing.
+function resetChecks() {
+    const source = qml("Panels.qml");
+    const scope = { t: (en) => en, ShellSettings: { activeResolution: "auto" },
+                    shell: { closeModal: "close", confirmResetConsole: "ask again", resetConsole: "reset" } };
+    for (const name of ["reset", "resetConsole", "resetConsoleConfirm"]) {
+        const content = bind(scope, functionText(source, name, 4))();
+        const chosen = content.actions[content.initial || 0];
+        check(name + ": opens on Cancel, which only closes it", chosen.label === "Cancel" && chosen.run === "close", chosen.label);
+    }
+}
+resetChecks();
+
 console.log("interface logic: " + passed + " passed, " + failed + " failed");
 process.exit(failed === 0 ? 0 : 1);

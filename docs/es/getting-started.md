@@ -138,8 +138,9 @@ hubiera guardado en la propia consola.
 
 La consola se abre en una ventana, con sonido por la salida del propio
 ordenador (comprobado en macOS por ahora: [compatibilidad](compatibility.md)).
-En un Mac la introducción suele reproducirse sin su sonido; los menús sí
-suenan. La ventana tiene el teclado mientras está delante:
+En un Mac la introducción de la v0.1.0-dev.6 suele reproducirse sin su
+sonido; los menús sí suenan ([corregido después](../after-dev6.md), en
+inglés). La ventana tiene el teclado mientras está delante:
 
 | Tecla | En la consola |
 | --- | --- |

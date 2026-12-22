@@ -56,8 +56,8 @@ in a component's source is a defect.
 | `MUN_DISPLAY_WAIT_SECONDS` | shell | how long to wait for a display at start | 30 s |
 | `MUN_SHELL_SOUND_WAIT` | shell | seconds a late sound device is expected within, 0 to 60 | none |
 | `MUN_SHELL_SOUND_READY` | shell | file whose presence says the board's audio route is set | not waited for |
-| `MUN_SHELL_SOUND_BUFFER` | shell | milliseconds of sound kept ahead in the device, 20 to 500 | 40 ms |
-| `MUN_SHELL_SOUND_WARM` | shell | milliseconds the device plays well before the start-up's sound, 0 to 5000 | 2000 ms |
+| `MUN_SHELL_SOUND_BUFFER` | shell | milliseconds of sound kept ahead in the device, 20 to 500 ([after v0.1.0-dev.6](../after-dev6.md)) | 40 ms |
+| `MUN_SHELL_SOUND_WARM` | shell | milliseconds the device plays well before the start-up's sound, 0 to 5000 (after v0.1.0-dev.6) | 2000 ms |
 | `MUN_SHELL_SOUND_OUTPUT` | shell | what the output is called in Settings (`hdmi`, `virtual`) | not named |
 | `MUN_SHELL_STARTUP_SOUND` | shell | the start-up's sound (16-bit 48 kHz stereo PCM, at most 4 MiB); none there, no intro | `/usr/share/mun-shell/startup.wav` |
 

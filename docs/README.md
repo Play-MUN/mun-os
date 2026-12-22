@@ -9,6 +9,8 @@
   start the console, play, save and continue.
 - [Compatibility](compatibility.md): where playing, making cards and
   building images work, and how that was checked.
+- [Corrections after v0.1.0-dev.6](after-dev6.md): what this source
+  corrects that the published download does not have.
 
 ## Guides
 

@@ -132,8 +132,9 @@ on the console itself.
 
 The console opens in a window, with sound on the computer's own output
 (checked on macOS so far: [compatibility](compatibility.md)). On a Mac the
-intro often plays without its sound; the menus have theirs. The window has
-the keyboard while it is in front:
+intro of v0.1.0-dev.6 often plays without its sound; the menus have theirs
+([corrected since](after-dev6.md)). The window has the keyboard while it is
+in front:
 
 | Key | In the console |
 | --- | --- |

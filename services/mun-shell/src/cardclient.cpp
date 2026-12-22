@@ -5,6 +5,8 @@
 #include <QJsonObject>
 #include <QUrl>
 
+#include <algorithm>
+
 CardClient::CardClient(QObject *parent) : QObject(parent)
 {
     m_path = qEnvironmentVariable("MUN_CARDD_SOCKET", QStringLiteral("/run/mun/cardd.sock"));
@@ -99,10 +101,12 @@ void CardClient::handleMessage(const QJsonObject &message)
         m_snapshotSeen = true;
         // Absent from a console without a library.
         m_hasLibrary = message.contains("library");
-        if (m_hasLibrary)
+        if (m_hasLibrary) {
             takeLibraryPart(message.value("library").toObject());
-        else
+        } else {
             m_library.clear();
+            m_libraryMedium = false;
+        }
     } else if (type == QLatin1String("library")) {
         m_hasLibrary = true;
         takeLibraryPart(message.value("library").toObject());
@@ -203,6 +207,10 @@ void CardClient::takeLibraryPart(const QJsonObject &part)
     }
     if (m_libraryNext >= count) {
         m_library = m_libraryComing;
+        // Every part names every location.
+        const QJsonArray locations = part.value("locations").toArray();
+        m_libraryMedium = std::any_of(locations.begin(), locations.end(),
+                                      [](const QJsonValue &name) { return name.toString() != QLatin1String("console"); });
         m_libraryComing.clear();
         m_libraryNext = -1;
     }

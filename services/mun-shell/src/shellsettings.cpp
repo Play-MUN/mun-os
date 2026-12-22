@@ -23,6 +23,7 @@ const QString kLastTitleKey = QStringLiteral("home/last-title");
 const QString kLastVersionKey = QStringLiteral("home/last-version");
 const QString kLastEditionKey = QStringLiteral("home/last-edition");
 const QString kLastWhereKey = QStringLiteral("home/last-where");
+const QString kLastStorageKey = QStringLiteral("home/last-storage");
 // Where a game was before `last-where`: written only for a game of the
 // library, and only with its edition. Read for a file written then, and
 // removed when the next game is kept.
@@ -67,10 +68,14 @@ QVariantMap readLastGame(const QSettings &file)
         where = readLine(file, kLastKeyKey, kFieldMax).isEmpty() ? QStringLiteral("card") : QStringLiteral("console");
     if (where != QLatin1String("console") && where != QLatin1String("card"))
         where.clear();
+    QString storage = readLine(file, kLastStorageKey, kFieldMax);
+    if (storage != QLatin1String("console") && storage != QLatin1String("removable"))
+        storage.clear();
     return {{QStringLiteral("title"), title},
             {QStringLiteral("version"), readLine(file, kLastVersionKey, kFieldMax)},
             {QStringLiteral("edition"), edition},
-            {QStringLiteral("where"), where}};
+            {QStringLiteral("where"), where},
+            {QStringLiteral("storage"), storage}};
 }
 
 QString readChoice(const QSettings &file, const QString &key, const QStringList &allowed)
@@ -346,7 +351,7 @@ void ShellSettings::restart(const QString &resume)
 }
 
 void ShellSettings::rememberGame(const QString &title, const QString &version, const QString &edition, const QString &where,
-                                 const QString &session)
+                                 const QString &storage, const QString &session)
 {
     const QString name = title.trimmed();
     if (name.isEmpty() || name.size() > kTitleMax)
@@ -358,6 +363,7 @@ void ShellSettings::rememberGame(const QString &title, const QString &version, c
     m_file->setValue(kLastEditionKey, edition.left(kFieldMax));
     const bool placed = where == QLatin1String("console") || where == QLatin1String("card");
     m_file->setValue(kLastWhereKey, placed ? where : QString());
+    m_file->setValue(kLastStorageKey, storage.left(kFieldMax));
     m_file->remove(kLastKeyKey);
     // Read back as it will be read next time: one rule for what is kept.
     const QVariantMap kept = readLastGame(*m_file);

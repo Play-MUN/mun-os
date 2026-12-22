@@ -25,12 +25,13 @@ SENTENCES = ["Partida guardada en la tarjeta (10:42)",
 EDITION = "a" * 64
 
 
-def card(where, edition=EDITION):
+def card(where, edition=EDITION, location="console"):
     """The fixture card as the card service publishes it: a whole card, or a
-    game of the library (`where` "console"), of `edition` (None: not read yet)."""
+    game of the library (`where` "console") its package in `location`, of
+    `edition` (None: not read yet)."""
     told = dict(game_card(), edition=edition)
     if where == "console":
-        told["library"] = {"location": "console", "key": "console/collect.mun", "saves": "console"}
+        told["library"] = {"location": location, "key": f"{location}/collect.mun", "saves": "console"}
     return told
 
 
@@ -39,8 +40,8 @@ class WhatTheResultSaysOfTheGame(unittest.TestCase):
     as the session knew them: the shell remembers the game by these, and
     never by the medium it finds when the result is read."""
 
-    def played(self, where, edition=EDITION):
-        h = Harness(card(where, edition))
+    def played(self, where, edition=EDITION, location="console"):
+        h = Harness(card(where, edition, location))
         sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
         h.pump()
         h.advance(0.5)
@@ -53,6 +54,20 @@ class WhatTheResultSaysOfTheGame(unittest.TestCase):
             h.advance(0.5)
             result = h.result()
             self.assertEqual((result["reason"], result["where"], result["edition"]), ("exited", where, EDITION))
+
+    def test_a_game_of_the_library_says_what_holds_its_package(self):
+        # The library names the console, and each medium by its slot.
+        for location, storage in (("console", "console"), ("c1", "removable"), ("usb1", "removable")):
+            h, sid = self.played("console", location=location)
+            h.runner.finish(sid)
+            h.advance(0.5)
+            self.assertEqual((h.result()["where"], h.result()["storage"]), ("console", storage))
+
+    def test_a_whole_card_says_no_storage(self):
+        h, sid = self.played("card")
+        h.runner.finish(sid)
+        h.advance(0.5)
+        self.assertNotIn("storage", h.result())
 
     def test_an_edition_not_read_is_not_said(self):
         h, sid = self.played("card", edition=None)
@@ -84,7 +99,7 @@ class WhatTheResultSaysOfTheGame(unittest.TestCase):
             (dest / "session.json").write_text('{"card_id": "mun.collect", "title": "MUN Collect", "version": "0.1.0"}')
             after = Harness()
             launchd.record_interrupted(after.m.results, "s1", dest)
-        self.assertFalse({"where", "edition"} & set(after.result()))
+        self.assertFalse({"where", "storage", "edition"} & set(after.result()))
 
 
 class SavesPlaceTests(unittest.TestCase):

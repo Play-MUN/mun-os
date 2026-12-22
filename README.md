@@ -40,7 +40,9 @@ that is also a dev kit.
 
 ## What works today, and what does not yet
 
-MUN OS v0.1.0-dev.6 is a development preview. In the virtual console:
+MUN OS v0.1.0-dev.6 is a development preview. This source also has
+[corrections made after it](docs/after-dev6.md), which its download does not
+have. In the virtual console:
 
 - **Home** opens after a short intro, with a navigation arc for Games,
   Universe, Home, Settings and Power off. Settings covers the display,

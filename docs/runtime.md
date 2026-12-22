@@ -271,6 +271,11 @@ the same, that they closed the game; that it had to be killed is in the
 On Home, a game the player closed counts as one that ended by itself: it is
 the last game. A cancelled launch is not, and the last game stays as it was.
 
+This is how it works [after v0.1.0-dev.6](after-dev6.md). In v0.1.0-dev.6 a
+hold closes the game (`closed_by_player`) from the moment its unit runs, its
+first picture shown or not; the record has no `stopped`; and only a game that
+ended by itself is the last one.
+
 The devices are opened read-only and none is grabbed: the game receives
 every event it would receive otherwise, the system button's included. The
 launcher asks each device for those two keys only (`EVIOCSMASK`), so a
@@ -314,14 +319,14 @@ session's own files are in memory.
 
 | Stage | Written when |
 |---|---|
-| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card), what holds a game of the library (`storage`: `console`, or `removable` for any medium) and its edition when it is known at the launch |
+| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card), what holds a game of the library (`storage`: `console`, or `removable` for any medium; after v0.1.0-dev.6) and its edition when it is known at the launch |
 | `staged` | the entry was copied and verified; the shell is still on screen |
 | `shell_stopped` | the shell released the display |
 | `unit_started` | the game's unit was asked to start |
 | `running` | the unit is active |
 | `first_image` | the game showed its first picture, where that can be told ([first picture](#first-picture)); carries the seconds since the launch was accepted |
 | `result` | the session's result is known; carries its reason and, for the game's own ending, its exit code or signal |
-| `stopped` | the launcher ended the game (the system button, storage removed, no picture) and its unit is gone; carries the game's exit code or signal, systemd's result for the unit (`unit`) and whether the game had to be killed (`forced`) |
+| `stopped` | [after v0.1.0-dev.6](after-dev6.md): the launcher ended the game (the system button, storage removed, no picture) and its unit is gone; carries the game's exit code or signal, systemd's result for the unit (`unit`) and whether the game had to be killed (`forced`) |
 | `shell_restored` | the session was cleaned up and the shell started again |
 
 A session ends with `shell_restored`. One whose last stage is anything

@@ -42,8 +42,9 @@ reparar y que además es un kit de desarrollo.
 
 ## Lo que funciona hoy, y lo que todavía no
 
-MUN OS v0.1.0-dev.6 es una versión preliminar de desarrollo. En la consola
-virtual:
+MUN OS v0.1.0-dev.6 es una versión preliminar de desarrollo. Este código
+incluye además [correcciones posteriores](docs/after-dev6.md) (en inglés),
+que su descarga no tiene. En la consola virtual:
 
 - **Inicio** aparece tras una breve introducción, con un arco de navegación
   con Juegos, Universo, Inicio, Configuración y Apagar. En Configuración

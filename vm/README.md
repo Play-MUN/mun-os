@@ -129,7 +129,8 @@ keyboard focus while it is frontmost. Close the session from inside the shell
 the guest without a clean shutdown. A game that does not answer is left by
 holding Home for two seconds (Fn + left arrow on a Mac laptop;
 `send-key --hold 2000 home`), the console's
-[system button](../docs/runtime.md#on-a-virtual-console). `open` (what `--window` runs) refuses while
+[system button](../docs/runtime.md#on-a-virtual-console), in images later
+than v0.1.0-dev.6. `open` (what `--window` runs) refuses while
 the same guest is already running in the background; stop it first.
 
 `open` also unplugs every card the console releases: choosing Eject safely in

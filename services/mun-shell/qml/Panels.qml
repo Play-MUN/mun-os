@@ -395,12 +395,12 @@ QtObject {
                        ["full", "colours", "off"].indexOf(ShellSettings.shapeMode),
                        i => ShellSettings.shapeMode = ["full", "colours", "off"][i],
                        t("How a game dresses the console.", "Cómo viste un juego la consola.")),
-                // Home's world and objects hold still; the start-up keeps its
-                // times without its shake, tremor and flicker.
+                // A game's world holds still and comes in with a fade; the
+                // stage's own changes are at once. The start-up is the same.
                 choice(t("Reduce motion", "Reducir movimiento"), [t("Off", "Desactivado"), t("On", "Activado")],
                        ShellSettings.reduceMotion ? 1 : 0, i => ShellSettings.reduceMotion = i === 1,
-                       t("Home and its worlds hold still; the start-up loses its shake and flicker.",
-                         "Home y sus mundos se quedan quietos; el arranque pierde su temblor y sus destellos."))
+                       t("The games' worlds hold still and the menus move less.",
+                         "Los mundos de los juegos se quedan quietos y los menús se mueven menos."))
             ]
         }
     }
@@ -1049,8 +1049,8 @@ QtObject {
     function resetConsoleConfirm() {
         return {
             title: t("This cannot be undone", "No se puede deshacer"),
-            text: t("The console restarts now and starts as on its first day, in English.",
-                    "La consola se reinicia ahora y arranca como el primer día, en inglés."),
+            text: t("The console restarts now and starts as on its first day: it asks for your language again.",
+                    "La consola se reinicia ahora y arranca como el primer día: vuelve a preguntarte el idioma."),
             actions: [{ label: t("Reset the console", "Restablecer la consola"), run: shell.resetConsole },
                       { label: t("Cancel", "Cancelar"), run: shell.closeModal }],
             initial: 1

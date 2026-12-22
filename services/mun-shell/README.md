@@ -472,8 +472,10 @@ changed and the player cancels, it cannot be opened), nothing is played
 when another game is entered next.
 
 The game is kept once a session ended by the game itself (exited, crashed,
-failed): one that ended for another reason may never have started, and a
-launch over while the shell was still running did not. What is kept is its
+failed) or by the player with the system button (`closed_by_player`), which
+is how a game is usually left on a console. One that ended for another
+reason, a launch the player cancelled included, may never have started, and
+a launch over while the shell was still running did not. What is kept is its
 title, its version, and where its saves are kept and its edition as the
 launcher's result says them of the session (`where`, `console` for a game
 of the library and `card` for a whole card, and `edition`), never as the

@@ -162,6 +162,11 @@ class InTheLauncher(unittest.TestCase):
             h.advance(0.5)
             self.assertEqual(h.m.state, "running")
 
+        def shown(h, sid):
+            running(h, sid)
+            h.drm.crtc_fb = GAME
+            h.advance(0.5)
+
         def reader_lost(h, sid):
             running(h, sid)
             h.cards.connected = False
@@ -171,7 +176,8 @@ class InTheLauncher(unittest.TestCase):
         # (the end, the launch's options, what ends it, the result's reason launchd.py gives that end)
         ends = (("exits", {}, lambda h, sid: (running(h, sid), h.runner.finish(sid, code=0)), "exited"),
                 ("crashes", {}, lambda h, sid: (running(h, sid), h.runner.finish(sid, signal=11)), "crashed"),
-                ("closed by the player", {}, lambda h, sid: (running(h, sid), h.m.system_button()), "closed_by_player"),
+                ("closed by the player", {}, lambda h, sid: (shown(h, sid), h.m.system_button()), "closed_by_player"),
+                ("cancelled while it loads", {}, lambda h, sid: (running(h, sid), h.m.system_button()), "cancelled"),
                 ("cancelled while it is prepared", {}, lambda h, sid: h.m.system_button(), "cancelled"),
                 ("its copy refused", {"stage_ok": False}, lambda h, sid: h.pump(), "entry_too_large"),
                 ("its unit not started", {}, lambda h, sid: (setattr(h.runner, "fail_start", True), h.pump()),

@@ -132,14 +132,19 @@ on the console itself.
 
 The console opens in a window, with sound on the computer's own output
 (checked on macOS so far: [compatibility](compatibility.md)). On a Mac the
-intro often plays without its sound; the menus have theirs. The window has
-the keyboard while it is in front:
+intro of v0.1.0-dev.6 often plays without its sound; the menus have theirs
+([corrected since](after-dev6.md)). The window has the keyboard while it is
+in front:
 
 | Key | In the console |
 | --- | --- |
 | Arrows | Move |
 | Enter (or A) | Choose, go in |
 | Esc (or B) | Go back |
+| Home, held for two seconds | Leave a game, also one that does not answer (consoles later than v0.1.0-dev.6) |
+
+On a Mac laptop, Home is **Fn** + left arrow. What the game had not saved
+is lost.
 
 The first time, the console asks for its language and whether to use an
 internet connection. *No* is in focus: MUN needs no connection to play, and

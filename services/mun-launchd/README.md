@@ -76,7 +76,8 @@ From the moment a launch is accepted until the shell is back, the launcher
 reads the system button (`system_button.py`): held for a second, it cancels
 a launch that is still loading (`cancelled`) or closes the game that runs
 (`closed_by_player`), as [runtime](../../docs/runtime.md#the-system-button)
-says. The unit's `DeviceAllow=char-input r` is what lets it read the input
+says. How a game the launcher ended went down, and whether it had to be
+killed, is in the launch record (`stopped`), not in the result. The unit's `DeviceAllow=char-input r` is what lets it read the input
 devices, and only read them.
 
 Each of these steps leaves a line in the launch record

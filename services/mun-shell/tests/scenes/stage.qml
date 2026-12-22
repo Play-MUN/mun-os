@@ -136,6 +136,31 @@ Stage {
                          // The dashboard's own parts, which a game's pre-screen leaves out.
                          dashboard: ["stageArc", "stageBar", "stageHints"].filter(n => stage.find(stage.contentItem, n).visible),
                          row: stage.find(stage.contentItem, "stageWorldRow").visible,
+                         // The unfocused actions share the same proof as the words above them.
+                         // An extra highlight over a plain plate invalidates that proof.
+                         rowPlates: (() => {
+                             const result = []
+                             const row = stage.find(stage.contentItem, "stageWorldRow")
+                             for (const pill of row.children) {
+                                 if (pill.focused !== false || !pill.visible)
+                                     continue
+                                 for (const glass of pill.children) {
+                                     if (glass.around === pill && glass.visible)
+                                         result.push({ plate: String(glass.color).slice(-6), opacity: glass.color.a * glass.opacity,
+                                                       plain: !glass.gradient && !Array.from(glass.children).some(item => item.visible) })
+                                 }
+                             }
+                             return result
+                         })(),
+                         // What stands on the world itself: each word, its colour, and the glass behind it.
+                         words: ["Mark", "Clock", "Name", "Note"].map(key => {
+                             const word = stage.find(stage.contentItem, "stageWorld" + key)
+                             const glass = stage.find(stage.contentItem, "stageWorld" + key + "Glass")
+                             const box = item => { const at = item.mapToItem(null, 0, 0); return [at.x, at.y, at.x + item.width, at.y + item.height] }
+                             return { key: key, shown: word.visible && word.width > 0, glassShown: glass.visible,
+                                      colour: String(word.colour || word.color).slice(-6), plate: String(glass.color).slice(-6),
+                                      opacity: glass.color.a * glass.opacity, box: box(word), glass: box(glass) }
+                         }),
                          plain: stage.find(stage.contentItem, "stageWorldPlain").visible }
             })(),
             dark: stage.goingDown,

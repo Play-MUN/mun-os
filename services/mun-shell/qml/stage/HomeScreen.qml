@@ -3,8 +3,9 @@ import MUN.Shell
 
 // Home on the stage: the last game that got to start, and one thing to do
 // about it. With that game at hand, Play starts it again; with the card it
-// was played from out, Home asks for that card and offers Games; any other
-// game not at hand (a game of the library, or one whose edition or place
+// was played from out, Home asks for that card and offers Games; with the
+// removable storage it was played from out, for that storage; any other
+// game not at hand (one the console itself held, or whose edition or place
 // is not known) is said to be unavailable, with Games offered; with no game
 // played yet it offers Games, and with none on the console at all,
 // Universe. It says Play, not Continue: starting the game again is all it
@@ -41,10 +42,20 @@ Item {
         }
         return null
     }
+    // What the player has to put in, when that is certain: its card for a
+    // whole card; the storage it was opened from for a game of the library,
+    // with no such storage in the reader. With one in, it may be the one
+    // the game was on, and the game no longer there.
+    readonly property string missing: game || !remembered || !last.edition ? ""
+        : last.where === "card" ? "card"
+        : last.where === "console" && last.storage === "removable" && CardClient.libraryAvailable
+          && !CardClient.libraryMedium ? "storage" : ""
     readonly property string mode: game ? "play"
-        : remembered ? (last.where === "card" && !!last.edition ? "insert" : "unavailable")
+        : remembered ? (missing !== "" ? "insert" : "unavailable")
         : library.all.length === 0 ? "discover" : "open"
     readonly property string note: mode === "play" ? ""
+        : missing === "storage" ? I18n.t("Insert the storage this game is on to play it.",
+                                         "Inserta el almacenamiento donde está este juego para jugarlo.")
         : mode === "insert" ? I18n.t("Insert the card this game is on to play it.", "Inserta la tarjeta de este juego para jugarlo.")
         : mode === "unavailable" ? I18n.t("This game is not available.", "Este juego no está disponible.")
         : mode === "discover" ? I18n.t("Discover what is coming to MUN.", "Descubre lo que llega a MUN.")

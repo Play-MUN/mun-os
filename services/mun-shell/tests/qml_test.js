@@ -96,10 +96,17 @@ function soundDevice(spec, time) {
     };
 }
 
+// The silence the device plays before the start-up where the unit says
+// nothing (src/systemsounds.h, MUN_SHELL_SOUND_WARM).
+function defaultWarm() {
+    const header = fs.readFileSync(path.join(__dirname, "..", "src", "systemsounds.h"), "utf8");
+    return Number(/constexpr int kWarm = (\d+);/.exec(header)[1]);
+}
+
 // BootLayer.qml's start-up from start() until it begins: when it began (in
 // seconds since the shell started), whether with its sound, and what it told
 // the journal. `loadedAt`: when the interface has loaded and calls start().
-function startUp(spec, { loadedAt = 1.0, systemSounds = true } = {}) {
+function startUp(spec, { loadedAt = 1.0, systemSounds = true, warm = defaultWarm() } = {}) {
     const source = qml("BootLayer.qml");
     let ms = Math.round(loadedAt * 1000);
     const time = () => ms / 1000;
@@ -107,7 +114,7 @@ function startUp(spec, { loadedAt = 1.0, systemSounds = true } = {}) {
     const layer = {
         t: -1, shown: true, running: false, waiting: false, warming: false, leaving: false, late: false,
         hasIntro: true,
-        kWarm: constant(source, "kWarm"), kWarmLimit: constant(source, "kWarmLimit"),
+        kWarm: warm, kWarmLimit: constant(source, "kWarmLimit"),
         warmFrom: constant(source, "warmFrom"),
         ready_: { restart() {}, stop() {} },
         warm: { running: false, start() { this.running = true; }, stop() { this.running = false; } },
@@ -149,6 +156,13 @@ function startUpChecks() {
     r = startUp({ opensAt: 0.2, playsWellFrom: 0.6 }, { loadedAt: 3.0 });
     check("a device that has played well for 2 s already: the start-up begins at once", r.begunAt === 3.0 && r.sound && r.journal.length === 0,
           "began at " + r.begunAt + " s");
+
+    // No display to wake (MUN_SHELL_SOUND_WARM=500, the qemu-dev profile).
+    r = startUp({ opensAt: 0.2, playsWellFrom: 0.6 }, { warm: 500 });
+    check("where the unit asks for 0.5 s, the start-up waits until the device has played well for that", near(r.begunAt, 1.1) && r.sound,
+          "began at " + r.begunAt + " s");
+    r = startUp({ opensAt: 0.2 }, { warm: 500 });
+    check("and still no more than 3 s for one that never does", near(r.begunAt, 3.7) && r.sound, "began at " + r.begunAt + " s");
 
     // A board's card, which comes after the shell (MUN_SHELL_SOUND_WAIT=30).
     r = startUp({ expectedUntil: 30, opensAt: 6.0, playsWellFrom: 6.4 });
@@ -968,9 +982,11 @@ function sessionChecks() {
         }
         return JSON.stringify(kept);
     };
-    const kept = (edition, where) => JSON.stringify([["Tower", "1.0.0", edition, where, "s1"]]);
+    const kept = (edition, where, storage) => JSON.stringify([["Tower", "1.0.0", edition, where, storage || "", "s1"]]);
     let told = note(ended({ where: "console", edition: a }));
     check("noteSession: a game of the library is kept as the launcher says: the console, its edition", told === kept(a, "console"), told);
+    told = note(ended({ where: "console", storage: "removable", edition: a }));
+    check("noteSession: what held its package is kept as the launcher says", told === kept(a, "console", "removable"), told);
     told = note(ended({ where: "card", edition: b }));
     check("noteSession: a whole card is kept as the launcher says: the card, its edition", told === kept(b, "card"), told);
     told = note(ended({ edition: a }));
@@ -979,8 +995,12 @@ function sessionChecks() {
     check("noteSession: a place it does not know is no place", told === kept("", ""), told);
     told = note(ended({ where: "card", edition: a }), "s1");
     check("noteSession: a session already noted, by this shell or one before, is not kept again", told === "[]", told);
-    told = note(ended({ reason: "card_removed", where: "card", edition: a }));
-    check("noteSession: a session that may never have started is not kept", told === "[]", told);
+    told = note(ended({ reason: "closed_by_player", where: "console", edition: a }));
+    check("noteSession: a game closed with the system button is kept as one that ended by itself", told === kept(a, "console"), told);
+    for (const reason of ["cancelled", "card_removed", "reader_lost", "start_failed", "prepare_failed", "no_image", "interrupted"]) {
+        told = note(ended({ reason: reason, where: "card", edition: a }));
+        check("noteSession: a session that may never have started is not kept: " + reason, told === "[]", told);
+    }
 
     const back = (result, held) => {
         const scope = { LaunchClient: { lastResult: result, hasUnacknowledgedResult: true }, returnedSession: "",
@@ -1000,6 +1020,21 @@ function sessionChecks() {
     check("returnToWorld: a result that does not say where: no world", back(ended({ edition: a }), cardA) === false);
 }
 sessionChecks();
+
+// A question that deletes something opens on Cancel (Panels.qml, `initial`
+// as Stage.openModal() reads it: the first action without it): an A pressed
+// twice by habit resets nothing.
+function resetChecks() {
+    const source = qml("Panels.qml");
+    const scope = { t: (en) => en, ShellSettings: { activeResolution: "auto" },
+                    shell: { closeModal: "close", confirmResetConsole: "ask again", resetConsole: "reset" } };
+    for (const name of ["reset", "resetConsole", "resetConsoleConfirm"]) {
+        const content = bind(scope, functionText(source, name, 4))();
+        const chosen = content.actions[content.initial || 0];
+        check(name + ": opens on Cancel, which only closes it", chosen.label === "Cancel" && chosen.run === "close", chosen.label);
+    }
+}
+resetChecks();
 
 console.log("interface logic: " + passed + " passed, " + failed + " failed");
 process.exit(failed === 0 ? 0 : 1);

@@ -116,7 +116,7 @@ public:
     // the same session is not noted again by a shell started later, when
     // the console may no longer hold the game (sessionNoted()).
     Q_INVOKABLE void rememberGame(const QString &title, const QString &version, const QString &edition, const QString &where,
-                                  const QString &session);
+                                  const QString &storage, const QString &session);
     Q_INVOKABLE bool sessionNoted(const QString &session) const { return !session.isEmpty() && session == m_lastSession; }
     void setGameSounds(bool on);
     QString activeResolution() const;

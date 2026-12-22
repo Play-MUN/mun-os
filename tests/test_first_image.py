@@ -136,6 +136,21 @@ class InTheLauncher(unittest.TestCase):
         self.assertEqual(h.shell.log[-1], "start", "and the dashboard is back")
         self.assertNotIn("first_image", self.stages(h))
 
+    def test_the_system_button_cancels_until_the_first_picture_and_closes_after_it(self):
+        for picture, reason in ((False, "cancelled"), (True, "closed_by_player")):
+            with self.subTest(picture=picture):
+                h = self.launch()
+                h.advance(0.5)
+                self.assertEqual(h.m.state, "running")
+                if picture:
+                    h.drm.crtc_fb = GAME
+                    h.advance(0.5)
+                h.m.system_button()
+                self.assertEqual(h.runner.stopped, h.runner.started, "the unit is stopped either way")
+                self.until_idle(h)
+                self.assertEqual(h.result()["reason"], reason)
+                self.assertEqual(h.shell.log[-1], "start")
+
     def test_a_picture_just_before_the_deadline_keeps_the_game(self):
         h = self.launch()
         h.advance(0.5)

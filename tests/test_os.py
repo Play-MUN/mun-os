@@ -580,6 +580,22 @@ class InputTests(unittest.TestCase):
         self.assertIn("/usr/share/zoneinfo/$zone", script, "the zone must name an existing zone file")
         self.assertFalse(list((MKOSI / "mkosi.extra").rglob("mun-lab-timezone*")), "not in the common image")
 
+    def test_only_the_virtual_consoles_own_keyboard_has_a_system_button_on_home(self):
+        rules = list((ROOT / "os").rglob("*.hwdb"))
+        self.assertEqual([path.relative_to(MKOSI).parts[:2] for path in rules], [("mkosi.profiles", "qemu-dev")],
+                         "no other profile, a board's included, changes a keyboard's keys")
+        match, change = [line for line in rules[0].read_text().splitlines() if line and not line.startswith("#")]
+        # udev's name for an input device is its bus, vendor and product
+        # (hwdb.d/60-keyboard.hwdb): USB is bus 3, and QEMU's USB HID devices
+        # are 0627:0001 (hw/usb/dev-hid.c). Its keyboard is the guest's only one.
+        self.assertEqual(match, "evdev:input:b{:04X}v{:04X}p{:04X}*".format(3, 0x0627, 0x0001))
+        self.assertIn('"usb-kbd,bus=xhci.0"', (ROOT / "vm" / "munvm.py").read_text())
+        # A USB key's scan code is its HID usage: page 7 (keyboard), usage 0x4A (Home).
+        self.assertEqual(change, " KEYBOARD_KEY_{:x}=homepage".format(0x07 << 16 | 0x4A))
+        # The name is the kernel's, KEY_ left out (input-event-codes.h): the key the launcher looks for.
+        launcher = (ROOT / "services" / "mun-launchd" / "system_button.py").read_text()
+        self.assertIn("BTN_MODE, KEY_HOMEPAGE = 0x13c, 172", launcher)
+
     def test_the_image_carries_the_licences(self):
         build = (MKOSI / "mkosi.build.chroot").read_text()
         self.assertIn('"$MUN/LICENSE" "$DESTDIR/usr/share/doc/mun-os/LICENSE"', build)

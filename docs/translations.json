@@ -13,8 +13,8 @@
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "bcad6f8de9d56f132ee54faa411e1e9010ceb9f04f3327fae1ad4e841bef644c"
+      "reviewed": "2026-12-22",
+      "source_sha256": "114bfcdcc6026386db11f545026261960c6d4cd46337159fc377e7cb9b1df9e4"
     },
     {
       "translation": "SECURITY.es.md",
@@ -27,8 +27,8 @@
       "translation": "docs/es/README.md",
       "source": "docs/README.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "b3ed58df3ccec52a400d8b88a14fc615720873ebffb2cf234f1e95ff06f531ae"
+      "reviewed": "2026-12-22",
+      "source_sha256": "8adde89b38b1c8730a091a06bdac7f39000cf33a792489372e8bcd4da831dbbb"
     },
     {
       "translation": "docs/es/compatibility.md",
@@ -41,8 +41,8 @@
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "1248767509d3008e5d6b17453c48b60ef926dde0f5b1beb20c68977b1abc77c9"
+      "reviewed": "2026-12-22",
+      "source_sha256": "65958b7448391601ac04261aa5e6165756d21a183815eaae3ad10359b900e6fb"
     },
     {
       "translation": "docs/es/glossary.md",

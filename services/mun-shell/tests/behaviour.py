@@ -335,6 +335,42 @@ def welcomed(settings: str = "") -> str:
     return "[interface]\nwelcomed=on\n" + settings
 
 
+def surface_colours(card: dict) -> dict:
+    """The surface colours of a record's exported identity."""
+    document = json.loads((Path(card["shape"]["path"]) / shape.MANIFEST).read_text(encoding="utf-8"))
+    return document["surfaces"]["colours"]
+
+
+def words_hold(checks: "Checks", name: str, world: dict, colours: dict, shown: list) -> None:
+    """The words that stand on a game's world itself (`words` of a stage
+    probe): exactly `shown` are there, in the game's own colours, each within
+    its glass and no two glasses touching, and each legible over any world
+    by the checker's own proof (docs/shape.md, "Contrast")."""
+    words = [w for w in world["words"] if w["shown"]]
+    checks.expect(name, f"over the world stand {', '.join(shown)}, each on its glass, in the game's colours",
+                  [w["key"] for w in words] == shown
+                  and [w["key"] for w in world["words"] if w["glassShown"]] == shown
+                  and all("#" + w["colour"].lower() == colours["text"].lower() for w in words)
+                  and all("#" + w["plate"].lower() == colours["plate"].lower() for w in words), (world["words"], colours))
+    checks.expect(name, "each reads at 4.5:1 over any world, from black to white",
+                  all(shape.proven([("#" + w["colour"], shape.TEXT_RATIO)], w["opacity"],
+                                   shape.plate_vertices("#" + w["plate"], "plain")) for w in words), words)
+    plates = world["rowPlates"]
+    checks.expect(name, "every unfocused action keeps its plain plate and text contrast",
+                  len(plates) == len(world["actions"]) - 1 and bool(plates)
+                  and all(p["plain"] and "#" + p["plate"].lower() == colours["plate"].lower()
+                          and shape.proven([(colours["text"], shape.TEXT_RATIO)], p["opacity"],
+                                           shape.plate_vertices("#" + p["plate"], "plain")) for p in plates), plates)
+    apart = all(a["glass"][2] <= b["glass"][0] or b["glass"][2] <= a["glass"][0]
+                or a["glass"][3] <= b["glass"][1] or b["glass"][3] <= a["glass"][1]
+                for i, a in enumerate(words) for b in words[i + 1:])
+    checks.expect(name, "each lies within its glass, on the screen, and no two glasses meet",
+                  apart and all(w["glass"][0] < w["box"][0] and w["glass"][1] < w["box"][1]
+                                and w["glass"][2] > w["box"][2] and w["glass"][3] > w["box"][3]
+                                and w["glass"][0] >= 0 and w["glass"][1] >= 0 and w["glass"][2] <= 1920
+                                and w["glass"][3] <= 1080 for w in words), words)
+
+
 def run_stage(shell: "Shell", name: str, config: dict, welcome_done: bool = True, **options) -> str:
     """Runs the stage's scene (stage.qml) as the shell starts after a game:
     the runtime directory holds the start-up's marker, so the stage comes up
@@ -4015,9 +4051,10 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                         "entry": "content/north", "root": "content", "runnable": True})
     library = {"locations": ["console", "c1", "usb1"], "packages": packages_list}
 
-    def world_run(name, steps, first=None, launcher=None, answer=None, settings="", late=0, then=(), env=None):
+    def world_run(name, steps, first=None, launcher=None, answer=None, settings="", late=0, then=(), env=None,
+                  shelves=None):
         cardd = Service(shell.work / f"{name}.sock",
-                        [[(0, dict(snapshot(*([first] if first else [])), library=library))] + list(then)])
+                        [[(0, dict(snapshot(*([first] if first else [])), library=shelves or library))] + list(then)])
 
         def reply(service, message):
             kind = message.get("type")
@@ -4120,7 +4157,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         name, [{"wait": 1800, "probe": "start"}] + keys("a") + [{"wait": 400, "probe": "seen"}] + keys("b") + [{"wait": 900, "probe": "back"}],
         first=opened, launcher={"type": "snapshot", "state": "idle",
                                 "last_result": {"session": "s1", "reason": "exited", "title": "Northline", "version": "1.0.0",
-                                                "card_id": "studio.north", "where": "console", "edition": "ed-northline"}})
+                                                "card_id": "studio.north", "where": "console", "storage": "console",
+                                                "edition": "ed-northline"}})
     ok = len(probes) == 3
     checks.expect(name, "the stage answers every step after a session", ok, output[-900:])
     if ok:
@@ -4131,11 +4169,11 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and probes["seen"]["dialog"] is None and probes["seen"]["world"]["open"]
                       and not any(m.get("type") == "release" for m in received[:1]), (at["world"], at["dialog"]))
         kept = (shell.work / name / "state" / "settings.ini").read_text(encoding="utf-8")
-        checks.expect(name, "the game that ran is kept as the last one, with where it saves, in the player's file",
+        checks.expect(name, "the game that ran is kept as the last one, with where it saves and what held it, in the player's file",
                       probes["seen"]["home"]["last"] == {"title": "Northline", "version": "1.0.0", "edition": "ed-northline",
-                                                         "where": "console"}
+                                                         "where": "console", "storage": "console"}
                       and "last-title=Northline" in kept and "last-edition=ed-northline" in kept
-                      and "last-where=console" in kept and "last-key" not in kept
+                      and "last-where=console" in kept and "last-storage=console" in kept and "last-key" not in kept
                       and "last-session=s1" in kept, (probes["seen"]["home"]["last"], kept))
         at = probes["back"]
         checks.expect(name, "B from there returns to that game's cover",
@@ -4208,6 +4246,23 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and probes["games"]["games"]["area"] == "grid" and not probes["games"]["world"]["open"]
                       and not any(m.get("type") in ("select", "launch") for m in received), received)
 
+    # Played from removable storage: that storage is asked for while the
+    # reader holds none; with one in, it may be that one, the game no longer
+    # on it, and nothing is asked for. Opened from the console, or by a
+    # console that did not keep what held it: the same.
+    removable = last.format("ed-not-here") + "last-storage=removable\n"
+    alone = {"locations": ["console"], "packages": []}
+    asks = "Insert the storage this game is on to play it."
+    for name, settings, shelf, mode, note in (
+            ("stage-home-storage-out", removable, alone, "insert", asks),
+            ("stage-home-storage-in", removable, dict(alone, locations=["console", "c1"]), "unavailable", "This game is not available."),
+            ("stage-home-console-gone", removable.replace("removable", "console"), alone, "unavailable", "This game is not available."),
+            ("stage-home-storage-unknown", last.format("ed-not-here"), alone, "unavailable", "This game is not available.")):
+        probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}], settings=settings, shelves=shelf)
+        at = (probes.get("home") or {}).get("home") or {}
+        checks.expect(name, "Home asks for the storage only when it is certain that it is out",
+                      (at.get("mode"), at.get("note"), at.get("action")) == (mode, note, "Open Games"), (at, output[-600:]))
+
     # Played from a whole card that is not in the reader: that card is
     # asked for, and Games offered.
     name = "stage-home-card-out"
@@ -4217,6 +4272,33 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     checks.expect(name, "a whole card not in the reader: Home names the game, asks for its card and offers Games",
                   at.get("mode") == "insert" and at.get("title") == "Northline" and at.get("action") == "Open Games"
                   and at.get("note") == "Insert the card this game is on to play it.", (at, output[-600:]))
+
+    # That card put in while Home is shown: the card service says it is valid
+    # first and its edition later, in a message of its own ({"type":
+    # "edition"}, services/mun-cardd/README.md). Home then has it at hand. An
+    # edition told for another insertion of the slot is not this card's.
+    name = "stage-home-card-in"
+    card_in = dict(opened, serial="NPT-north", library=None, edition="", trust="")
+    told = {"type": "edition", "slot": card_in["slot"], "insertion": card_in["insertion"],
+            "edition": "ed-on-card", "trust": "local"}
+    probes, received, output = world_run(
+        name, [{"wait": 1500, "probe": "out"}, {"wait": 2000, "probe": "other"}, {"wait": 2000, "probe": "in"}] + keys("a")
+        + [{"wait": 1500, "probe": "played"}],
+        settings=last.format("ed-on-card").replace("last-where=console", "last-where=card"),
+        then=[(2.0, {"type": "card", "card": card_in}), (2.2, dict(told, insertion=insertion(902))), (4.0, told)])
+    ok = len(probes) == 4
+    checks.expect(name, "the stage answers every step as a card comes in", ok, output[-900:])
+    if ok:
+        checks.expect(name, "Home asks for the card until its own edition is told",
+                      probes["out"]["home"]["mode"] == "insert" and probes["other"]["home"]["mode"] == "insert",
+                      (probes["out"]["home"], probes["other"]["home"]))
+        at = probes["in"]["home"]
+        checks.expect(name, "with its edition told, Home has the game at hand: where it is, and Play",
+                      at["mode"] == "play" and at["title"] == "Northline" and at["origin"] == "Removable"
+                      and at["action"] == "Play", at)
+        checks.expect(name, "A plays it from the card, once",
+                      [m.get("serial") for m in received if m.get("type") == "launch"] == ["NPT-north"]
+                      and not any(m.get("type") == "select" for m in received), received)
 
     name = "stage-home-new"
     library = {"locations": ["console"], "packages": []}
@@ -4270,11 +4352,29 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       not at["ground"], at)
         checks.expect(name, "and over it the pre-screen is the game's: its row at the foot, nothing of the dashboard's",
                       at["row"] and not at["plain"] and at["dashboard"] == [], at)
+        words_hold(checks, name, probes["world"]["world"], surface_colours(reef), ["Mark", "Clock", "Name"])
         at = probes["gone"]
         checks.expect(name, "Eject safely lets the medium go: its world leaves and the grid is back, without it",
                       probes["eject"]["world"]["index"] == 1 and [m.get("type") for m in received].count("release") == 1
                       and not at["world"]["open"] and not at["world"]["drawn"] and at["games"]["titles"] == []
                       and not any(m.get("type") == "launch" for m in received), (at["world"], received))
+
+    # The paper sample: dark words on a light plate. A name too long for its
+    # room, and Eject safely, whose word stands over the row until the
+    # service answers (it does not here).
+    name = "stage-world-words"
+    paper = record(insertion(904), export(exports, insertion(904), SAMPLES / "paper"))
+    paper = dict(paper, info=dict(paper["info"], title="Northline and the Lighthouse at the End of the Long Winter Sea",
+                                  kind="game", entry="content/paper", root="content", runnable=True))
+    probes, received, output = world_run(
+        name, to_grid[:2] + [{"wait": 1500, "key": "a"}] + keys("a") + [{"wait": 7000, "probe": "world"}] + keys("down", "a")
+        + [{"wait": 400, "probe": "ejecting"}, {"wait": 50, "grab": "ejecting"}],
+        first=paper, answer=lambda service, cardd, message: message.get("type") == "release")
+    ok = len(probes) == 2 and all(p["world"]["open"] and p["world"]["drawn"] for p in probes.values())
+    checks.expect(name, "the stage answers every step in a light game's world", ok, output[-900:])
+    if ok:
+        words_hold(checks, name, probes["world"]["world"], surface_colours(paper), ["Mark", "Clock", "Name"])
+        words_hold(checks, name, probes["ejecting"]["world"], surface_colours(paper), ["Mark", "Clock", "Name", "Note"])
 
     # A medium in the reader does not close the library. A game of the
     # console is chosen: the card service sets the medium aside (waiting,

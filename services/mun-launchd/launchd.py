@@ -380,6 +380,7 @@ class SessionManager:
         # for a game of the library, on its card otherwise. What the player
         # is told names that place.
         where = "console" if card.get("library") else "card"
+        storage = _storage_of(card)
         refused = self.preflight() if self.preflight is not None else None
         if refused is not None:
             # Nothing was prepared and the shell was never stopped.
@@ -404,7 +405,7 @@ class SessionManager:
                         # read it (_learn_edition: it may come after the launch).
                         "edition": _edition_of(card),
                         "profile": info.get("profile"), "started_at": self.clock(), "saves": saves,
-                        "naming": naming, "where": where, "entry": entry,
+                        "naming": naming, "where": where, "storage": storage, "entry": entry,
                         "front_display": info.get("front_display")}
         try:
             dest = self.runner.prepare_dir(sid)
@@ -417,7 +418,7 @@ class SessionManager:
         self.session["stage_insertion"] = card.get("insertion")
         self.record.stage(sid, "accepted", card_id=info.get("id"), title=info.get("title"),
                           version=info.get("version"), profile=info.get("profile"), where=self.session["where"],
-                          edition=self.session["edition"])
+                          storage=storage, edition=self.session["edition"])
         self._set_state("preparing")
         self.deadline = self.clock() + PREPARE_TIMEOUT
         if self.button is not None:
@@ -649,6 +650,7 @@ class SessionManager:
         elif self.state == "stopping":
             status = self.runner.unit_status(self.session["id"])
             if status["finished"] or not status["active"]:
+                self._stopped(status)
                 self._after_stop()
         elif self.state == "saving" and self.deadline and now > self.deadline:
             log(f"session {self.session['id']}: the last save was not answered in time")
@@ -681,12 +683,14 @@ class SessionManager:
 
     def system_button(self) -> None:
         """The player held the system button: back to the dashboard. While
-        the game is still being prepared or started this cancels the launch;
-        once it runs it closes the game, which is stopped as at any other end
-        (SIGTERM first) and whose saves are taken as after an exit."""
+        the game is still being prepared or started, or its first picture is
+        still waited for, this cancels the launch: the player has seen the
+        loading and no game. After that it closes the game. Either way a
+        unit that runs is stopped as at any other end (SIGTERM first) and
+        its saves are taken as after an exit."""
         if self.session is None or self.state not in ("preparing", "starting", "running"):
             return
-        if self.state == "running":
+        if self.state == "running" and self.session.get("image_deadline") is None:
             self._end("closed_by_player", "El jugador cerró el juego con el botón de sistema")
         else:
             self._end("cancelled", "El jugador canceló el arranque con el botón de sistema")
@@ -840,6 +844,22 @@ class SessionManager:
                                             "message": f"La consola no cerró la sesión con normalidad (systemd: {unit_result})"}
             self._record("exited", "La sesión terminó", code=0)
         self._after_stop()
+
+    def _stopped(self, status: dict) -> None:
+        """How a game the launcher had to stop went down, for the journal and
+        the launch record only: the session's result says why it ended, and a
+        player who closed a game that hung closed it all the same. `forced`
+        is systemd's `timeout`: the game was still there STOP_TIMEOUT after
+        SIGTERM and was killed. A signal other than SIGTERM, or an exit code,
+        is the game's own fault as it was closing."""
+        if self.session is None:
+            return
+        sid = self.session["id"]
+        code, signal, unit = status.get("exit_code"), status.get("signal"), status.get("result")
+        forced = unit == "timeout"
+        log(f"session {sid}: stopped (code={code}, signal={signal}, unit={unit})"
+            + (f": it did not answer within {STOP_TIMEOUT:.0f}s and was killed" if forced else ""))
+        self.record.stage(sid, "stopped", code=code, signal=signal, unit=unit, forced=forced)
 
     def _after_stop(self) -> None:
         """The unit is gone. A directory-save session captures once more
@@ -1145,15 +1165,30 @@ def _edition_of(card: dict) -> Optional[str]:
     return edition if isinstance(edition, str) and edition else None
 
 
+def _storage_of(card: dict) -> Optional[str]:
+    """What holds the package of a game of the library: "console", or
+    "removable" for any medium (the library names a medium by its slot, which
+    does not say what kind it is). None for a whole card, and when it is not
+    said."""
+    library = card.get("library")
+    location = library.get("location") if isinstance(library, dict) else None
+    if not isinstance(location, str) or not location:
+        return None
+    return "console" if location == "console" else "removable"
+
+
 def _played(session: dict) -> dict:
     """What a result says of the game that was played besides its id, title
-    and version: where its saves are kept (`where`, "console" or "card") and
-    its edition, each only when the session knew it. The shell remembers the
+    and version: where its saves are kept (`where`, "console" or "card"),
+    what holds its package when it is one of the library (`storage`,
+    _storage_of()) and its edition, each only when the session knew it. The shell remembers the
     game by these (Home), never by what the console holds when the result
     is read: by then the medium may be another copy, or another edition."""
     told = {}
     if session.get("where") in ("console", "card"):
         told["where"] = session["where"]
+    if session.get("storage") in ("console", "removable"):
+        told["storage"] = session["storage"]
     if _edition_of(session):
         told["edition"] = session["edition"]
     return told

@@ -441,6 +441,11 @@ over moving art, so the rules hold for any world beneath, at every frame.
   | `bridge` | neither, but both hold on an opaque midpoint | the plate blends through that colour, where the text changes |
   | `cut` | none of these (for example dark text on a light plate against MUN's light text on a dark one) | the surface changes in one frame |
 
+- **Words over the world.** On a game's pre-screen MUN's mark, the time, the
+  game's name and the row stand on the game's plate colour, plain, in its
+  text colour, at the least opacity that holds 4.5:1 over any world and never
+  under 0.74. A package has nothing to declare for it. In v0.1.0-dev.6 the
+  mark, the time and the name were light words with a shade and no plate.
 - **Dialogs.** Settings and every system dialog keep MUN's panels and focus
   over the game's world, dimmed by a fixed MUN scrim.
 - **Lent colours.** A card's `[presentation] accent`, or the accent read from

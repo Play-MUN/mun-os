@@ -105,6 +105,14 @@ QImage decode(QIODevice *device, const QString &what)
     return image;
 }
 
+// The least opacity at which `text` holds on the plain `plate` over any
+// world; opaque where the pair does not hold by that rule.
+qreal wordsOpacityOf(const QColor &plate, const QColor &text)
+{
+    const contrast::Rgb words = contrast::fromColor(text);
+    return contrast::minimumOpacity(contrast::fromColor(plate), words, words, QStringLiteral("plain")).value_or(1.0);
+}
+
 // The palette's lent or read accent becomes the focus on MUN's plate only if
 // that set holds at some opacity of MUN's plain plate.
 // A colour's hue at another's luminance (sRGB, WCAG's luminance): the
@@ -396,6 +404,7 @@ void Shape::clear(bool notify)
     m_motion.clear();
     m_root.clear();
     m_plated = false;
+    m_wordsOpacity = wordsOpacityOf(m_plate, m_text);
     m_veil = QColor();
     m_transitionIn = m_transitionOut = QStringLiteral("fade");
     m_seconds = 1.6;
@@ -585,6 +594,7 @@ void Shape::apply(quint64 token, const QVariantMap &result, const QImage &window
     const double seconds = transition.value("seconds").toDouble(&ok);
     m_seconds = ok && seconds >= 0.8 && seconds <= 4 ? seconds : 1.6;
     m_plated = m_dressed || !m_world.isEmpty() || !m_motion.isEmpty();
+    m_wordsOpacity = wordsOpacityOf(m_plate, m_text);
     if (!palette.isEmpty())
         m_veil = atLuminanceOf(colourOf(palette.value("deep")), kHandOver);
 

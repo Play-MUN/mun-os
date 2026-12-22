@@ -25,6 +25,8 @@ STATE_ERRORS = 0x0002
 INCOMPAT_RECOVER = 0x0004
 ERRORS_CONTINUE = 1
 ERRORS_PANIC = 3
+# 1024 << 6 is the largest block the kernel takes (64 KiB).
+MAX_LOG_BLOCK_SIZE = 6
 
 
 def read_superblock(image: Path) -> Dict[str, object]:
@@ -49,7 +51,10 @@ def read_superblock(image: Path) -> Dict[str, object]:
         "needs_recovery": bool(feature_incompat & INCOMPAT_RECOVER),
         # As the kernel reads it: any value but these two is remount-ro.
         "errors_policy": {ERRORS_CONTINUE: "continue", ERRORS_PANIC: "panic"}.get(errors, "remount-ro"),
-        "block_size": 1024 << log_block_size,
+        # The field is whatever the medium holds: shifted by it as it comes, a
+        # medium that is not ext4 at all asked for a number of up to half a
+        # gigabyte. 0: not a size ext4 has.
+        "block_size": 1024 << log_block_size if log_block_size <= MAX_LOG_BLOCK_SIZE else 0,
         "feature_incompat": feature_incompat,
         "feature_ro_compat": feature_ro_compat,
         "label": label,

@@ -1,0 +1,28 @@
+# Corrections after v0.1.0-dev.6
+
+The download of [v0.1.0-dev.6](https://github.com/Play-MUN/mun-os/releases/tag/v0.1.0-dev.6)
+and its tag are as they were published. The corrections below came later:
+they are in this repository's source, **not in that download**, and no
+published image has them yet. An image built from this source does
+([building an image](../os/README.md)).
+
+| In v0.1.0-dev.6 | Corrected since |
+| --- | --- |
+| On a Mac, the virtual console's intro often plays without its sound | It keeps its sound ([MUN Shell](../services/mun-shell/README.md)) |
+| A game that hangs in a virtual console cannot be left from the keyboard | Home, held for two seconds, leaves it ([the system button](runtime.md#on-a-virtual-console)) |
+| A game closed with the system button is not Home's last game | It is, and a cancelled launch does not take its place ([runtime](runtime.md#the-system-button)) |
+| How a game the launcher ended went down is not recorded | The launch record has the stage `stopped`; it also says what held a game of the library (`storage`) ([launch record](runtime.md#launch-record)) |
+| Home says a game is not available when its storage is out | It asks for that storage |
+| With the console on, Home goes on asking for the last game's card after it is put in | It offers the game |
+| A medium the console cannot read, such as one not formatted, can use up the card service's memory | It is refused at once, as not being ext4 |
+| On a light world the time, the game's name and MUN's mark can hardly be read | They stand on the game's own plate colour, and the row's words keep their contrast with every palette ([MUN Shape](shape.md#contrast)) |
+| *Reset settings?* opens on Reset | It opens on Cancel |
+| `./mun get` ends with a command that opens the earlier preview | The command opens the one it installed |
+| Some messages name the launcher, or say what no longer happens | They say what happens, in the player's words |
+
+Features still in development are not listed here.
+
+They were checked by the automated tests and, all but the last changes to
+the pre-screen's words, in a virtual console on an Apple silicon Mac. They
+have not been tried on Windows, on [MUN Dev](mun-dev.md) or in a final
+image.

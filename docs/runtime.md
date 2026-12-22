@@ -206,7 +206,7 @@ the card in the slot could not be shown to be the session's edition when the
 launcher took the session up again (`edition_unverified`; nothing is written
 to it), the launcher found the session ended while it was not running
 (`interrupted`), or the player held the system button (`cancelled` while the
-game was still being prepared or started, `closed_by_player` once it ran),
+game was still loading, `closed_by_player` once it ran),
 or the game ran without showing a picture (`no_image`, [below](#first-picture)). A failure of the platform around a clean exit is shown
 apart, never as the game's error. The result also carries the outcome of
 saving ([saves.md](saves.md)).
@@ -250,15 +250,29 @@ From the moment a launch is accepted until the shell is back, the launcher
 reads one button itself, so that a game that hangs, or never shows a
 picture, does not keep the console: a controller's system button
 (`BTN_MODE`) or a keyboard's Home page key (`KEY_HOMEPAGE`), held for one
-second. The launcher looks twice a second, so the session ends between 1 and
+second. On a virtual console it is the Home key of the computer's keyboard
+([below](#on-a-virtual-console)). The launcher looks twice a second, so the session ends between 1 and
 1.5 s after the press. A press shorter than that is the game's.
 
-- While the game is being prepared or started, the hold cancels the launch
-  (`cancelled`). A launch cancelled before its copy ends never stops the
-  shell.
-- While the game runs, the hold closes it (`closed_by_player`): its unit is
+- While the game is being prepared or started, or its
+  [first picture](#first-picture) is still waited for, the hold cancels the
+  launch (`cancelled`). A launch cancelled before its copy ends never stops
+  the shell.
+- Once the game runs, the hold closes it (`closed_by_player`): its unit is
   stopped as at any other end, SIGTERM first, and its saves are taken as
   after an exit ([saves.md](saves.md)).
+
+A game that has not ended 3 s after SIGTERM is killed. The player is told
+the same, that they closed the game; that it had to be killed is in the
+[launch record](#launch-record) (`stopped`).
+
+On Home, a game the player closed counts as one that ended by itself: it is
+the last game. A cancelled launch is not, and the last game stays as it was.
+
+This is how it works [after v0.1.0-dev.6](after-dev6.md). In v0.1.0-dev.6 a
+hold closes the game (`closed_by_player`) from the moment its unit runs, its
+first picture shown or not; the record has no `stopped`; and only a game that
+ended by itself is the last one.
 
 The devices are opened read-only and none is grabbed: the game receives
 every event it would receive otherwise, the system button's included. The
@@ -272,6 +286,27 @@ closed a running game 22 s into its session and brought the shell back
 (`closed_by_player`); cancelling a launch that is still loading has not been
 seen on a board.
 
+### On a virtual console
+
+QEMU's USB keyboard has no Home page key. The development image (the
+`qemu-dev` profile) makes that keyboard's Home key one, with a rule of
+udev's keyboard database (`71-mun-lab-keyboard.hwdb`), so a game that hangs
+can be left from the computer: hold **Home** for two seconds. On a Mac
+laptop, and on any keyboard without a Home key, it is usually **Fn** + left
+arrow.
+
+- The rule is for QEMU's own keyboard alone. A real keyboard, and every
+  other profile, a board's included, keep their keys; controllers are not
+  affected.
+- Games in a virtual console receive that key as `KEY_HOMEPAGE`, never as
+  `KEY_HOME`.
+- v0.1.0-dev.6 and earlier do not have it.
+
+Checked in a QEMU guest on macOS with keys sent through QEMU: a press of
+0.3 s left the game running; a hold of 2 s closed it, and also a game that
+was stopped (`SIGSTOP`) and one in an endless loop that ignored `SIGTERM`;
+in the menus it does nothing. It has not been tried with every keyboard.
+
 ## Launch record
 
 The launcher also keeps, on the console's permanent storage, the stages
@@ -282,21 +317,22 @@ session's own files are in memory.
 
 | Stage | Written when |
 |---|---|
-| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card) and its edition when it is known at the launch |
+| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card), what holds a game of the library (`storage`: `console`, or `removable` for any medium; after v0.1.0-dev.6) and its edition when it is known at the launch |
 | `staged` | the entry was copied and verified; the shell is still on screen |
 | `shell_stopped` | the shell released the display |
 | `unit_started` | the game's unit was asked to start |
 | `running` | the unit is active |
 | `first_image` | the game showed its first picture, where that can be told ([first picture](#first-picture)); carries the seconds since the launch was accepted |
 | `result` | the session's result is known; carries its reason and, for the game's own ending, its exit code or signal |
+| `stopped` | [after v0.1.0-dev.6](after-dev6.md): the launcher ended the game (the system button, storage removed, no picture) and its unit is gone; carries the game's exit code or signal, systemd's result for the unit (`unit`) and whether the game had to be killed (`forced`) |
 | `shell_restored` | the session was cleaned up and the shell started again |
 
 A session ends with `shell_restored`. One whose last stage is anything
 else was cut short. The next launcher to start closes it with
 `not_finished`, naming that last stage and what restarted
 (`console_restarted` or `launcher_restarted`), and when it was the console
-the shell shows an `interrupted` result for that game, with the place and
-edition its `accepted` stage carries. A session taken up
+the shell shows an `interrupted` result for that game, with the place,
+storage and edition its `accepted` stage carries. A session taken up
 again after a launcher restart is marked `adopted` and continues.
 
 A launch refused before the dashboard stops (`no_display`, `too_hot`,

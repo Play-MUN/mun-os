@@ -1042,9 +1042,55 @@ def install(source: str, name: Optional[str] = None) -> Path:
     return build
 
 
+def guest_builds() -> Dict[str, str]:
+    """The build each guest runs, by the guest's name. A guest whose record
+    cannot be read is left out: it is not one to suggest."""
+    found = {}
+    for record in sorted(GUESTS_ROOT.glob("*/guest.json")):
+        try:
+            found[record.parent.name] = str(json.loads(record.read_text())["build"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def play_options(build: str) -> str:
+    """What `mun play` needs to start `build`: nothing when plain `mun play`
+    would; the guest that runs it already; or a new guest, whose name no
+    other has. A guest stays on its build, and a new `play` takes the latest
+    one, which need not be this one."""
+    guests = guest_builds()
+    if guests.get("play") == build:
+        return ""
+    for guest, its_build in guests.items():
+        if its_build == build:
+            return f" --guest {guest}"
+    if not (GUESTS_ROOT / "play" / "guest.json").exists():
+        try:
+            if guest_build("play", None)[0].name == build:
+                return ""
+        except vm.LabError:
+            pass
+        return f" --build {build}"
+    guest, n = build, 1
+    while (GUESTS_ROOT / guest).exists():
+        n += 1
+        guest = f"{build[:15 - len(str(n))]}-{n}"
+    return f" --build {build} --guest {guest}"
+
+
+def mun_command() -> str:
+    """How this computer runs the tools: Windows has no `./mun`."""
+    return "py mun" if vm.HOST.system == "windows" else "./mun"
+
+
 def cmd_get(args: argparse.Namespace) -> None:
     build = install(args.source, args.name)
-    log(f"build {build.name} ready. Play: ./mun play" + (" --card collect" if (vm.CARD_ROOT / "collect.img").exists() else ""))
+    card = " --card collect" if (vm.CARD_ROOT / "collect.img").exists() else ""
+    log(f"build {build.name} ready. Play: {mun_command()} play{play_options(build.name)}{card}")
+    kept = guest_builds().get("play")
+    if kept and kept != build.name:
+        log(f"the console `play` stays as it is, on build {kept}")
 
 
 def cmd_play(args: argparse.Namespace) -> int:

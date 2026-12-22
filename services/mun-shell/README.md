@@ -218,6 +218,14 @@ is not opened within that wait; after it the device is opened whatever the
 file, so a route that is never set costs no more than a card that never
 comes. The `q6a-dev` profile sets both: 30 s, and
 `/run/mun-board-audio/route-set`, which the board's route script writes.
+A device that opens and then fails before it has played anything may only be
+starting, as QEMU's does over a Mac's CoreAudio for about half a second: it
+is looked for in the same way for 3 s, once, whatever the unit sets, and the
+start-up waits for it. With no device at all nothing waits.
+The `qemu-dev` profile sets `MUN_SHELL_SOUND_BUFFER` to 100 ms (40 ms
+otherwise) because QEMU's device, given less, stops for good when the
+computer's own takes a moment to start, and `MUN_SHELL_SOUND_WARM` to 0.5 s
+in place of the 2 s a television needs.
 `MUN_SHELL_SOUND_OUTPUT` declares where the sound goes, for Settings ›
 Sound › Output: `hdmi` in the `q6a-dev` profile, `virtual` in the
 `qemu-dev` profile's guests (QEMU's virtio-sound, heard on the computer
@@ -472,11 +480,13 @@ changed and the player cancels, it cannot be opened), nothing is played
 when another game is entered next.
 
 The game is kept once a session ended by the game itself (exited, crashed,
-failed): one that ended for another reason may never have started, and a
-launch over while the shell was still running did not. What is kept is its
+failed) or by the player with the system button (`closed_by_player`), which
+is how a game is usually left on a console. One that ended for another
+reason, a launch the player cancelled included, may never have started, and
+a launch over while the shell was still running did not. What is kept is its
 title, its version, and where its saves are kept and its edition as the
 launcher's result says them of the session (`where`, `console` for a game
-of the library and `card` for a whole card, and `edition`), never as the
+of the library and `card` for a whole card, `storage` and `edition`), never as the
 medium found when the result is read, which may by then be another copy;
 a result that does not say where keeps no edition. They are under `[home]`
 in the player's settings file (`last-where`; a file written before it says
@@ -486,7 +496,11 @@ edition, and only where it saves: a game of the library on the console,
 from whichever place its file is in and under whichever name; a whole card
 on itself. The same edition the other way is another save, chosen in
 Games. A game of the same title is another game, and one remembered
-without an edition or a place is asked for, never guessed. Back from a
+without an edition or a place is asked for, never guessed. With that game
+not at hand, Home names what to put in only when that is certain: its card
+for a whole card; for a game of the library, the removable storage it was
+opened from (`last-storage`), while the reader holds no storage of the
+library. Otherwise it says that the game is not available. Back from a
 session of a whole card, the stage opens that card's world only when the
 result names the card it holds, by its edition. What is read back from the
 file is one line of bounded length or nothing.
@@ -535,6 +549,15 @@ landscape instead. The game's motion is told what happens there, as on
 Home: its coming in after an insertion or after a game, Play in focus and
 out of it, a launch, a launch refused or over before the game started, and
 its leaving. Its menu sounds play there too, MUN's under a dialog.
+
+The words that stand on the world itself (MUN's mark, the time with its
+moon and network, the game's name, and the word over the row) take the
+game's text colour and stand on its glass (`WorldGlass`), as the row's
+buttons do. The glass is the game's plate colour at 74 %, or more where its
+text needs it to keep 4.5:1 over any world (`Shape.wordsOpacity`,
+[docs/shape.md](../../docs/shape.md), "Contrast"). Nothing is measured on
+screen, so nothing changes while the world moves. A name too long for its
+room beside the time ends in an ellipsis.
 
 A launch the launcher refuses, and an ejection or a giving back it
 refuses, are said in a dialog with the reason; the world stays as it was,
@@ -1081,7 +1104,7 @@ it cannot do.
 | | Updates | Not available yet |
 | | Developer mode | Informs: set by the image (on for a development build) |
 | | Reset settings | Works: every setting back to its default but the language; a resolution other than Automatic restarts the shell |
-| | Reset console | Works: after two confirmations, the console restarts and starts as on its first day, in English: the settings, the system's history and the shell's caches go, nothing of a card ([mun-reset](../mun-reset/README.md)). Refused while a card is in the slot or a game runs |
+| | Reset console | Works: after two confirmations, the console restarts and starts as on its first day, asking for the language: the settings, the system's history and the shell's caches go, nothing of a card ([mun-reset](../mun-reset/README.md)). Refused while a card is in the slot or a game runs |
 
 The settings live in `/var/lib/mun-shell/settings.ini`
 (`StateDirectory=mun-shell`). The file is read as untrusted input: a value

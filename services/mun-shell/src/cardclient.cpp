@@ -5,6 +5,8 @@
 #include <QJsonObject>
 #include <QUrl>
 
+#include <algorithm>
+
 CardClient::CardClient(QObject *parent) : QObject(parent)
 {
     m_path = qEnvironmentVariable("MUN_CARDD_SOCKET", QStringLiteral("/run/mun/cardd.sock"));
@@ -99,10 +101,12 @@ void CardClient::handleMessage(const QJsonObject &message)
         m_snapshotSeen = true;
         // Absent from a console without a library.
         m_hasLibrary = message.contains("library");
-        if (m_hasLibrary)
+        if (m_hasLibrary) {
             takeLibraryPart(message.value("library").toObject());
-        else
+        } else {
             m_library.clear();
+            m_libraryMedium = false;
+        }
     } else if (type == QLatin1String("library")) {
         m_hasLibrary = true;
         takeLibraryPart(message.value("library").toObject());
@@ -136,6 +140,24 @@ void CardClient::handleMessage(const QJsonObject &message)
         for (QVariantMap &existing : m_cards) {
             if (existing.value("slot").toString() == slot && existing.value("insertion").toString() == insertion) {
                 existing.insert(QStringLiteral("shape"), message.value("shape").toVariant());
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return;
+    } else if (type == QLatin1String("edition")) {
+        // A card's edition and trust, read off the card service's event loop
+        // once the card is valid and told apart, after its record: Home
+        // knows the last game by its edition. As for `shape`, it is that
+        // slot's only while the insertion is the same.
+        const QString slot = message.value("slot").toString();
+        const QString insertion = message.value("insertion").toString();
+        bool found = false;
+        for (QVariantMap &existing : m_cards) {
+            if (existing.value("slot").toString() == slot && existing.value("insertion").toString() == insertion) {
+                existing.insert(QStringLiteral("edition"), message.value("edition").toVariant());
+                existing.insert(QStringLiteral("trust"), message.value("trust").toVariant());
                 found = true;
                 break;
             }
@@ -185,6 +207,10 @@ void CardClient::takeLibraryPart(const QJsonObject &part)
     }
     if (m_libraryNext >= count) {
         m_library = m_libraryComing;
+        // Every part names every location.
+        const QJsonArray locations = part.value("locations").toArray();
+        m_libraryMedium = std::any_of(locations.begin(), locations.end(),
+                                      [](const QJsonValue &name) { return name.toString() != QLatin1String("console"); });
         m_libraryComing.clear();
         m_libraryNext = -1;
     }

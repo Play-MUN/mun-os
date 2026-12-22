@@ -338,10 +338,11 @@ Item {
     // Once also across shells: the launcher still says the same session to
     // a shell started later, when the game may have been given back, and
     // noting it again would forget where the game is.
-    // Only a session that ended by the game itself says the game ran
-    // (exited, crashed, failed): one that ended for another reason may
-    // never have started, and a launch that ended with this shell still
-    // here did not (LaunchClient.launchFailed). Where its saves are kept
+    // Only some ends say that the game ran: its own (exited, crashed,
+    // failed), and the player's with the system button (closed_by_player).
+    // A session that ended for another reason may never have started, the
+    // player's cancelled launch included, and a launch that ended with this
+    // shell still here did not (LaunchClient.launchFailed). Where its saves are kept
     // and its edition are what the launcher says of the session, never
     // what the console holds when the result is read: by then the medium
     // may be another copy of the game, or another edition of it. A result
@@ -356,11 +357,11 @@ Item {
         notedSession = session
         if (ShellSettings.sessionNoted(session))
             return
-        if (["exited", "crashed", "failed"].indexOf(result.reason) < 0 || !result.title)
+        if (["exited", "crashed", "failed", "closed_by_player"].indexOf(result.reason) < 0 || !result.title)
             return
         const where = result.where === "console" || result.where === "card" ? result.where : ""
         ShellSettings.rememberGame(result.title, result.version || "", where !== "" ? String(result.edition || "") : "",
-                                   where, session)
+                                   where, String(result.storage || ""), session)
     }
     // Play, or an option of the game's menu (`entry`, "" for Play), in the world.
     function launch(entry) {

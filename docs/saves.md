@@ -243,7 +243,7 @@ the shell words them under the result line in the console's language:
 | `restored_previous` | the save was recovered from the previous copy | "The save was recovered from its previous copy." |
 | `restore_damaged` | the save could not be loaded | "The save could not be loaded." |
 | `save_other_generation` | the card's save belongs to another card and was kept from the game | "The save on the card was not used: it does not belong to this game. It is kept on it." |
-| `not_watched` | the launcher restarted and could not watch the saves again | "This session's progress could not be saved: the launcher restarted and could not watch it again." |
+| `not_watched` | the launcher restarted and could not watch the saves again | "This session's progress could not be saved: the console could no longer follow the game." |
 | `save_unconfirmed` | the last save, the game's own or the console's write of its directory, was sent and never answered (`save_timeout`): also when the card was removed or the reader lost while it was on its way | "The console could not confirm the last save on the card." |
 | `saved_earlier` (`saved_at`) | beside `save_unconfirmed` or `not_saved`: an earlier save of the session was confirmed | "An earlier save was confirmed at HH:MM." |
 | `earlier_unconfirmed` | beside `not_saved`, for directory saves: the last write was refused, and one before it with other contents was never answered | "The console could not confirm an earlier save of this session." |

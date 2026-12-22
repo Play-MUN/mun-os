@@ -240,7 +240,7 @@ QtObject {
         case "start_failed": return t("The game could not start", "El juego no pudo arrancar")
         case "interrupted": return t("The session was interrupted", "La sesión se interrumpió")
         case "closed_by_player": return t("Game closed", "Juego cerrado")
-        case "cancelled": return t("Start cancelled", "Arranque cancelado")
+        case "cancelled": return t("Start canceled", "Arranque cancelado")
         case "no_image": return t("The game showed nothing", "El juego no mostró nada")
         case "entry_not_executable": return t("The game has no valid program", "El juego no contiene un ejecutable válido")
         case "prepare_failed":
@@ -274,10 +274,10 @@ QtObject {
                                                        "La consola no pudo comprobar que el juego fuera la edición de la sesión, y no guardó nada.")
                                                    : t("The console could not confirm that the card in the slot is the session's edition, and saved nothing on it.",
                                                        "La consola no pudo comprobar que la tarjeta de la ranura fuera la edición de la sesión, y no guardó nada en ella."))
-        case "interrupted": return title + t("The launcher restarted during the session.", "El lanzador se reinició durante la sesión.")
+        case "interrupted": return title + t("The session was cut short before you left the game.", "La sesión se interrumpió antes de que salieras del juego.")
         case "start_failed": return title + t("The game did not get to start.", "El juego no llegó a arrancar.")
         case "closed_by_player": return title + t("You closed the game with the system button.", "Cerraste el juego con el botón de sistema.")
-        case "cancelled": return title + t("You cancelled the start with the system button.", "Cancelaste el arranque con el botón de sistema.")
+        case "cancelled": return title + t("You canceled the start with the system button.", "Cancelaste el arranque con el botón de sistema.")
         case "no_image": return title + t("It ran without showing a picture, and the console closed it.", "Estuvo en marcha sin mostrar ninguna imagen, y la consola lo cerró.")
         case "entry_not_executable": return title + t("Its program is not one this console can run.", "Su programa no es uno que esta consola pueda ejecutar.")
         case "prepare_failed":
@@ -342,8 +342,8 @@ QtObject {
                                    "No se pudo comprobar si la última partida " + reached + ".")
         case "save_unverified": return t("The console could not check whether the game was writing its saves, and did not copy them during play.",
                                          "No se pudo comprobar si el juego estaba escribiendo sus partidas, y no se copiaron mientras se jugaba.")
-        case "not_watched": return t("This session's progress could not be saved: the launcher restarted and could not watch it again.",
-                                     "La partida de esta sesión no se pudo guardar: el lanzador se reinició y no pudo volver a vigilarla.")
+        case "not_watched": return t("This session's progress could not be saved: the console could no longer follow the game.",
+                                     "La partida de esta sesión no se pudo guardar: la consola ya no podía seguir el juego.")
         case "save_other_generation": return t("The save on the card was not used: it does not belong to this game. It is kept on it.",
                                                "La partida de la tarjeta no se usó: no corresponde a este juego. Se conserva en ella.")
         case "restored_previous": return t("The save was recovered from its previous copy.", "Partida recuperada de la copia anterior.")

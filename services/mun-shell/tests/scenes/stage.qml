@@ -136,6 +136,15 @@ Stage {
                          // The dashboard's own parts, which a game's pre-screen leaves out.
                          dashboard: ["stageArc", "stageBar", "stageHints"].filter(n => stage.find(stage.contentItem, n).visible),
                          row: stage.find(stage.contentItem, "stageWorldRow").visible,
+                         // What stands on the world itself: each word, its colour, and the glass behind it.
+                         words: ["Mark", "Clock", "Name", "Note"].map(key => {
+                             const word = stage.find(stage.contentItem, "stageWorld" + key)
+                             const glass = stage.find(stage.contentItem, "stageWorld" + key + "Glass")
+                             const box = item => { const at = item.mapToItem(null, 0, 0); return [at.x, at.y, at.x + item.width, at.y + item.height] }
+                             return { key: key, shown: word.visible && word.width > 0, glassShown: glass.visible,
+                                      colour: String(word.colour || word.color).slice(-6), plate: String(glass.color).slice(-6),
+                                      opacity: glass.color.a * glass.opacity, box: box(word), glass: box(glass) }
+                         }),
                          plain: stage.find(stage.contentItem, "stageWorldPlain").visible }
             })(),
             dark: stage.goingDown,

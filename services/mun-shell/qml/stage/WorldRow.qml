@@ -6,8 +6,8 @@ import MUN.Shell
 // draws it: Play, the options the game declares (docs/game-cards.md), and
 // Eject safely for a medium in the reader, one pill each, centred. The pill
 // in focus is lit in cream with dark words; the others are glass in the
-// world's plate colour. A word the focused action carries (busy,
-// unavailable, ejecting) stands over the row.
+// world's plate colour (WorldGlass). A word the focused action carries
+// (busy, unavailable, ejecting) stands over the row, on the same glass.
 Item {
     id: root
     property var actions: []       // [{ key, label, value, icon }]
@@ -18,7 +18,14 @@ Item {
     readonly property real rowLeft: Math.min(pills.x, Math.round(width / 2 - Tokens.px(687)))
     readonly property real rowRight: Math.max(pills.x + pills.width, Math.round(width / 2 + Tokens.px(687)))
 
+    WorldGlass {
+        objectName: "stageWorldNoteGlass"
+        around: note
+        across: 26
+        along: 10
+    }
     Label {
+        id: note
         objectName: "stageWorldNote"
         readonly property var focused: root.actions[root.index]
         anchors.horizontalCenter: parent.horizontalCenter
@@ -47,13 +54,11 @@ Item {
                 scale: focused ? 1.05 : 1
                 Behavior on scale { NumberAnimation { duration: 240; easing.type: Easing.OutBack } }
                 // Glass: the world's plate, a faint edge and a highlight at the top.
-                Rectangle {
-                    anchors.fill: parent
+                WorldGlass {
+                    around: pill
+                    x: 0
+                    y: 0
                     visible: !pill.focused
-                    radius: height / 2
-                    color: Qt.rgba(Shape.plate.r, Shape.plate.g, Shape.plate.b, 0.74)
-                    border.width: Math.max(1, Tokens.px(1))
-                    border.color: Qt.rgba(1, 1, 1, 0.16)
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: Math.max(1, Tokens.px(1))

@@ -164,6 +164,7 @@ set(MUN_QML_FILES
     qml/stage/UniverseScreen.qml
     qml/stage/HomeScreen.qml
     qml/stage/GameWorld.qml
+    qml/stage/WorldGlass.qml
     qml/stage/WorldPanel.qml
     qml/stage/WorldRow.qml
     qml/stage/WorldScreen.qml

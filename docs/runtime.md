@@ -282,7 +282,7 @@ session's own files are in memory.
 
 | Stage | Written when |
 |---|---|
-| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card) and its edition when it is known at the launch |
+| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card), what holds a game of the library (`storage`: `console`, or `removable` for any medium) and its edition when it is known at the launch |
 | `staged` | the entry was copied and verified; the shell is still on screen |
 | `shell_stopped` | the shell released the display |
 | `unit_started` | the game's unit was asked to start |
@@ -295,8 +295,8 @@ A session ends with `shell_restored`. One whose last stage is anything
 else was cut short. The next launcher to start closes it with
 `not_finished`, naming that last stage and what restarted
 (`console_restarted` or `launcher_restarted`), and when it was the console
-the shell shows an `interrupted` result for that game, with the place and
-edition its `accepted` stage carries. A session taken up
+the shell shows an `interrupted` result for that game, with the place,
+storage and edition its `accepted` stage carries. A session taken up
 again after a launcher restart is marked `adopted` and continues.
 
 A launch refused before the dashboard stops (`no_display`, `too_hot`,

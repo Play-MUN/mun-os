@@ -484,7 +484,7 @@ failed): one that ended for another reason may never have started, and a
 launch over while the shell was still running did not. What is kept is its
 title, its version, and where its saves are kept and its edition as the
 launcher's result says them of the session (`where`, `console` for a game
-of the library and `card` for a whole card, and `edition`), never as the
+of the library and `card` for a whole card, `storage` and `edition`), never as the
 medium found when the result is read, which may by then be another copy;
 a result that does not say where keeps no edition. They are under `[home]`
 in the player's settings file (`last-where`; a file written before it says
@@ -494,7 +494,11 @@ edition, and only where it saves: a game of the library on the console,
 from whichever place its file is in and under whichever name; a whole card
 on itself. The same edition the other way is another save, chosen in
 Games. A game of the same title is another game, and one remembered
-without an edition or a place is asked for, never guessed. Back from a
+without an edition or a place is asked for, never guessed. With that game
+not at hand, Home names what to put in only when that is certain: its card
+for a whole card; for a game of the library, the removable storage it was
+opened from (`last-storage`), while the reader holds no storage of the
+library. Otherwise it says that the game is not available. Back from a
 session of a whole card, the stage opens that card's world only when the
 result names the card it holds, by its edition. What is read back from the
 file is one line of bounded length or nothing.

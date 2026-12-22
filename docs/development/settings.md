@@ -30,7 +30,7 @@ set, reads as the default.
 `display/reduce-motion`, `audio/system-sounds`, `audio/game-sounds`,
 `shape/mode`, `power/auto-off-hours`; and what Home remembers of the last
 game played: `home/last-title`, `home/last-version`, `home/last-edition`,
-`home/last-key`, and `home/last-session`, the session that game was noted for.
+`home/last-where`, `home/last-storage`, `home/last-key`, and `home/last-session`, the session that game was noted for.
 
 Known Wi-Fi networks are the network service's
 (`/var/lib/mun-wifi`), saved Bluetooth pairings BlueZ's. Console reset

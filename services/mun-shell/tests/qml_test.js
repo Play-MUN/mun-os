@@ -982,9 +982,11 @@ function sessionChecks() {
         }
         return JSON.stringify(kept);
     };
-    const kept = (edition, where) => JSON.stringify([["Tower", "1.0.0", edition, where, "s1"]]);
+    const kept = (edition, where, storage) => JSON.stringify([["Tower", "1.0.0", edition, where, storage || "", "s1"]]);
     let told = note(ended({ where: "console", edition: a }));
     check("noteSession: a game of the library is kept as the launcher says: the console, its edition", told === kept(a, "console"), told);
+    told = note(ended({ where: "console", storage: "removable", edition: a }));
+    check("noteSession: what held its package is kept as the launcher says", told === kept(a, "console", "removable"), told);
     told = note(ended({ where: "card", edition: b }));
     check("noteSession: a whole card is kept as the launcher says: the card, its edition", told === kept(b, "card"), told);
     told = note(ended({ edition: a }));

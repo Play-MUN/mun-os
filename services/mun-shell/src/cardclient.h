@@ -46,6 +46,9 @@ class CardClient : public QObject {
     // state, id, title, version, kind, runnable, edition, trust, cover}).
     Q_PROPERTY(bool libraryAvailable READ libraryAvailable NOTIFY changed)
     Q_PROPERTY(QVariantList library READ library NOTIFY changed)
+    // A medium of the library is in the reader, whatever it holds: the
+    // library names a location besides the console's own.
+    Q_PROPERTY(bool libraryMedium READ libraryMedium NOTIFY changed)
 
 public:
     explicit CardClient(QObject *parent = nullptr);
@@ -62,6 +65,7 @@ public:
     QString socketPath() const { return m_path; }
     bool libraryAvailable() const { return readerAvailable() && m_hasLibrary; }
     QVariantList library() const { return m_library; }
+    bool libraryMedium() const { return m_libraryMedium; }
 
     // Who is handed the active card's cover (its PNG bytes; empty: none)
     // each time the active card changes, before `changed` says so. The
@@ -91,6 +95,7 @@ private:
     QList<QVariantMap> m_cards;   // in service order
     bool m_hasLibrary = false;
     QVariantList m_library;
+    bool m_libraryMedium = false;
     // The library is told in parts (the card service's library.py, parts):
     // those of one generation, in order, are one whole, shown when the last
     // has come. Until then, and if a part is missing, the list shown stays.

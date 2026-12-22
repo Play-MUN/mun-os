@@ -549,6 +549,89 @@ class ShapeConsoleTests(Fixture):
         self.assertTrue(any(line.startswith("guest old") and line.endswith("shape not recorded") for line in lines))
 
 
+class GetSuggestionTests(Fixture):
+    """The command `mun get` ends with starts the build it installed, and
+    touches no console there was: each is run here as `mun play` would."""
+
+    def guest(self, name, build):
+        mundev.create_guest(name, self.root / "builds" / build)
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(vm, "CARD_ROOT", self.root / "cards"))
+        self.enterContext(patch.object(vm, "which", lambda name: name))
+        self.enterContext(patch.object(vm, "run", lambda *a, **k: None))   # qemu-img: the disk is not looked at here
+
+    def suggested(self, build, system="macos"):
+        """What `mun get` says after installing `build`: the arguments of its
+        play command, and every line."""
+        lines = []
+        with patch.object(mundev, "install", return_value=self.root / "builds" / build), \
+                patch.object(mundev, "log", lines.append), \
+                patch.object(vm, "HOST", mundev.vm.host.Host(system, "arm64")):
+            mundev.cmd_get(argparse.Namespace(source="x", name=None))
+        command = lines[0].split("Play: ", 1)[1]
+        self.assertTrue(command.startswith("py mun play" if system == "windows" else "./mun play"), command)
+        return command.split(" play", 1)[1].split(), lines
+
+    def starts(self, options):
+        """The build that `mun play` with these options would start."""
+        parser = argparse.ArgumentParser()
+        for option in ("--guest", "--build", "--card"):
+            parser.add_argument(option)
+        args = parser.parse_args(options)
+        return mundev.ensure_guest(args.guest or "play", args.build).name
+
+    def test_a_first_install_needs_nothing_more(self):
+        self.build("d1221-142350")
+        options, lines = self.suggested("d1221-142350")
+        self.assertEqual((options, len(lines)), ([], 1))
+        self.assertEqual(self.starts(options), "d1221-142350")
+
+    def test_an_earlier_console_stays_and_the_download_starts_in_its_own(self):
+        self.build("d1116-133852")
+        self.guest("play", "d1116-133852")
+        self.build("d1221-142350")
+        options, lines = self.suggested("d1221-142350")
+        self.assertEqual(self.starts(options), "d1221-142350")
+        self.assertEqual(lines[1:], ["the console `play` stays as it is, on build d1116-133852"])
+        self.assertEqual(mundev.guest_builds()["play"], "d1116-133852")
+        # Got again, or got after playing it: the console it already has.
+        self.assertEqual(self.starts(self.suggested("d1221-142350")[0]), "d1221-142350")
+        self.assertEqual(len(mundev.guest_builds()), 2)
+
+    def test_a_name_already_taken_is_never_suggested(self):
+        for name in ("old", "d1221-142350"):
+            self.build(name)
+        self.guest("play", "old")
+        self.guest("d1221-142350", "old")
+        (self.root / "guests" / "d1221-14235-2").mkdir()   # what a destroyed console leaves
+        options, _ = self.suggested("d1221-142350")
+        self.assertEqual(self.starts(options), "d1221-142350")
+        self.assertEqual(mundev.guest_builds()["d1221-142350"], "old")
+
+    def test_a_newer_build_of_ones_own_does_not_take_its_place(self):
+        self.build("d1221-142350")
+        self.build("mine")
+        for name, finished in (("d1221-142350", "2026-12-21T15:06:03Z"), ("mine", "2026-12-22T09:00:00Z")):
+            record = self.root / "builds" / name / "BUILD-INFO.json"
+            record.write_text(json.dumps(dict(json.loads(record.read_text()), built={"finished": finished})))
+        self.assertEqual(mundev.builds()[-1].name, "mine")
+        self.assertEqual(self.starts(self.suggested("d1221-142350")[0]), "d1221-142350")
+
+    def test_a_console_whose_record_cannot_be_read_is_left_alone(self):
+        self.build("d1221-142350")
+        (self.root / "guests" / "play").mkdir(parents=True)
+        (self.root / "guests" / "play" / "guest.json").write_text("{")
+        self.assertEqual(self.starts(self.suggested("d1221-142350")[0]), "d1221-142350")
+
+    def test_windows_is_told_its_own_command_and_the_card_when_there_is_one(self):
+        self.build("d1221-142350")
+        (self.root / "cards").mkdir()
+        (self.root / "cards" / "collect.img").write_bytes(b"")
+        self.assertEqual(self.suggested("d1221-142350", "windows")[0], ["--card", "collect"])
+
+
 class LicenceTests(unittest.TestCase):
     def test_a_download_carries_the_texts_the_image_carries(self):
         texts = mundev.licence_texts()

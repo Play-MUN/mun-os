@@ -335,6 +335,36 @@ def welcomed(settings: str = "") -> str:
     return "[interface]\nwelcomed=on\n" + settings
 
 
+def surface_colours(card: dict) -> dict:
+    """The surface colours of a record's exported identity."""
+    document = json.loads((Path(card["shape"]["path"]) / shape.MANIFEST).read_text(encoding="utf-8"))
+    return document["surfaces"]["colours"]
+
+
+def words_hold(checks: "Checks", name: str, world: dict, colours: dict, shown: list) -> None:
+    """The words that stand on a game's world itself (`words` of a stage
+    probe): exactly `shown` are there, in the game's own colours, each within
+    its glass and no two glasses touching, and each legible over any world
+    by the checker's own proof (docs/shape.md, "Contrast")."""
+    words = [w for w in world["words"] if w["shown"]]
+    checks.expect(name, f"over the world stand {', '.join(shown)}, each on its glass, in the game's colours",
+                  [w["key"] for w in words] == shown
+                  and [w["key"] for w in world["words"] if w["glassShown"]] == shown
+                  and all("#" + w["colour"].lower() == colours["text"].lower() for w in words)
+                  and all("#" + w["plate"].lower() == colours["plate"].lower() for w in words), (world["words"], colours))
+    checks.expect(name, "each reads at 4.5:1 over any world, from black to white",
+                  all(shape.proven([("#" + w["colour"], shape.TEXT_RATIO)], w["opacity"],
+                                   shape.plate_vertices("#" + w["plate"], "plain")) for w in words), words)
+    apart = all(a["glass"][2] <= b["glass"][0] or b["glass"][2] <= a["glass"][0]
+                or a["glass"][3] <= b["glass"][1] or b["glass"][3] <= a["glass"][1]
+                for i, a in enumerate(words) for b in words[i + 1:])
+    checks.expect(name, "each lies within its glass, on the screen, and no two glasses meet",
+                  apart and all(w["glass"][0] < w["box"][0] and w["glass"][1] < w["box"][1]
+                                and w["glass"][2] > w["box"][2] and w["glass"][3] > w["box"][3]
+                                and w["glass"][0] >= 0 and w["glass"][1] >= 0 and w["glass"][2] <= 1920
+                                and w["glass"][3] <= 1080 for w in words), words)
+
+
 def run_stage(shell: "Shell", name: str, config: dict, welcome_done: bool = True, **options) -> str:
     """Runs the stage's scene (stage.qml) as the shell starts after a game:
     the runtime directory holds the start-up's marker, so the stage comes up
@@ -4316,11 +4346,29 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       not at["ground"], at)
         checks.expect(name, "and over it the pre-screen is the game's: its row at the foot, nothing of the dashboard's",
                       at["row"] and not at["plain"] and at["dashboard"] == [], at)
+        words_hold(checks, name, probes["world"]["world"], surface_colours(reef), ["Mark", "Clock", "Name"])
         at = probes["gone"]
         checks.expect(name, "Eject safely lets the medium go: its world leaves and the grid is back, without it",
                       probes["eject"]["world"]["index"] == 1 and [m.get("type") for m in received].count("release") == 1
                       and not at["world"]["open"] and not at["world"]["drawn"] and at["games"]["titles"] == []
                       and not any(m.get("type") == "launch" for m in received), (at["world"], received))
+
+    # The paper sample: dark words on a light plate. A name too long for its
+    # room, and Eject safely, whose word stands over the row until the
+    # service answers (it does not here).
+    name = "stage-world-words"
+    paper = record(insertion(904), export(exports, insertion(904), SAMPLES / "paper"))
+    paper = dict(paper, info=dict(paper["info"], title="Northline and the Lighthouse at the End of the Long Winter Sea",
+                                  kind="game", entry="content/paper", root="content", runnable=True))
+    probes, received, output = world_run(
+        name, to_grid[:2] + [{"wait": 1500, "key": "a"}] + keys("a") + [{"wait": 7000, "probe": "world"}] + keys("down", "a")
+        + [{"wait": 400, "probe": "ejecting"}, {"wait": 50, "grab": "ejecting"}],
+        first=paper, answer=lambda service, cardd, message: message.get("type") == "release")
+    ok = len(probes) == 2 and all(p["world"]["open"] and p["world"]["drawn"] for p in probes.values())
+    checks.expect(name, "the stage answers every step in a light game's world", ok, output[-900:])
+    if ok:
+        words_hold(checks, name, probes["world"]["world"], surface_colours(paper), ["Mark", "Clock", "Name"])
+        words_hold(checks, name, probes["ejecting"]["world"], surface_colours(paper), ["Mark", "Clock", "Name", "Note"])
 
     # A medium in the reader does not close the library. A game of the
     # console is chosen: the card service sets the medium aside (waiting,

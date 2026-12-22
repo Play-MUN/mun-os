@@ -143,6 +143,9 @@ class Shape : public QObject {
     // plates of their proven opacity when a world is drawn behind them.
     Q_PROPERTY(bool plated READ plated NOTIFY changed)
     Q_PROPERTY(qreal neutralOpacity READ neutralOpacity NOTIFY changed)
+    // The least opacity at which `text` holds on `plate`, plain, over any
+    // world: for words that stand on the world itself (WorldGlass.qml).
+    Q_PROPERTY(qreal wordsOpacity READ wordsOpacity NOTIFY changed)
     // A colour for the game's hand-over veil on which MUN's hand-over text
     // keeps its contrast (the palette's deep, else invalid: MUN's).
     Q_PROPERTY(QColor veil READ veil NOTIFY changed)
@@ -179,6 +182,7 @@ public:
     QString root() const { return m_root; }
     bool plated() const { return m_plated; }
     qreal neutralOpacity() const { return m_neutralOpacity; }
+    qreal wordsOpacity() const { return m_wordsOpacity; }
     QColor veil() const { return m_veil; }
 
     // QML runs the transitions: the identity begins to show with `kind`,
@@ -279,6 +283,7 @@ private:
     QString m_root;
     bool m_plated = false;
     qreal m_neutralOpacity = 1;
+    qreal m_wordsOpacity = 1;
     QColor m_veil;
     // Each surface's plan (docs/shape.md, "Contrast"): plan and bridge colour.
     struct Plan {

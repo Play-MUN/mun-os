@@ -550,6 +550,15 @@ Home: its coming in after an insertion or after a game, Play in focus and
 out of it, a launch, a launch refused or over before the game started, and
 its leaving. Its menu sounds play there too, MUN's under a dialog.
 
+The words that stand on the world itself (MUN's mark, the time with its
+moon and network, the game's name, and the word over the row) take the
+game's text colour and stand on its glass (`WorldGlass`), as the row's
+buttons do. The glass is the game's plate colour at 74 %, or more where its
+text needs it to keep 4.5:1 over any world (`Shape.wordsOpacity`,
+[docs/shape.md](../../docs/shape.md), "Contrast"). Nothing is measured on
+screen, so nothing changes while the world moves. A name too long for its
+room beside the time ends in an ellipsis.
+
 A launch the launcher refuses, and an ejection or a giving back it
 refuses, are said in a dialog with the reason; the world stays as it was,
 so that either can be tried again. A medium still in use is told why, as

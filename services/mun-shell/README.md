@@ -1089,7 +1089,7 @@ it cannot do.
 | | Updates | Not available yet |
 | | Developer mode | Informs: set by the image (on for a development build) |
 | | Reset settings | Works: every setting back to its default but the language; a resolution other than Automatic restarts the shell |
-| | Reset console | Works: after two confirmations, the console restarts and starts as on its first day, in English: the settings, the system's history and the shell's caches go, nothing of a card ([mun-reset](../mun-reset/README.md)). Refused while a card is in the slot or a game runs |
+| | Reset console | Works: after two confirmations, the console restarts and starts as on its first day, asking for the language: the settings, the system's history and the shell's caches go, nothing of a card ([mun-reset](../mun-reset/README.md)). Refused while a card is in the slot or a game runs |
 
 The settings live in `/var/lib/mun-shell/settings.ini`
 (`StateDirectory=mun-shell`). The file is read as untrusted input: a value

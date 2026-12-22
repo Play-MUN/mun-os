@@ -18,7 +18,7 @@ What it never does:
 
 | Path or data | What it is | Reset console | Managed by |
 | --- | --- | --- | --- |
-| `/var/lib/mun-shell/settings.ini`, and `/var/lib/mun-shell/settings.ini.*` (a write cut short, its lock) | the player's settings, the language included | deleted: the next start is in English with the defaults | MUN Shell |
+| `/var/lib/mun-shell/settings.ini`, and `/var/lib/mun-shell/settings.ini.*` (a write cut short, its lock) | the player's settings, the language included | deleted: the next start has the defaults and asks for the language | MUN Shell |
 | `/var/cache/mun-shell/` | the shell's font cache | emptied; fontconfig makes it again | MUN Shell, fontconfig |
 | `/var/lib/mun-wifi/` | the Wi-Fi networks the player chose, their passphrases, and whether Wi-Fi was turned off | emptied: Wi-Fi is on and knows no network | mun-network, wpa_supplicant |
 | `/var/lib/mun-internet/` | the player's leave for the console to connect at all | emptied: the console is offline until it is given again | mun-network |

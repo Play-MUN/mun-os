@@ -11,13 +11,13 @@ consola virtual.
 > ARM64 experimental para una consola virtual, no la consola en sí.
 > [Lo que funciona y lo que todavía no](#lo-que-funciona-hoy-y-lo-que-todavía-no).
 
-![MUN OS v0.1.0-dev.6 en la consola virtual: la prepantalla de MUN Collect vestida con el ejemplo sea, la hora y el título del juego arriba y su fila abajo: Jugar y Retirar con seguridad](docs/images/opening.es.jpg)
+![MUN OS v0.1.0-dev.6 en la consola virtual: Reef, el ejemplo del movimiento de MUN Shape, un mar de coral con su portal detrás de la hora y la fila de abajo: Jugar y Retirar con seguridad](docs/images/opening.es.jpg)
 
 - **[Prueba MUN OS](docs/es/getting-started.md).** Descarga la versión
   preliminar y arranca la consola virtual, sin compilar: necesitas Python y
   QEMU ([compatibilidad](docs/es/compatibility.md)). **No trae juegos:** solo
-  los ejemplos propios de MUN OS, como MUN Collect, el pequeño juego de
-  prueba de estas imágenes.
+  los ejemplos propios de MUN OS, como Reef, el de la imagen de
+  arriba, y MUN Collect, un pequeño juego de prueba.
 - **[Haz un juego para MUN](docs/es/guides/create-game-card.md).** Empaqueta
   tu juego, [trae uno que ya exista](docs/es/guides/port-a-game.md) y
   [viste la consola con él](docs/es/guides/shape-your-game.md) con MUN Shape.
@@ -45,21 +45,21 @@ reparar y que además es un kit de desarrollo.
 MUN OS v0.1.0-dev.6 es una versión preliminar de desarrollo. En la consola
 virtual:
 
-- **Inicio** muestra un arco de navegación con Juegos, Universo, Inicio,
-  Configuración y Apagar. Las imágenes que incluyen el
-  [sonido de arranque](os/README.md#the-start-ups-sound) (en inglés)
-  reproducen antes una breve introducción. En Configuración puedes ajustar
-  la resolución y la frecuencia de la pantalla, el sonido, la red, los
-  mandos, el idioma (español o inglés), la hora, la apariencia, la
-  privacidad, el almacenamiento y las opciones del sistema.
+- **Inicio** aparece tras una breve introducción, con un arco de navegación
+  con Juegos, Universo, Inicio, Configuración y Apagar. En Configuración
+  puedes ajustar la pantalla, el sonido, la red, los mandos, el idioma
+  (español o inglés), la hora, la apariencia y las opciones del sistema. Las
+  secciones *Almacenamiento* y *Privacidad* aparecen en la lista y dicen
+  *No disponible todavía*.
 - **Juegos** muestra la biblioteca: juegos guardados como archivos en la
   consola, o en una carpeta llamada `MUN` de una microSD normal
-  ([biblioteca](docs/library.md), en inglés; experimental). Al elegir uno se
-  abre su **prepantalla**: el juego tiene la pantalla, con su propia fila de
+  ([biblioteca](docs/library.md), en inglés; experimental). La interfaz
+  todavía no puede copiar un juego a la consola. Al elegir uno se abre su **prepantalla**: el juego tiene la pantalla, con su propia fila de
   opciones (Jugar y las que declare, como Logros o Galería), y B vuelve.
-- **Mandos.** Un mando Bluetooth o USB maneja todos los menús y los juegos lo
-  leen; Configuración empareja y olvida mandos Bluetooth, y la barra de
-  arriba los muestra con su batería. El teclado también sirve.
+- **Teclado y mandos.** El teclado maneja la consola virtual, que no tiene
+  Bluetooth. En [MUN Dev](docs/es/mun-dev.md) un mando maneja todos los menús
+  y los juegos lo leen; Configuración empareja y olvida mandos Bluetooth, y
+  la barra de arriba los muestra con su batería.
 - **Los juegos se ejecutan aislados**, se validan antes de que se ejecute
   nada suyo y devuelven la consola terminen como terminen; el botón del
   sistema de la consola termina un juego en cualquier momento. Los juegos
@@ -84,8 +84,7 @@ virtual:
 
 Son capturas de la consola virtual
 ([de dónde sale cada imagen](docs/images/README.md), en inglés); la de
-arriba es la prepantalla de MUN Collect vestida con el ejemplo sea, el
-primero de MUN Shape.
+arriba es la prepantalla de Reef, el ejemplo del movimiento de MUN Shape.
 
 **MUN Dev** es el perfil experimental para la Radxa Dragon Q6A. Admite
 1080p a 60 Hz por HDMI, sonido, mandos Bluetooth y una biblioteca en

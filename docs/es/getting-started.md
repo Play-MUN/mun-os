@@ -44,7 +44,7 @@ más ([abajo](#construir-la-imagen-tú-mismo)).
 Las herramientas son este repositorio. O lo clonas:
 
 ```sh
-git clone https://github.com/Play-MUN/mun-os.git
+git clone --branch v0.1.0-dev.6 https://github.com/Play-MUN/mun-os.git
 cd mun-os
 ```
 
@@ -59,14 +59,12 @@ Una versión preliminar trae la imagen, su registro (`BUILD-INFO.json`),
 cuatro tarjetas (MUN Collect, el pequeño juego de prueba de MUN OS; MUN
 Collect vestido con el ejemplo `sea` de MUN Shape; MUN Collect vestido con
 Reef, el ejemplo del movimiento de MUN Shape; y la MUN Test Card), los
-textos de las licencias y `release.json`, que lista cada archivo con su
+textos de las licencias y `release.json`, que lista esos archivos con su
 tamaño y su SHA-256. No trae más juegos que estos ejemplos. Estas páginas
-son de la v0.1.0-dev.6; si todavía no está en la
-[página de versiones](https://github.com/Play-MUN/mun-os/releases), usa la
-última versión preliminar que haya allí, con las páginas de su propia
-etiqueta, o construye la imagen de esta rama
-([construir la imagen tú mismo](#construir-la-imagen-tú-mismo)). Pásale a
-`./mun get` la dirección de su `release.json`:
+son de la v0.1.0-dev.6; una versión preliminar anterior tiene las páginas de
+su propia etiqueta. Si ya tienes una, lee antes
+[Si vienes de una versión anterior](#si-vienes-de-una-versión-anterior).
+Pásale a `./mun get` la dirección de su `release.json`:
 
 ```sh
 ./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6/release.json
@@ -87,23 +85,50 @@ versión tiene; una imagen que no se contiene entera a sí misma (una que
 leería otro archivo de tu ordenador como su disco). Nada de eso ocurre con
 una versión de la página de versiones.
 
-Si jugaste una versión preliminar anterior, su consola (`play`) sigue con
-aquella imagen: una consola conserva la imagen con la que se creó, y una
-nueva se crea con la imagen construida más recientemente que tengas, que no
-tiene por qué ser esta descarga. Arranca esta por su nombre, en una consola
-propia: `./mun dev list` muestra el nombre con que se instaló
-(`d<mes><día>-<hora>` de su build, salvo que elijas uno con
-`./mun get … --name NAME`).
+### Si vienes de una versión anterior
 
-```sh
-./mun play --build NAME --guest NAME
-```
+Tus tarjetas y las partidas que guardan sirven tal cual: una partida guardada
+con la v0.1.0-dev.5 continúa en la v0.1.0-dev.6. En la carpeta que ya tienes:
 
-Usa `--guest NAME` también en las órdenes de más abajo, y `NAME` donde digan
-`play` (`./mun dev vm NAME card-attach collect`,
-`./mun dev vm NAME shell-log`, `.local/mun/guests/NAME/`). La consola
-anterior se queda como estaba, con sus propios ajustes; tus tarjetas y sus
-partidas sirven en las dos.
+1. Pon las herramientas en la versión nueva:
+
+   ```sh
+   git fetch --tags
+   git checkout v0.1.0-dev.6
+   ```
+
+   Si en su lugar desempaquetaste un archivo, desempaqueta el nuevo y copia tu
+   carpeta `.local/gamecards` dentro de su `.local`.
+
+2. Instalar una versión nunca sustituye una tarjeta, así que conservarías el
+   Reef anterior. Para tener el de esta versión, cambia el nombre del tuyo
+   **antes** de instalar. Esto no cambia nada si ya hay un `reef-dev5.img`:
+
+   ```sh
+   test -e .local/gamecards/reef-dev5.img || mv -n .local/gamecards/collect-reef.img .local/gamecards/reef-dev5.img
+   ```
+
+   En Windows, `ren .local\gamecards\collect-reef.img reef-dev5.img`, que
+   rechaza un nombre ya ocupado.
+
+3. Instala la imagen con la orden `./mun get` de arriba.
+
+4. Arráncala en una consola propia. La consola que tenías (`play`) sigue con
+   su imagen, así que `./mun play` a secas, o la orden que sugiere al terminar
+   el `./mun get` de esta versión, vuelve a abrir la versión anterior.
+   `./mun dev list` muestra el nombre con que se instaló la imagen nueva
+   (`d<mes><día>-<hora>` de su build, salvo que elijas uno con
+   `./mun get … --name NAME`):
+
+   ```sh
+   ./mun play --build NAME --guest dev6
+   ```
+
+Ese es el `./mun play` de la sección 4: sigue desde ahí. Usa `--guest dev6`
+también en las órdenes de más abajo, y `dev6` donde digan
+`play` (`./mun dev vm dev6 card-attach collect`, `.local/mun/guests/dev6/`).
+La consola anterior se queda como estaba, con sus propios ajustes y lo que
+hubiera guardado en la propia consola.
 
 ## 4. Arranca la consola y recórrela
 
@@ -112,8 +137,9 @@ partidas sirven en las dos.
 ```
 
 La consola se abre en una ventana, con sonido por la salida del propio
-ordenador (ventana, teclado y sonido se han comprobado en macOS por ahora).
-La ventana tiene el teclado mientras está delante:
+ordenador (comprobado en macOS por ahora: [compatibilidad](compatibility.md)).
+En un Mac la introducción suele reproducirse sin su sonido; los menús sí
+suenan. La ventana tiene el teclado mientras está delante:
 
 | Tecla | En la consola |
 | --- | --- |
@@ -137,7 +163,9 @@ necesita ninguna), la fase de la luna y la hora.
 
 *Configuración* tiene *Pantalla* (la resolución, que la ventana sigue),
 *Sonido*, *Mandos*, *Almacenamiento*, *Red*, *Apariencia*, *Privacidad*,
-*Idioma y hora* (español o inglés) y *Sistema*. *Sistema* ›
+*Idioma y hora* (español o inglés) y *Sistema*. *Almacenamiento* y
+*Privacidad* dicen *No disponible todavía*, y la consola virtual no tiene
+adaptador de Bluetooth ni de Wi-Fi: son para [MUN Dev](mun-dev.md). *Sistema* ›
 *Restablecer ajustes* conserva el idioma; *Restablecer la consola* la
 devuelve a su primer día: no se toca nada de una tarjeta.
 
@@ -201,8 +229,6 @@ prepantalla está bajo el agua. Juégalo, vuelve, retíralo; *Apagar* termina la
 prueba. Tus propias tarjetas solo se leen. El otro ejemplo es
 `examples/shape/paper`.
 
-![La prepantalla de MUN Collect vestida con el ejemplo sea: un mundo bajo el agua detrás de la hora, el título del juego y su fila](../images/opening.es.jpg)
-
 Sin e2fsprogs, la tarjeta ya vestida de la propia versión muestra lo mismo:
 `./mun play --card collect-sea` (se instala como
 `.local/gamecards/collect-sea.img` junto a MUN Collect, con partidas
@@ -218,6 +244,8 @@ Instalar una versión nunca sustituye una tarjeta que ya tengas.
 ```sh
 ./mun play --card collect-reef
 ```
+
+![Una prepantalla vestida con Reef: un mar de coral con su portal detrás de la hora, el título y su fila](../images/opening.es.jpg)
 
 *Configuración* › *Apariencia* › *MUN Shape* (Completo, Solo colores,
 Desactivado) y *Reducir movimiento* cambian cuánto ves.

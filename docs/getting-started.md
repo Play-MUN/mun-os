@@ -37,10 +37,10 @@ Building the image needs more again ([below](#build-the-image-yourself)).
 
 ## 2. The tools
 
-The tools are this repository. Either clone it:
+The tools are this repository. Either clone it at the release:
 
 ```sh
-git clone https://github.com/Play-MUN/mun-os.git
+git clone --branch v0.1.0-dev.6 https://github.com/Play-MUN/mun-os.git
 cd mun-os
 ```
 
@@ -54,11 +54,10 @@ A preview release carries the image, its record (`BUILD-INFO.json`), four
 cards (MUN Collect, MUN OS's small test game; MUN Collect dressed in the
 `sea` MUN Shape sample; MUN Collect dressed in Reef, the example of MUN
 Shape's motion; and the MUN Test Card), the licence texts and
-`release.json`, which lists every file with its size and SHA-256. It brings
-no games but these examples. These pages are for v0.1.0-dev.6; if it is not
-on the [releases page](https://github.com/Play-MUN/mun-os/releases) yet,
-use the latest preview there, with the pages of its own tag, or build this
-branch's image ([build the image yourself](#build-the-image-yourself)).
+`release.json`, which lists those files with their size and SHA-256. It
+brings no games but these examples. These pages are for v0.1.0-dev.6; an
+earlier preview has the pages of its own tag. If you already have one, read
+[Coming from an earlier preview](#coming-from-an-earlier-preview) first.
 Give `./mun get` the address of its `release.json`:
 
 ```sh
@@ -80,22 +79,50 @@ an image that does not hold all of itself (one that would read another file
 of your computer as its disk). None of that happens with a release from the
 releases page.
 
-If you played an earlier preview, its console (`play`) stays on that image:
-a console keeps the image it was made from, and a new one is made from the
-most recently built image you have, which need not be this download. Start
-this one by name, in a console of its own:
-`./mun dev list` shows the name it was installed under (`d<month><day>-<time>`
-of its build, unless you chose one with `./mun get … --name NAME`).
+### Coming from an earlier preview
 
-```sh
-./mun play --build NAME --guest NAME
-```
+Your cards and the saves on them carry over: a game saved with v0.1.0-dev.5
+continues in v0.1.0-dev.6. In the folder you already have:
 
-Use `--guest NAME` in the commands below as well, and `NAME` where they
-say `play` (`./mun dev vm NAME card-attach collect`,
-`./mun dev vm NAME shell-log`, `.local/mun/guests/NAME/`). The earlier
-console stays as it was, with its own settings; your cards and their saves
-work in both.
+1. Bring the tools up to the release:
+
+   ```sh
+   git fetch --tags
+   git checkout v0.1.0-dev.6
+   ```
+
+   If you unpacked an archive instead, unpack the new one and copy your
+   `.local/gamecards` folder into its `.local`.
+
+2. Installing a release never replaces a card, so you would keep the earlier
+   Reef. To get this release's, rename yours **before** installing. This
+   changes nothing if there is a `reef-dev5.img` already:
+
+   ```sh
+   test -e .local/gamecards/reef-dev5.img || mv -n .local/gamecards/collect-reef.img .local/gamecards/reef-dev5.img
+   ```
+
+   On Windows, `ren .local\gamecards\collect-reef.img reef-dev5.img`, which
+   refuses a name already taken.
+
+3. Install the image with the `./mun get` command above.
+
+4. Start it in a console of its own. The console you had (`play`) stays on
+   its image, so `./mun play` alone, or the command this release's
+   `./mun get` suggests when it ends, opens the earlier preview again.
+   `./mun dev list` shows the name the new image was installed under
+   (`d<month><day>-<time>` of its build, unless you chose one with
+   `./mun get … --name NAME`):
+
+   ```sh
+   ./mun play --build NAME --guest dev6
+   ```
+
+That is section 4's `./mun play`: go on from there. Use `--guest dev6` in the
+commands below as well, and `dev6` where they say
+`play` (`./mun dev vm dev6 card-attach collect`, `.local/mun/guests/dev6/`).
+The earlier console stays as it was, with its own settings and anything saved
+on the console itself.
 
 ## 4. Start the console and look around
 
@@ -104,8 +131,9 @@ work in both.
 ```
 
 The console opens in a window, with sound on the computer's own output
-(window, keyboard and sound have been checked on macOS so far). The window
-has the keyboard while it is in front:
+(checked on macOS so far: [compatibility](compatibility.md)). On a Mac the
+intro often plays without its sound; the menus have theirs. The window has
+the keyboard while it is in front:
 
 | Key | In the console |
 | --- | --- |
@@ -129,7 +157,9 @@ yourself is pulling the plug. The line at the top says the network
 
 *Settings* has *Display* (the resolution, which the window follows),
 *Sound*, *Controllers*, *Storage*, *Network*, *Appearance*, *Privacy*,
-*Language and time* (English or Spanish) and *System*. *System* ›
+*Language and time* (English or Spanish) and *System*. *Storage* and
+*Privacy* say *Not available yet*, and the virtual console has no Bluetooth
+or Wi-Fi adapter: those are for [MUN Dev](mun-dev.md). *System* ›
 *Reset settings* keeps the language; *Reset console* returns the console to
 its first day: nothing on a card is touched.
 
@@ -192,8 +222,6 @@ dressed in the `sea` sample. Choose it in Games and its pre-screen is under
 water. Play it, come back, eject it; *Power off* ends the preview. Your own
 cards are only read. The other sample is `examples/shape/paper`.
 
-![MUN Collect's pre-screen dressed in the sea sample: a world under water behind the time, the game's title and its row](images/opening.en.jpg)
-
 Without e2fsprogs, the release's own dressed card shows the same:
 `./mun play --card collect-sea` (it is installed as
 `.local/gamecards/collect-sea.img` beside MUN Collect, with saves of its own).
@@ -207,6 +235,8 @@ never replaces a card you already have.
 ```sh
 ./mun play --card collect-reef
 ```
+
+![A pre-screen dressed in Reef: a coral sea with its portal behind the time, the title and its row](images/opening.en.jpg)
 
 *Settings* › *Appearance* › *MUN Shape* (Full, Colors only, Off) and
 *Reduce motion* change how much of it you see.

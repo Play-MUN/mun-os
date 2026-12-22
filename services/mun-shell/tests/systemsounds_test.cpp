@@ -58,6 +58,7 @@ std::atomic<int> closes{0};
 std::atomic<int> failWrites{0};
 std::atomic<bool> failOpens{false};
 std::atomic<int> opens{0};
+std::atomic<unsigned> latency{0};  // what the last snd_pcm_set_params asked for
 std::atomic<std::chrono::steady_clock::rep> lastWriteOk{0};
 // The loudest sample of each write since `listen` was set: what a fade does.
 bool listen = false;
@@ -125,8 +126,9 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *, snd_pcm_stream_t, int)
     return 0;
 }
 
-int snd_pcm_set_params(snd_pcm_t *, snd_pcm_format_t, snd_pcm_access_t, unsigned int, unsigned int, int, unsigned int)
+int snd_pcm_set_params(snd_pcm_t *, snd_pcm_format_t, snd_pcm_access_t, unsigned int, unsigned int, int, unsigned int latency)
 {
+    fake::latency = latency;
     fake::note();
     fake::hold(fake::Call::SetParams);
     return 0;
@@ -486,6 +488,66 @@ int main(int argc, char **argv)
         std::this_thread::sleep_for(3s);
         expect(fake::opens - afterWindow <= 1, "past the window it is tried at most once in three seconds (kRetry)");
         fake::failOpens = false;
+        delete sounds;
+    }
+
+    {
+        // A device that opens and refuses its first writes, twice, before it
+        // has played anything, and that nobody said to expect: it is
+        // starting. It is expected from its first failure, so the start-up
+        // waits for it, and plays well before kRetry.
+        fake::writes = 0;
+        fake::failWrites = 2;
+        auto *sounds = new SystemSounds(nullptr);
+        expect(!sounds->expecting(), "nobody said to expect a device");
+        const auto from = std::chrono::steady_clock::now();
+        sounds->setAwake(true);
+        expect(waitFor([] { return fake::failWrites < 2; }, 2s), "the first write fails");
+        expect(waitFor([sounds] { return sounds->expecting(); }, 200ms), "from then on the device is expected");
+        const bool plays = waitFor([] { return fake::writes >= 7; }, 3s);
+        expect(plays && secondsSince(from) < 1.5, "it plays in well under kRetry (5 s)");
+        delete sounds;
+    }
+
+    {
+        // What ALSA is asked to keep ahead, and the silence before the
+        // start-up: the unit's (a guest's profile), within bounds, or the
+        // board's 40 ms and 2 s.
+        const struct { const char *buffer, *warm; int wantBuffer, wantWarm; } cases[] = {
+            {nullptr, nullptr, 40, 2000}, {"100", "500", 100, 500}, {"5", "-1", 20, 0},
+            {"9000", "9000", 500, 5000}, {"much", "", 40, 2000}};
+        bool asked = true;
+        for (const auto &c : cases) {
+            c.buffer ? qputenv("MUN_SHELL_SOUND_BUFFER", c.buffer) : qunsetenv("MUN_SHELL_SOUND_BUFFER");
+            c.warm ? qputenv("MUN_SHELL_SOUND_WARM", c.warm) : qunsetenv("MUN_SHELL_SOUND_WARM");
+            fake::writes = 0;
+            fake::latency = 0;
+            auto *sounds = new SystemSounds(nullptr);
+            sounds->setAwake(true);
+            asked = asked && waitFor([] { return fake::writes >= 1; }, 5s) && fake::latency == unsigned(c.wantBuffer) * 1000
+                && sounds->latency() == c.wantBuffer && sounds->warm() == c.wantWarm;
+            delete sounds;
+        }
+        qunsetenv("MUN_SHELL_SOUND_BUFFER");
+        qunsetenv("MUN_SHELL_SOUND_WARM");
+        expect(asked, "the device keeps ahead what the unit asks, within bounds, and 40 ms otherwise");
+    }
+
+    {
+        // One that never plays is not expected for ever: tried often for
+        // kStarting (3 s), once, then every kRetry.
+        fake::opens = 0;
+        fake::failWrites = 1000000;
+        auto *sounds = new SystemSounds(nullptr);
+        sounds->setAwake(true);
+        std::this_thread::sleep_for(1500ms);
+        expect(fake::opens >= 4 && sounds->expecting(), "while it may be starting it is tried every 250 ms or so");
+        std::this_thread::sleep_for(2s);
+        const int afterWindow = fake::opens;
+        expect(!sounds->expecting(), "after 3 s it is no longer expected");
+        std::this_thread::sleep_for(3s);
+        expect(fake::opens - afterWindow <= 2, "and is tried only every 5 s");
+        fake::failWrites = 0;
         delete sounds;
     }
 

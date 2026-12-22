@@ -96,10 +96,17 @@ function soundDevice(spec, time) {
     };
 }
 
+// The silence the device plays before the start-up where the unit says
+// nothing (src/systemsounds.h, MUN_SHELL_SOUND_WARM).
+function defaultWarm() {
+    const header = fs.readFileSync(path.join(__dirname, "..", "src", "systemsounds.h"), "utf8");
+    return Number(/constexpr int kWarm = (\d+);/.exec(header)[1]);
+}
+
 // BootLayer.qml's start-up from start() until it begins: when it began (in
 // seconds since the shell started), whether with its sound, and what it told
 // the journal. `loadedAt`: when the interface has loaded and calls start().
-function startUp(spec, { loadedAt = 1.0, systemSounds = true } = {}) {
+function startUp(spec, { loadedAt = 1.0, systemSounds = true, warm = defaultWarm() } = {}) {
     const source = qml("BootLayer.qml");
     let ms = Math.round(loadedAt * 1000);
     const time = () => ms / 1000;
@@ -107,7 +114,7 @@ function startUp(spec, { loadedAt = 1.0, systemSounds = true } = {}) {
     const layer = {
         t: -1, shown: true, running: false, waiting: false, warming: false, leaving: false, late: false,
         hasIntro: true,
-        kWarm: constant(source, "kWarm"), kWarmLimit: constant(source, "kWarmLimit"),
+        kWarm: warm, kWarmLimit: constant(source, "kWarmLimit"),
         warmFrom: constant(source, "warmFrom"),
         ready_: { restart() {}, stop() {} },
         warm: { running: false, start() { this.running = true; }, stop() { this.running = false; } },
@@ -149,6 +156,13 @@ function startUpChecks() {
     r = startUp({ opensAt: 0.2, playsWellFrom: 0.6 }, { loadedAt: 3.0 });
     check("a device that has played well for 2 s already: the start-up begins at once", r.begunAt === 3.0 && r.sound && r.journal.length === 0,
           "began at " + r.begunAt + " s");
+
+    // No display to wake (MUN_SHELL_SOUND_WARM=500, the qemu-dev profile).
+    r = startUp({ opensAt: 0.2, playsWellFrom: 0.6 }, { warm: 500 });
+    check("where the unit asks for 0.5 s, the start-up waits until the device has played well for that", near(r.begunAt, 1.1) && r.sound,
+          "began at " + r.begunAt + " s");
+    r = startUp({ opensAt: 0.2 }, { warm: 500 });
+    check("and still no more than 3 s for one that never does", near(r.begunAt, 3.7) && r.sound, "began at " + r.begunAt + " s");
 
     // A board's card, which comes after the shell (MUN_SHELL_SOUND_WAIT=30).
     r = startUp({ expectedUntil: 30, opensAt: 6.0, playsWellFrom: 6.4 });

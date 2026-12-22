@@ -14,8 +14,8 @@ the calendar time is kept too but proves nothing on its own):
      "session": "s0123456789", "stage": "unit_started", …}
 
 The stages, in order (docs/runtime.md): `accepted`, `staged`,
-`shell_stopped`, `unit_started`, `running`, `result`, `shell_restored`. A
-session whose last line is not `shell_restored` did not come back to the
+`shell_stopped`, `unit_started`, `running`, `result`, `stopped` (only when
+the launcher ended the game), `shell_restored`. A session whose last line is not `shell_restored` did not come back to the
 shell under this launcher; the next launcher to start closes it with
 `not_finished`, saying whether the console or only the launcher restarted.
 

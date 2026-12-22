@@ -995,8 +995,12 @@ function sessionChecks() {
     check("noteSession: a place it does not know is no place", told === kept("", ""), told);
     told = note(ended({ where: "card", edition: a }), "s1");
     check("noteSession: a session already noted, by this shell or one before, is not kept again", told === "[]", told);
-    told = note(ended({ reason: "card_removed", where: "card", edition: a }));
-    check("noteSession: a session that may never have started is not kept", told === "[]", told);
+    told = note(ended({ reason: "closed_by_player", where: "console", edition: a }));
+    check("noteSession: a game closed with the system button is kept as one that ended by itself", told === kept(a, "console"), told);
+    for (const reason of ["cancelled", "card_removed", "reader_lost", "start_failed", "prepare_failed", "no_image", "interrupted"]) {
+        told = note(ended({ reason: reason, where: "card", edition: a }));
+        check("noteSession: a session that may never have started is not kept: " + reason, told === "[]", told);
+    }
 
     const back = (result, held) => {
         const scope = { LaunchClient: { lastResult: result, hasUnacknowledgedResult: true }, returnedSession: "",

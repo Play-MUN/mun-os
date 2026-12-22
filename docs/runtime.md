@@ -206,7 +206,7 @@ the card in the slot could not be shown to be the session's edition when the
 launcher took the session up again (`edition_unverified`; nothing is written
 to it), the launcher found the session ended while it was not running
 (`interrupted`), or the player held the system button (`cancelled` while the
-game was still being prepared or started, `closed_by_player` once it ran),
+game was still loading, `closed_by_player` once it ran),
 or the game ran without showing a picture (`no_image`, [below](#first-picture)). A failure of the platform around a clean exit is shown
 apart, never as the game's error. The result also carries the outcome of
 saving ([saves.md](saves.md)).
@@ -253,12 +253,20 @@ picture, does not keep the console: a controller's system button
 second. The launcher looks twice a second, so the session ends between 1 and
 1.5 s after the press. A press shorter than that is the game's.
 
-- While the game is being prepared or started, the hold cancels the launch
-  (`cancelled`). A launch cancelled before its copy ends never stops the
-  shell.
-- While the game runs, the hold closes it (`closed_by_player`): its unit is
+- While the game is being prepared or started, or its
+  [first picture](#first-picture) is still waited for, the hold cancels the
+  launch (`cancelled`). A launch cancelled before its copy ends never stops
+  the shell.
+- Once the game runs, the hold closes it (`closed_by_player`): its unit is
   stopped as at any other end, SIGTERM first, and its saves are taken as
   after an exit ([saves.md](saves.md)).
+
+A game that has not ended 3 s after SIGTERM is killed. The player is told
+the same, that they closed the game; that it had to be killed is in the
+[launch record](#launch-record) (`stopped`).
+
+On Home, a game the player closed counts as one that ended by itself: it is
+the last game. A cancelled launch is not, and the last game stays as it was.
 
 The devices are opened read-only and none is grabbed: the game receives
 every event it would receive otherwise, the system button's included. The
@@ -289,6 +297,7 @@ session's own files are in memory.
 | `running` | the unit is active |
 | `first_image` | the game showed its first picture, where that can be told ([first picture](#first-picture)); carries the seconds since the launch was accepted |
 | `result` | the session's result is known; carries its reason and, for the game's own ending, its exit code or signal |
+| `stopped` | the launcher ended the game (the system button, storage removed, no picture) and its unit is gone; carries the game's exit code or signal, systemd's result for the unit (`unit`) and whether the game had to be killed (`forced`) |
 | `shell_restored` | the session was cleaned up and the shell started again |
 
 A session ends with `shell_restored`. One whose last stage is anything

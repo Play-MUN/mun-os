@@ -650,6 +650,7 @@ class SessionManager:
         elif self.state == "stopping":
             status = self.runner.unit_status(self.session["id"])
             if status["finished"] or not status["active"]:
+                self._stopped(status)
                 self._after_stop()
         elif self.state == "saving" and self.deadline and now > self.deadline:
             log(f"session {self.session['id']}: the last save was not answered in time")
@@ -682,12 +683,14 @@ class SessionManager:
 
     def system_button(self) -> None:
         """The player held the system button: back to the dashboard. While
-        the game is still being prepared or started this cancels the launch;
-        once it runs it closes the game, which is stopped as at any other end
-        (SIGTERM first) and whose saves are taken as after an exit."""
+        the game is still being prepared or started, or its first picture is
+        still waited for, this cancels the launch: the player has seen the
+        loading and no game. After that it closes the game. Either way a
+        unit that runs is stopped as at any other end (SIGTERM first) and
+        its saves are taken as after an exit."""
         if self.session is None or self.state not in ("preparing", "starting", "running"):
             return
-        if self.state == "running":
+        if self.state == "running" and self.session.get("image_deadline") is None:
             self._end("closed_by_player", "El jugador cerró el juego con el botón de sistema")
         else:
             self._end("cancelled", "El jugador canceló el arranque con el botón de sistema")
@@ -841,6 +844,20 @@ class SessionManager:
                                             "message": f"La consola no cerró la sesión con normalidad (systemd: {unit_result})"}
             self._record("exited", "La sesión terminó", code=0)
         self._after_stop()
+
+    def _stopped(self, status: dict) -> None:
+        """How a game the launcher had to stop went down, for the journal and
+        the launch record only: the session's result says why it ended, and a
+        player who closed a game that hung closed it all the same. `forced`
+        is systemd's `timeout`: the game was still there STOP_TIMEOUT after
+        SIGTERM and was killed. A signal other than SIGTERM, or an exit code,
+        is the game's own fault as it was closing."""
+        sid = self.session["id"]
+        code, signal, unit = status.get("exit_code"), status.get("signal"), status.get("result")
+        forced = unit == "timeout"
+        log(f"session {sid}: stopped (code={code}, signal={signal}, unit={unit})"
+            + (f": it did not answer within {STOP_TIMEOUT:.0f}s and was killed" if forced else ""))
+        self.record.stage(sid, "stopped", code=code, signal=signal, unit=unit, forced=forced)
 
     def _after_stop(self) -> None:
         """The unit is gone. A directory-save session captures once more

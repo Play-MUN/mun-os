@@ -126,7 +126,10 @@ qcow2 build.
 The window shows the framebuffer the shell draws on and has the guest's
 keyboard focus while it is frontmost. Close the session from inside the shell
 (Power off, confirm) and QEMU exits by itself; closing the window instead kills
-the guest without a clean shutdown. `open` (what `--window` runs) refuses while
+the guest without a clean shutdown. A game that does not answer is left by
+holding Home for two seconds (Fn + left arrow on a Mac laptop;
+`send-key --hold 2000 home`), the console's
+[system button](../docs/runtime.md#on-a-virtual-console). `open` (what `--window` runs) refuses while
 the same guest is already running in the background; stop it first.
 
 `open` also unplugs every card the console releases: choosing Eject safely in

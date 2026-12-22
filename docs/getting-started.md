@@ -140,6 +140,10 @@ the keyboard while it is in front:
 | Arrows | Move |
 | Enter (or A) | Choose, go in |
 | Esc (or B) | Go back |
+| Home, held for two seconds | Leave a game, also one that does not answer (consoles later than v0.1.0-dev.6) |
+
+On a Mac laptop, Home is **Fn** + left arrow. What the game had not saved
+is lost.
 
 The first time, the console asks for its language and whether to use an
 internet connection. *No* is in focus: MUN needs no connection to play, and

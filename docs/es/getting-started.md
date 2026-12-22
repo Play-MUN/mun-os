@@ -146,6 +146,10 @@ suenan. La ventana tiene el teclado mientras está delante:
 | Flechas | Moverse |
 | Intro (o A) | Elegir, entrar |
 | Esc (o B) | Volver |
+| Inicio (Home), mantenida dos segundos | Salir de un juego, también si no responde (consolas posteriores a v0.1.0-dev.6) |
+
+En un portátil Mac, Inicio es **Fn** + flecha izquierda. Lo que el juego no
+hubiera guardado se pierde.
 
 La primera vez, la consola pide su idioma y si quieres conexión a internet.
 *No* tiene el foco: MUN no necesita conexión para jugar, y

@@ -1382,7 +1382,7 @@ class StartupReconcileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "launch"; root.mkdir()
             dest = self.session_dir(root, "sstopped")
-            runner = self.runner(root, {"sstopped": {"active": False, "finished": True, "exit_code": None, "signal": 9}})
+            runner = self.runner(root, {"sstopped": {"active": False, "finished": True, "over": True, "exit_code": None, "signal": 9}})
             store = launchd.ResultStore(None)
             seen_at_removal = []
 
@@ -1429,7 +1429,7 @@ class StartupReconcileTests(unittest.TestCase):
             root = Path(td) / "launch"; root.mkdir()
             self.session_dir(root, "sfailed")
             self.session_dir(root, "sorphan", saves=False)
-            runner = self.runner(root, {"sfailed": {"active": False, "finished": True, "exit_code": 3, "signal": None}})
+            runner = self.runner(root, {"sfailed": {"active": False, "finished": True, "over": True, "exit_code": 3, "signal": None}})
             runner.remove_dir.side_effect = lambda name: shutil.rmtree(root / name)
             h = Harness(None)
             stored = []

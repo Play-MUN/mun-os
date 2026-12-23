@@ -40,6 +40,7 @@ from directory_saves import CARD_NOT_HELD, DIRECTORY_SAVE_SCHEMA, DirectorySync,
 from display_hold import DisplayHold
 from first_image import FirstImage
 from launch_record import LaunchRecord
+from lost_games import LostGames
 import game_cache
 import game_end
 import preflight
@@ -215,6 +216,9 @@ class SessionManager:
         # the games that keep one, and the GPU's faults.
         self.compositor: Optional[CompositorUnit] = None
         self.leftovers: Optional[Leftovers] = None
+        # Set by reconcile_sessions(): the games an earlier launcher left that
+        # could not be taken up, until systemd says that they are over.
+        self.lost: Optional[LostGames] = None
         self.caches: Optional[game_cache.Preparer] = None
         self.gpu_faults: Optional[GpuFaults] = None
         # What needs no answer and may take a second is done beside the loop.
@@ -360,8 +364,11 @@ class SessionManager:
             self._cleanup()
 
     def release_request(self, serial: str) -> Optional[dict]:
-        """Safe removal asks the launcher first: a card with a live session stays."""
-        if self.session and self.session.get("serial") == serial and self.state in ("preparing", "starting", "running", "stopping", "saving"):
+        """Safe removal asks the launcher first: a card with a live session
+        stays. Of a game that could not be taken up it is not known which card
+        is its own: until it is over, none goes."""
+        live = self.session and self.session.get("serial") == serial and self.state in ("preparing", "starting", "running", "stopping", "saving")
+        if live or self.lost is not None:
             return {"ok": False, "error": {"code": "in_use", "message": "La tarjeta tiene una sesión de juego en curso"}}
         return None
 
@@ -655,8 +662,19 @@ class SessionManager:
         return opening or self.closing or self.returning is not None or self.leftovers is not None
 
     def clear_display(self) -> None:
-        """From a launcher's start: the compositors an earlier one left are ended,
-        and the dashboard, when no session was taken up, is asked for after them."""
+        """From a launcher's start: the games it could not take up are ended,
+        then the compositors an earlier one left, and the dashboard, when no
+        session was taken up, is asked for after them. In this order, for a
+        game may still draw, on its compositor or on the display itself."""
+        if self.lost is not None:
+            if not self.lost.gone():
+                return
+            self.lost = None
+            close_lost_launches(self.record, self)
+            if self.session is None:
+                if self.performance is not None:
+                    self.performance.release()
+                self._set_state("idle")
         if self.leftovers is not None and self.leftovers.gone():
             self.leftovers = None
             if self.session is None:
@@ -1533,6 +1551,9 @@ def parse_unit_status(show: str) -> dict:
         return int(value) or None if value.isdigit() else None
     return {"started_at": moment("ExecMainStartTimestampMonotonic"), "exited_at": moment("ExecMainExitTimestampMonotonic"),
             "active": active and not finished, "finished": finished, "result": props.get("Result"),
+            # Nothing of it is left, nor asked for: a unit that is stopping is
+            # still there, and an inactive one with a job is about to be.
+            "over": active_state in ("inactive", "failed") and props.get("Job", "") in ("", "0"),
             "exit_code": None if signal_number else code, "signal": signal_number, "started": started,
             "raw": props}
 
@@ -1653,7 +1674,7 @@ class Runner:
         return told.stdout
 
     def unit_status(self, sid: str) -> dict:
-        show = self._told("show", self.unit_name(sid), "-p", "ActiveState,SubState,Result,ExecMainStatus,ExecMainCode,LoadState,"
+        show = self._told("show", self.unit_name(sid), "-p", "ActiveState,SubState,Job,Result,ExecMainStatus,ExecMainCode,LoadState,"
                           "ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic")
         if "ActiveState=" not in show:
             raise RuntimeError(f"systemd did not say how {self.unit_name(sid)} is")
@@ -1686,7 +1707,15 @@ class Runner:
                 if name.startswith(prefix) and name.endswith(suffix)]
 
     def stop_unit(self, sid: str) -> None:
-        subprocess.run(["systemctl", "stop", "--no-block", self.unit_name(sid)], capture_output=True, check=False)
+        """Ask for the game's end. When it has ended is unit_status()'s to say."""
+        try:
+            done = subprocess.run(["systemctl", "stop", "--no-block", self.unit_name(sid)], capture_output=True, text=True,
+                                  check=False, timeout=QUERY_TIMEOUT)
+            refused = (done.stderr.strip() or f"exit status {done.returncode}") if done.returncode else ""
+        except (OSError, subprocess.SubprocessError) as exc:
+            refused = str(exc)
+        if refused:
+            log(f"session {sid}: systemd did not take the request to stop its game: {refused}")
 
     def freeze(self, sid: str) -> bool:
         """Freeze the unit's cgroup (docs/saves.md); True only once systemd reports it frozen."""
@@ -2012,19 +2041,47 @@ def record_interrupted(results: "ResultStore", sid: str, dest: Path, status: Opt
         + (" (directory saves unconfirmed)" if session.get("saves") else ""))
 
 
+def close_unwatched(manager: SessionManager, dest: Path, remove_dir: Callable[[str], None], notices: Dict[str, dict],
+                    status: Optional[dict] = None) -> None:
+    """Close the session of directory `dest`, which is over and which no
+    launcher supervised to its end: its result, then its files. A session can
+    also leave its directory after its result was stored; that result, with its
+    save confirmation, is kept."""
+    sid = dest.name
+    manager.game_over(sid)
+    if dest.is_dir() and (manager.results.current() or {}).get("session") != sid:
+        record_interrupted(manager.results, sid, dest, status, notices.pop(sid, None))
+    manager.remove_ended(sid, remove_dir)
+
+
 def reconcile_sessions(runner: "Runner", manager: SessionManager, root: Path,
                        cleanup_notices: Optional[Dict[str, dict]] = None) -> bool:
     """At launcher start: adopt the one active game unit that has a session
-    file, and end everything else. A unit that is listed but not active (a
-    failed one kept for its result, or one still stopping) and a session
-    directory with no unit at all both mean a session ended unsupervised:
-    its result is recorded before its directory is removed. True if a
-    session was adopted. `cleanup_notices` (from sweep_cleanups) go with the
-    result of their own session: recorded here, or added to the stored result
-    when that session's result was already stored. Raises, with nothing ended
-    that may still run, when systemd does not say which games there are."""
+    file, and end everything else. A unit that is listed and over (a failed
+    one kept for its result) and a session directory with no unit at all both
+    mean a session ended unsupervised: its result is recorded before its
+    directory is removed. A game that is still there and was not adopted is
+    only asked to stop, and is `manager.lost` until systemd says that it is
+    over (lost_games.py): its session is closed then, by clear_display(). True
+    if a session was adopted. `cleanup_notices` (from sweep_cleanups) go with
+    the result of their own session: recorded here, or added to the stored
+    result when that session's result was already stored. Raises, with nothing
+    ended that may still run, when systemd does not say which games there are."""
     notices = dict(cleanup_notices or {})
     adopted: Optional[str] = None
+
+    def finish(sid: str, status: dict) -> None:
+        # Its cleanup unit, if the game ever ran, comes only now: sweep_cleanups() did not see it. How the game went
+        # down is not told, for it was made to.
+        failed_cleanup = manager._check_cleanup(sid, status.get("started") is not False)
+        if failed_cleanup:
+            notices[sid] = failed_cleanup
+        close_unwatched(manager, root / sid, runner.remove_dir, notices)
+        runner.forget_unit(sid)
+        if sid in notices:
+            manager.attach_notice(sid, notices.pop(sid))
+
+    lost = LostGames(runner, finish, manager.clock, log)
     for unit in runner.list_game_units():
         sid = unit[len(UNIT_PREFIX):-len(".service")]
         session_file = root / sid / "session.json"
@@ -2040,39 +2097,40 @@ def reconcile_sessions(runner: "Runner", manager: SessionManager, root: Path,
                     manager.sync.close()
                 manager.session, manager.sync, manager.reader_lost_at, manager.state = None, None, None, "idle"
                 manager.screen = manager.image = None
-        runner.stop_unit(sid)
-        manager.game_over(sid)
-        if (root / sid).is_dir() and (manager.results.current() or {}).get("session") != sid:
-            record_interrupted(manager.results, sid, root / sid, status, notices.pop(sid, None))
-        manager.remove_ended(sid, runner.remove_dir)
-        runner.forget_unit(sid)
+        if status["over"]:
+            close_unwatched(manager, root / sid, runner.remove_dir, notices, status)
+            runner.forget_unit(sid)
+        else:
+            lost.add(sid)
+    if not lost.gone():
+        manager.lost = lost
+        if adopted is None:
+            manager.state = "stopping"       # a game has the console, though no session is supervised
     for leftover in sorted(root.iterdir()):
-        if leftover.is_dir() and leftover.name != adopted and leftover.name not in manager.pending_dirs:
-            manager.game_over(leftover.name)
-            # A completed session can also leave a directory after an I/O
-            # error. Preserve the result, including its save confirmation.
-            if (manager.results.current() or {}).get("session") != leftover.name:
-                record_interrupted(manager.results, leftover.name, leftover, platform=notices.pop(leftover.name, None))
-            manager.remove_ended(leftover.name, lambda name: remove_session_tree(root / name))
-    for sid, notice in notices.items():
-        manager.attach_notice(sid, notice)
+        if leftover.is_dir() and leftover.name != adopted and leftover.name not in lost.sessions | manager.pending_dirs:
+            close_unwatched(manager, leftover, lambda name: remove_session_tree(root / name), notices)
+    for sid in sorted(notices.keys() - lost.sessions):
+        manager.attach_notice(sid, notices.pop(sid))
     # A crash between hold and start_unit leaves no game unit to trigger cleanup.
-    if adopted is None and manager.performance is not None:
+    if adopted is None and manager.lost is None and manager.performance is not None:
         manager.performance.release()
     return adopted is not None
 
 
 def close_lost_launches(record: LaunchRecord, manager: SessionManager) -> None:
-    """At launcher start, after reconcile_sessions(): close in the launch
-    record every session that never came back to the shell, and tell the
-    player about the one the console itself cut short.
+    """At launcher start, after reconcile_sessions(), and again once the games
+    it left ending are over: close in the launch record every session that
+    never came back to the shell, and tell the player about the one the
+    console itself cut short.
 
     A launcher restart leaves the session's files under LAUNCH_ROOT, and
     reconcile_sessions() has already stored that result. A restart of the
     console (power lost, a hang ended by hand) leaves nothing there: the
     record is then the only witness, and the result is made from it."""
     accepted = {entry["session"]: entry for entry in record.entries() if entry["stage"] == "accepted"}
-    keep = manager.session["id"] if manager.session else None
+    keep = {manager.session["id"]} if manager.session else set()
+    if manager.lost is not None:
+        keep |= manager.lost.sessions
     for sid, last in record.close_unfinished(keep).items():
         same_boot = bool(record.boot) and last.get("boot") == record.boot
         log(f"session {sid}: its launch stopped at stage {last['stage']} "

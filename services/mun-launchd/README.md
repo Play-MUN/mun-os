@@ -99,6 +99,7 @@ step does is in a module of its own, which does not know the session's states:
 | `first_image.py` | whether the game has shown a picture, when, and whether its time is over |
 | `game_end.py` | why a session whose game ended by itself ended |
 | `gpu_fault.py` | whether the kernel says the GPU failed under this game |
+| `lost_games.py` | the games an earlier launcher left running that this one cannot take up: their end, asked for until systemd confirms it |
 | `shell_control.py` | stopping the shell, starting it and knowing that it is back |
 | `game_cache.py` | the game's cache for this launch, and the volume of all of them |
 | `card_link.py`, `save_gate.py`, `directory_saves.py`, `save_units.py`, `launch_frames.py` | the card service, a game's saves and the messages' bounds |
@@ -285,11 +286,22 @@ game's own read-only mount.
   and one that at its start is not told which games there are, which then
   leaves everything as it found it for the next.
 - On start, launchd reconciles: an active game unit with a `session.json` is
-  adopted and supervised to its end; stale units are stopped and stale session
-  directories removed and reported as an `interrupted` result, so a player who
-  pressed Play just before the launcher died is told instead of silently
-  getting the shell back; if nothing is running the shell is started.
-  The record is the session as the launcher knows it, the card's identity
+  adopted and supervised to its end; stale session directories are removed and
+  reported as an `interrupted` result, so a player who pressed Play just
+  before the launcher died is told instead of silently getting the shell back;
+  if nothing is running the shell is started.
+- A game that is still there and cannot be adopted, its record missing or
+  unreadable, is ended (`lost_games.py`). `systemctl stop --no-block` only asks
+  for it, so nothing is given back on the request: until systemd says that the
+  unit is inactive or failed, with no job waiting, its directory, the clocks,
+  its compositor and its place in the launch record stay as they were, the
+  launcher's state is `stopping` and a `launch`, a `select` or a `release` is
+  refused. The launcher serves its clients meanwhile and looks at every tick; a
+  question without an answer is asked again a second later, the request to stop
+  every five, and the journal says what is waited for. Then the session is
+  closed as `interrupted`, or keeps the result it already had, with what that
+  says of its saves; its compositor is ended after it, and the shell started.
+- That record is the session as the launcher knows it, the card's identity
   included: written when the unit starts and written anew, whole or not
   at all, whenever the session learns its card's edition (from an
   `edition` event or a snapshot of its own insertion) or is re-verified on

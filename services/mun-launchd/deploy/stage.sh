@@ -17,7 +17,7 @@ install -d "$DESTDIR$PREFIX" "$DESTDIR/usr/local/libexec" "$DESTDIR/etc/systemd/
 install -m 0755 "$SRC/launchd.py" "$DESTDIR$PREFIX/launchd.py"
 # The launcher's own modules: each does one thing (README.md, "The code").
 MODULES="card_link.py directory_saves.py display_hold.py first_image.py front_display.py game_cache.py game_end.py
-         gpu_fault.py launch_frames.py launch_record.py lifeline.py preflight.py runtime_profiles.py save_gate.py save_units.py
+         gpu_fault.py launch_frames.py launch_record.py lifeline.py lost_games.py preflight.py runtime_profiles.py save_gate.py save_units.py
          session_compositor.py session_display.py shell_control.py system_button.py"
 for module in $MODULES; do
     install -m 0644 "$SRC/$module" "$DESTDIR$PREFIX/$module"

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "services" / "mun-launchd" / "deploy" / "mun-launch-cleanup"
 sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 
+from launchd import parse_unit_status  # noqa: E402
 from session_compositor import CompositorUnit  # noqa: E402
 
 # FAKE_COMPOSITORS is what it says of them until it was asked FAKE_ENDS_AT
@@ -271,6 +272,17 @@ class CleanupHelperTests(unittest.TestCase):
                     with self.subTest(said=said, code=code):
                         _, calls = self.run_helper("sgone", FAKE_SILENT="show" if code else "", FAKE_COMPOSITORS=said.replace("\n", "\\n"))
                         self.assertEqual(self.started_shell(calls), self.launchers_word(said, code))
+
+    def test_a_game_is_over_is_the_same_for_the_launcher_and_without_it(self):
+        # What systemd can say of a game's unit. The helper asks for the list of them, where one that is inactive and
+        # waits for nothing is not; the launcher asks about each. Nothing starts a failed one again: no job goes with it.
+        for active, job in (("active", "0"), ("activating", "412"), ("deactivating", "0"), ("deactivating", "412"),
+                            ("reloading", "0"), ("inactive", "412"), ("inactive", "0"), ("failed", "0")):
+            with self.subTest(active=active, job=job):
+                listed = (active, job) != ("inactive", "0")
+                _, calls = self.run_helper("sgone", FAKE_GAMES="mun-game-sother.service" if listed else "", FAKE_GAME_IS=f"{active} x")
+                over = parse_unit_status(f"LoadState=loaded\nActiveState={active}\nSubState=x\nJob={job}\n")["over"]
+                self.assertEqual(self.started_shell(calls), over)
 
 
 if __name__ == "__main__":

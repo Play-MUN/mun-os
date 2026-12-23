@@ -46,10 +46,10 @@ class FakeRunner:
         if self.fail_start:
             raise RuntimeError("systemd-run failed: no such user")
         self.started.append(sid)
-        self.status[sid] = {"active": True, "finished": False, "result": None, "exit_code": None, "signal": None}
+        self.status[sid] = {"active": True, "finished": False, "over": False, "result": None, "exit_code": None, "signal": None}
 
     def unit_status(self, sid):
-        return self.status.get(sid, {"active": False, "finished": True, "result": "success", "exit_code": 0, "signal": None})
+        return self.status.get(sid, {"active": False, "finished": True, "over": True, "result": "success", "exit_code": 0, "signal": None})
 
     def keep_session(self, sid, session):
         self.records = getattr(self, "records", {})
@@ -63,10 +63,10 @@ class FakeRunner:
 
     def stop_unit(self, sid):
         self.stopped.append(sid)
-        self.status[sid] = {"active": False, "finished": True, "result": "success", "exit_code": None, "signal": 15}
+        self.status[sid] = {"active": False, "finished": True, "over": True, "result": "success", "exit_code": None, "signal": 15}
 
     def finish(self, sid, code=0, signal=None, result="success", started=True):
-        self.status[sid] = {"active": False, "finished": True, "result": result, "exit_code": code, "signal": signal,
+        self.status[sid] = {"active": False, "finished": True, "over": True, "result": result, "exit_code": code, "signal": signal,
                             "started": started}
 
     # A cleanup unit that succeeded, unless a test says otherwise.

@@ -42,7 +42,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Collection, Callable, Dict, List, Optional
 
 VERSION = 1
 # A stage is about 200 bytes and a session about ten of them: this holds
@@ -155,12 +155,12 @@ class LaunchRecord:
             last[entry["session"]] = entry
         return {sid: entry for sid, entry in last.items() if entry["stage"] not in (LAST_STAGE, NOT_FINISHED)}
 
-    def close_unfinished(self, keep: Optional[str] = None) -> Dict[str, dict]:
-        """Close every unfinished session but `keep` (one this launcher took
-        over and still supervises) with a `not_finished` stage that names the
+    def close_unfinished(self, keep: Collection[str] = ()) -> Dict[str, dict]:
+        """Close every unfinished session but those in `keep` (one this launcher
+        took over, or whose game has not ended yet) with a `not_finished` stage that names the
         last stage it reached and what restarted. Returns what was closed:
         the last stage of each, as unfinished() gives it."""
-        closed = {sid: entry for sid, entry in self.unfinished().items() if sid != keep}
+        closed = {sid: entry for sid, entry in self.unfinished().items() if sid not in keep}
         for sid, entry in closed.items():
             cause = "launcher_restarted" if self.boot and entry.get("boot") == self.boot else "console_restarted"
             self.stage(sid, NOT_FINISHED, last_stage=entry["stage"], cause=cause)

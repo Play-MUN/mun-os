@@ -27,6 +27,7 @@ import test_directory_saves as directory_saves  # noqa: E402
 
 GAME_UNIT = ("ActiveState=active\nSubState=running\nResult=success\nExecMainStatus=0\nExecMainCode=0\n"
              "LoadState=loaded\nExecMainStartTimestampMonotonic=123\n")
+GAME_OVER = GAME_UNIT.replace("ActiveState=active", "ActiveState=inactive").replace("running", "dead")
 
 
 class Done:
@@ -50,6 +51,7 @@ class RunningLauncher:
         self.silent = lambda cmd: False         # the questions it does not answer, and in which way:
         self.silence = "fails"                  # or "hangs", or "says nothing" as if it had answered
         self.game = GAME_UNIT
+        self.stopping = GAME_OVER               # what is said of a game from when it is asked to stop
         self.thread = threading.Thread(target=self._main, daemon=True)
         case.addCleanup(shutil.rmtree, self.folder, True)
 
@@ -69,6 +71,8 @@ class RunningLauncher:
             return Done("rw,nosuid,nodev")
         if self.orphan and "mun-compositor" in " ".join(cmd):
             return self.orphan(cmd)
+        if cmd[:3] == ["systemctl", "stop", "--no-block"] and cmd[3].startswith("mun-game-"):
+            self.game = self.stopping
         if cmd[:2] == ["systemctl", "list-units"]:
             return Done("".join(f"mun-game-{sid}.service loaded active running Game session {sid}\n"
                                 for sid in self.units) if "mun-game-*" in cmd else "")
@@ -265,11 +269,38 @@ class SystemdThatDoesNotAnswer(unittest.TestCase):
                     self.gave_nothing_back(launcher, "splay")
                     launcher.alive()
             launcher.silent = lambda cmd: False
-            launcher.game = GAME_UNIT.replace("ActiveState=active", "ActiveState=inactive").replace("running", "dead")
+            launcher.game = GAME_OVER
             launcher.wait(lambda: self.SHELL in launcher.commands, "the shell never came back")
             launcher.wait(lambda: launcher.manager.state == "idle", "the session never ended")
         self.assertEqual([launcher.commands.count(c) for c in (self.CLOCKS, self.SHELL)], [1, 1])
         self.assertLess(launcher.commands.index(self.CLOCKS), launcher.commands.index(self.SHELL))
+
+
+class AGameThatCannotBeTakenUp(unittest.TestCase):
+    """The whole of it is in test_lost_games.py; here, through the launcher's own start and loop."""
+    GAME, SHELL, CLOCKS = "slost", LeftCompositor.SHELL, SystemdThatDoesNotAnswer.CLOCKS
+
+    def test_the_launcher_serves_until_it_ends_and_only_then_the_dashboard_is_asked_for(self):
+        launcher = RunningLauncher(self, HURRY_INTERVAL=0.01)
+        launcher.session_left_running(self.GAME)
+        (launcher.root / self.GAME / "session.json").unlink()
+        launcher.stopping = GAME_UNIT.replace("ActiveState=active", "ActiveState=deactivating") + "Job=412\n"
+        with launcher:
+            looks = lambda: sum(cmd[:3] == ["systemctl", "show", f"mun-game-{self.GAME}.service"] for cmd in launcher.commands)  # noqa: E731
+            before = looks()
+            launcher.wait(lambda: looks() > before + 5, "it is not looked at again")
+            for request, answer in (({"type": "launch"}, "busy"), ({"type": "select", "key": "x"}, "busy"), ({"type": "release", "serial": "NPT-x"}, "in_use")):
+                self.assertEqual(launcher.shell_request(request)["error"]["code"], answer)
+            self.assertEqual(launcher.shell_request(None)["state"], "stopping")
+            self.assertTrue((launcher.root / self.GAME / "work").exists())
+            self.assertFalse([cmd for cmd in launcher.commands if cmd in (self.SHELL, self.CLOCKS)])
+            launcher.game = GAME_OVER
+            launcher.wait(lambda: self.SHELL in launcher.commands, "the shell never came back")
+            launcher.wait(lambda: not launcher.manager.hurried, "it is still waited for")
+            self.assertFalse((launcher.root / self.GAME).exists())
+            self.assertEqual(launcher.shell_request(None)["state"], "idle")
+        self.assertIsNone(launcher.error)
+        self.assertEqual([launcher.commands.count(c) for c in (self.CLOCKS, self.SHELL)], [1, 1])
 
 
 class LoopSurvivalTests(unittest.TestCase):

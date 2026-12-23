@@ -240,8 +240,10 @@ shell, with a small module of MUN OS's own).
   starting or stopping is one that is there. Without an answer nothing
   changes hands: the shell stays down, the clocks stay as the game had them
   and the session goes on. Each question has a limit, 5 s at most, and is
-  asked again; no limit that runs out lets the shell in. The journal says what
-  is waited for. When systemd answers again the shell comes back, once, and
+  asked again; no limit that runs out lets the shell in. A launcher that finds
+  a game it cannot take up, because the session's record is missing or cannot
+  be read, asks for its end and waits for it by the same rule, before the
+  compositor's and the shell's return. The journal says what is waited for. When systemd answers again the shell comes back, once, and
   the next game can start.
 
 ## Display

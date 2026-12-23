@@ -49,7 +49,7 @@ shell-check:
 	sh services/mun-shell/tests/ci/check.sh
 
 # Development tools only. Keep check usable offline with the system Python.
-QUALITY_MODULES := tools/vulkan/shader_cache.py services/mun-launchd/launch_frames.py services/mun-launchd/save_gate.py services/mun-launchd/session_compositor.py services/mun-launchd/lifeline.py \
+QUALITY_MODULES := tools/vulkan/shader_cache.py services/mun-launchd/launch_frames.py services/mun-launchd/save_gate.py services/mun-launchd/session_compositor.py services/mun-launchd/lifeline.py services/mun-launchd/lost_games.py \
                    services/mun-launchd/first_image.py services/mun-launchd/game_end.py services/mun-launchd/gpu_fault.py services/mun-launchd/shell_control.py services/mun-cardd/exfat.py
 # The card service brings in the modules of the card tool that run on the
 # console (validation, saves, editions, Shape); mypy.ini holds the options.

@@ -235,6 +235,14 @@ shell, with a small module of MUN OS's own).
   then it serves its clients and refuses a launch as `busy`. Without a
   launcher, the restore unit ends them and waits
   (`mun-shell-restore.service`), unless a game goes on or a launcher is back.
+- **Three answers, not two.** Whether a game is left is asked of systemd too,
+  and the answer is that one is, that none is, or none at all. A game that is
+  starting or stopping is one that is there. Without an answer nothing
+  changes hands: the shell stays down, the clocks stay as the game had them
+  and the session goes on. Each question has a limit, 5 s at most, and is
+  asked again; no limit that runs out lets the shell in. The journal says what
+  is waited for. When systemd answers again the shell comes back, once, and
+  the next game can start.
 
 ## Display
 

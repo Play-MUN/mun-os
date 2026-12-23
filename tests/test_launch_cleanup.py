@@ -15,18 +15,20 @@ sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 
 from session_compositor import CompositorUnit  # noqa: E402
 
-# FAKE_COMPOSITORS is what it says of them ("fails": no answer) until it was
-# asked FAKE_ENDS_AT times, and then that they ended.
+# FAKE_COMPOSITORS is what it says of them until it was asked FAKE_ENDS_AT
+# times, and then that they ended. It does not answer (FAKE_SILENCE: how it
+# exits then) FAKE_LOST, one call by its number, nor the verb FAKE_SILENT until it
+# was asked FAKE_ANSWERS_AT times.
 FAKE_SYSTEMCTL = """#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
+[ "$(grep -c "" "$FAKE_LOG")" != "$FAKE_LOST" ] || exit "$FAKE_SILENCE"
+[ "$1" != "$FAKE_SILENT" ] || [ "$(grep -c "^$1" "$FAKE_LOG")" -ge "${FAKE_ANSWERS_AT:-1000}" ] || exit "$FAKE_SILENCE"
 case "$1" in
     is-active) [ "$FAKE_LAUNCHD" = active ] && exit 0 || exit 3 ;;
-    list-units) [ "$FAKE_GAMES" != fails ] || exit 1
-        [ -n "$FAKE_GAMES" ] && echo "$FAKE_GAMES loaded active running Game session"; exit 0 ;;
+    list-units) [ -n "$FAKE_GAMES" ] && echo "$FAKE_GAMES loaded ${FAKE_GAME_IS:-active running} Game session"; exit 0 ;;
     show) if [ "$(grep -c "^show" "$FAKE_LOG")" -ge "${FAKE_ENDS_AT:-1000}" ]; then
               printf 'ActiveState=inactive\\nJob=0\\n'
           else
-              [ "$FAKE_COMPOSITORS" != fails ] || exit 1
               printf "$FAKE_COMPOSITORS"
           fi ;;
     start) exit "${FAKE_START_STATUS:-0}" ;;
@@ -38,12 +40,14 @@ ASKED = "show mun-compositor@*.service -p ActiveState,Job"
 STOP = "stop --no-block mun-compositor@*.service"
 HOME = "start --no-block mun-shell.service"
 RESTORE = "start --no-block mun-shell-restore.service"
-
+AGAIN = "restart --no-block mun-shell-restore.service"
+CLOCKS = "stop mun-performance.service"
+QUESTIONS = ("is-active", "list-units", "show")
 
 # coreutils' timeout, which the console has and a host may lack (the macOS
-# 15 runners of CI): the limit is not what these tests check, so the command runs
-# as given, and the fake systemctl records it.
+# 15 runners of CI): the command runs as given, and the limit is written down.
 FAKE_TIMEOUT = """#!/bin/sh
+echo "$1" >> "$FAKE_LIMITS"
 shift
 exec "$@"
 """
@@ -62,9 +66,10 @@ class CleanupHelperTests(unittest.TestCase):
         for name, text in (("timeout", FAKE_TIMEOUT), ("sleep", "#!/bin/sh\nexit 0\n")):
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
-        self.log = base / "systemctl.log"
+        self.log, self.limits = base / "systemctl.log", base / "limits.log"
         self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", MUN_LAUNCH_ROOT=str(self.root),
-                        FAKE_LOG=str(self.log), FAKE_LAUNCHD="inactive", FAKE_GAMES="", FAKE_COMPOSITORS="")
+                        FAKE_LOG=str(self.log), FAKE_LIMITS=str(self.limits), FAKE_LAUNCHD="inactive", FAKE_GAMES="",
+                        FAKE_COMPOSITORS="", FAKE_LOST="", FAKE_SILENT="", FAKE_SILENCE="1")
 
     def session(self, sid, directory_saves=True):
         dest = self.root / sid
@@ -76,12 +81,20 @@ class CleanupHelperTests(unittest.TestCase):
             (dest / "sync").mkdir()
         return dest
 
-    def run_helper(self, arg, **env):
-        self.log.write_text("")
-        result = subprocess.run(["sh", str(HELPER), arg], env=dict(self.env, **env), capture_output=True, text=True,
-                                timeout=60, check=False)
-        self.said = result.stderr
-        return result.returncode, self.log.read_text().splitlines()
+    def run_helper(self, arg, *more, **env):
+        """One run, or one after the other as a unit's commands: the next one only if the one before did not fail."""
+        self.log.write_text(""); self.limits.write_text("")
+        self.said, code = "", 0
+        for step in (arg, *more):
+            result = subprocess.run(["sh", str(HELPER), step], env=dict(self.env, **env), capture_output=True, text=True,
+                                    timeout=60, check=False)
+            self.said, code = self.said + result.stderr, code or result.returncode
+            if code:
+                break
+        return code, self.log.read_text().splitlines()
+
+    def restore_unit(self, **env):
+        return self.run_helper("--free-display", "--restore-only", **env)
 
     def started_shell(self, calls):
         return any(c.startswith("start") and "mun-shell.service" in c for c in calls)
@@ -137,38 +150,102 @@ class CleanupHelperTests(unittest.TestCase):
             self.assertFalse(self.started_shell(calls))
         self.assertTrue((dest / "game").exists())
 
-    def test_restore_only_starts_the_shell_when_no_game_runs(self):
-        code, calls = self.run_helper("--restore-only", FAKE_LAUNCHD="active")
-        self.assertEqual(code, 0)
-        self.assertTrue(self.started_shell(calls), "the launcher failed: that is why the restore unit runs")
+    def test_a_launcher_that_is_back_brings_the_shell_itself(self):
+        for step in ("--free-display", "--restore-only"):
+            code, calls = self.run_helper(step, FAKE_LAUNCHD="active", FAKE_COMPOSITORS=UP)
+            self.assertEqual((code, calls), (0, ["is-active --quiet mun-launchd.service"]), step)
 
     def test_the_shell_is_not_started_over_a_compositor_that_is_still_there(self):
-        for said in (UP, "ActiveState=deactivating\\n", "ActiveState=inactive\\n\\n" + UP, "fails"):
+        for said in (UP, "ActiveState=deactivating\\n", "ActiveState=inactive\\n\\n" + UP):
             with self.subTest(said=said):
                 code, calls = self.run_helper("--restore-only", FAKE_COMPOSITORS=said)
                 self.assertEqual((code, self.started_shell(calls)), (0, False))
-                self.assertNotIn(RESTORE, calls, "it is the restore unit")
+                self.assertEqual(calls[-1], AGAIN, "it is the restore unit, and a start of it is under way: that one would be taken for it")
                 code, calls = self.run_helper(self.session("sone" + str(len(said))).name, FAKE_COMPOSITORS=said)
                 self.assertEqual((code, self.started_shell(calls)), (0, False))
                 self.assertEqual(calls[-1], RESTORE, "a session's cleanup has a limit of its own: another unit waits")
+
+    def test_no_answer_is_neither_a_yes_nor_a_no(self):
+        """Whichever question it is, whether systemd fails or the time for it runs out: the shell stays down and
+        the clocks up until there is an answer, and then the shell comes, once."""
+        for verb in QUESTIONS:
+            for silence in ("1", "124"):
+                with self.subTest(verb=verb, silence=silence):
+                    code, calls = self.run_helper("sgone", FAKE_SILENT=verb, FAKE_SILENCE=silence)
+                    self.assertEqual((code, calls[-1]), (0, RESTORE), "a session's cleanup leaves it to who can wait")
+                    self.assertFalse({HOME, CLOCKS} & set(calls))
+                    code, calls = self.restore_unit(FAKE_SILENT=verb, FAKE_SILENCE=silence, FAKE_ANSWERS_AT="20")
+                    answered = [i for i, call in enumerate(calls) if call.startswith(verb)][19]
+                    self.assertFalse({HOME, CLOCKS, STOP} & set(calls[:answered]))
+                    self.assertEqual((code, calls.count(HOME), calls.count(CLOCKS), calls[-3:]), (0, 1, 1, [CLOCKS, ASKED, HOME]))
+
+    def test_a_question_lost_anywhere_delays_the_shell_and_no_more(self):
+        """Every call of the two steps lost in its turn, the last look and the shell's own start included."""
+        _, whole = self.restore_unit()
+        self.assertEqual(whole.count(HOME), 1)
+        for lost in range(1, len(whole) + 1):
+            with self.subTest(lost=whole[lost - 1], number=lost):
+                code, calls = self.restore_unit(FAKE_LOST=str(lost))
+                taken = [call for number, call in enumerate(calls, 1) if number != lost]
+                self.assertEqual((taken.count(HOME), calls[-1]), (1, HOME))
+                self.assertEqual(code, int(whole[lost - 1] == CLOCKS), "clocks that were not released stay visible as a failure")
+
+    def test_a_session_s_cleanup_always_leaves_someone_to_bring_the_shell_back(self):
+        _, whole = self.run_helper("sgone")
+        self.assertEqual(whole[-1], HOME)
+        for lost in range(1, len(whole) + 1):
+            with self.subTest(lost=whole[lost - 1], number=lost):
+                _, calls = self.run_helper("sgone", FAKE_LOST=str(lost))
+                taken = [call for number, call in enumerate(calls, 1) if number != lost]
+                self.assertEqual((taken.count(HOME), taken.count(RESTORE)), (1, 0) if whole[lost - 1] == CLOCKS else (0, 1))
+        code, calls = self.run_helper("sgone", FAKE_START_STATUS="1")
+        self.assertEqual((code, calls[-2:]), (1, [HOME, RESTORE]), "it fails, and systemd asks for the restore unit")
+        unit = (HELPER.parent / "mun-launch-cleanup@.service").read_text().splitlines()
+        self.assertIn("OnFailure=mun-shell-restore.service", unit)
+
+    def test_every_question_is_bounded_and_a_session_s_cleanup_fits_in_its_time(self):
+        given = next(int(line[len("TimeoutStartSec="):-1]) for line in (HELPER.parent / "mun-launch-cleanup@.service").read_text().splitlines()
+                     if line.startswith("TimeoutStartSec="))
+        for env in ({}, {"FAKE_START_STATUS": "1"}, {"FAKE_COMPOSITORS": UP}, *({"FAKE_SILENT": verb} for verb in QUESTIONS)):
+            _, calls = self.run_helper("sgone", **env)
+            limits = [float(x) for x in self.limits.read_text().split()]
+            self.assertEqual(len(limits), len(calls), "each through timeout(1)")
+            self.assertLess(sum(limits), given, f"{env}: with every one taking all of its time")
+        _, calls = self.restore_unit(FAKE_COMPOSITORS=UP, FAKE_ENDS_AT="3")
+        self.assertEqual(len(self.limits.read_text().split()), len(calls))
+
+    def test_only_a_game_that_is_over_is_not_there(self):
+        for state in ("active running", "activating start", "deactivating stop-sigterm", "reloading reload", "inactive dead"):
+            # inactive, and listed: its start is waiting for its turn
+            with self.subTest(state):
+                for run in (lambda **env: self.run_helper("sgone", **env), self.restore_unit):
+                    code, calls = run(FAKE_GAMES="mun-game-sother.service", FAKE_GAME_IS=state)
+                    self.assertEqual((code, {HOME, CLOCKS, RESTORE} & set(calls)), (0, set()), "its own cleanup comes after it")
+        _, calls = self.restore_unit(FAKE_GAMES="mun-game-sother.service", FAKE_GAME_IS="failed failed")
+        self.assertEqual(calls.count(HOME), 1, "one that is kept for its result")
+
+    def test_a_wait_says_what_for_at_once_when_it_changes_and_now_and_then(self):
+        self.restore_unit(FAKE_SILENT="list-units", FAKE_ANSWERS_AT="62")
+        self.assertEqual([line.split("(")[1] for line in self.said.splitlines()], ["look 1)", "look 61)"])
+        self.assertEqual(self.said.count("systemd does not say whether a game is left; the shell waits"), 2)
+        self.restore_unit(FAKE_SILENT="is-active", FAKE_ANSWERS_AT="3", FAKE_COMPOSITORS=UP, FAKE_ENDS_AT="4")
+        self.assertEqual([line.split(": ")[1].split(";")[0] for line in self.said.splitlines()],
+                         ["systemd does not say whether a launcher is there", "a compositor is still there"])
 
     def test_the_restore_unit_ends_the_compositor_and_waits_for_it(self):
         code, calls = self.run_helper("--free-display", FAKE_COMPOSITORS=UP, FAKE_ENDS_AT="30")
         self.assertEqual((code, calls.count(STOP), calls[-1]), (0, 29, ASKED))
         self.assertEqual(self.said.count("still there"), 1, "said once")
         self.assertFalse(self.started_shell(calls), "that is the unit's next step")
+        self.assertEqual(calls.count(CLOCKS), 1, "no game is left to need them, however long that takes")
         code, calls = self.run_helper("--free-display")
-        self.assertEqual((code, calls), (0, [ASKED]), "with none there is nothing to wait for")
-        code, calls = self.run_helper("--free-display", FAKE_COMPOSITORS="fails", FAKE_ENDS_AT="5")
-        self.assertEqual((code, calls.count(ASKED)), (0, 5), "no answer is waited out too")
+        self.assertEqual((code, calls.count(ASKED), STOP in calls), (0, 1, False), "with none there is nothing to wait for")
 
-    def test_it_leaves_the_display_to_a_game_that_goes_on_and_to_a_launcher_that_is_back(self):
-        for how in ({"FAKE_GAMES": "mun-game-running.service"}, {"FAKE_LAUNCHD": "active"}):
-            with self.subTest(**how):
-                code, calls = self.run_helper("--free-display", FAKE_COMPOSITORS=UP, **how)
-                self.assertEqual((code, STOP in calls), (0, False))
-        code, calls = self.run_helper("--free-display", FAKE_COMPOSITORS=UP, FAKE_GAMES="fails", FAKE_ENDS_AT="5")
-        self.assertEqual((code, STOP in calls), (0, False), "nor is it taken from one that may be running")
+    def test_it_leaves_the_display_to_a_game_that_goes_on_or_that_may(self):
+        code, calls = self.restore_unit(FAKE_COMPOSITORS=UP, FAKE_GAMES="mun-game-running.service")
+        self.assertEqual((code, {STOP, CLOCKS, HOME} & set(calls)), (0, set()))
+        code, calls = self.restore_unit(FAKE_COMPOSITORS=UP, FAKE_GAMES="mun-game-running.service", FAKE_SILENT="list-units", FAKE_ANSWERS_AT="5")
+        self.assertEqual((code, {STOP, CLOCKS, HOME} & set(calls)), (0, set()), "nor is it taken from one that systemd says nothing of")
 
     def test_the_restore_unit_waits_before_it_starts_the_shell_and_without_a_limit(self):
         unit = (HELPER.parent / "mun-shell-restore.service").read_text()
@@ -177,6 +254,7 @@ class CleanupHelperTests(unittest.TestCase):
                                  f"ExecStart=/usr/local/libexec/{HELPER.name} --restore-only"])
         self.assertIn("Type=oneshot", unit.splitlines(), "of all types, the one systemd gives no time to start")
         self.assertNotIn("Timeout", unit)
+        self.assertIn("StartLimitIntervalSec=0", unit.splitlines(), "asked for as often as the launcher fails")
 
     @staticmethod
     def launchers_word(said, code):
@@ -191,8 +269,7 @@ class CleanupHelperTests(unittest.TestCase):
                     if not said:
                         continue            # of all of them at once, no line is none; of one, it is no answer
                     with self.subTest(said=said, code=code):
-                        _, calls = self.run_helper("--restore-only",
-                                                   FAKE_COMPOSITORS="fails" if code else said.replace("\n", "\\n"))
+                        _, calls = self.run_helper("sgone", FAKE_SILENT="show" if code else "", FAKE_COMPOSITORS=said.replace("\n", "\\n"))
                         self.assertEqual(self.started_shell(calls), self.launchers_word(said, code))
 
 

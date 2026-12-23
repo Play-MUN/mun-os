@@ -30,8 +30,8 @@ GAME_UNIT = ("ActiveState=active\nSubState=running\nResult=success\nExecMainStat
 
 
 class Done:
-    def __init__(self, stdout=""):
-        self.returncode, self.stdout, self.stderr = 0, stdout, ""
+    def __init__(self, stdout="", code=0):
+        self.returncode, self.stdout, self.stderr = code, stdout, ""
 
 
 class RunningLauncher:
@@ -47,11 +47,24 @@ class RunningLauncher:
         self.socket = self.folder / "l.sock"
         self.lines, self.handlers, self.error, self.managers, self.commands = [], {}, None, [], []
         self.orphan = None                      # what systemctl answers about a compositor an earlier launcher left
+        self.silent = lambda cmd: False         # the questions it does not answer, and in which way:
+        self.silence = "fails"                  # or "hangs", or "says nothing" as if it had answered
+        self.game = GAME_UNIT
         self.thread = threading.Thread(target=self._main, daemon=True)
         case.addCleanup(shutil.rmtree, self.folder, True)
 
-    def systemctl(self, cmd, **_):
+    def systemctl(self, cmd, check=False, timeout=None, **_):
         self.commands.append(list(cmd))
+        if self.silent(cmd) and self.silence == "says nothing":
+            return Done()
+        if self.silent(cmd):
+            if self.silence == "hangs" and timeout is None:
+                time.sleep(20)                  # longer than any of these tests waits
+            elif self.silence == "hangs":
+                raise launchd.subprocess.TimeoutExpired(cmd, timeout)
+            if check:
+                raise launchd.subprocess.CalledProcessError(1, cmd)
+            return Done(code=1)
         if cmd[0] == "findmnt":
             return Done("rw,nosuid,nodev")
         if self.orphan and "mun-compositor" in " ".join(cmd):
@@ -60,7 +73,7 @@ class RunningLauncher:
             return Done("".join(f"mun-game-{sid}.service loaded active running Game session {sid}\n"
                                 for sid in self.units) if "mun-game-*" in cmd else "")
         if cmd[:2] == ["systemctl", "show"]:
-            return Done(GAME_UNIT if cmd[2].startswith("mun-game-")
+            return Done(self.game if cmd[2].startswith("mun-game-")
                         else "LoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\n")
         return Done()
 
@@ -207,6 +220,56 @@ class LeftCompositor(unittest.TestCase):
             launcher.wait(lambda: not launcher.manager.hurried, "it is still waited for")
             self.assertEqual(launcher.commands.count(self.SHELL), 1)
         self.assertIsNone(launcher.error)
+
+
+class SystemdThatDoesNotAnswer(unittest.TestCase):
+    """No answer is neither "a game runs" nor "none does": Home stays down, the
+    game's clocks up and its session as it was, until there is one."""
+    SHELL, CLOCKS = LeftCompositor.SHELL, ["systemctl", "stop", launchd.PERFORMANCE_UNIT]
+
+    def gave_nothing_back(self, launcher, sid):
+        self.assertNotIn(self.SHELL, launcher.commands)
+        self.assertNotIn(self.CLOCKS, launcher.commands)
+        self.assertNotIn(["systemctl", "stop", "--no-block", f"mun-game-{sid}.service"], launcher.commands)
+        self.assertTrue((launcher.root / sid / "session.json").exists(), "the next launcher adopts it from this")
+
+    def test_a_launcher_that_is_not_told_which_games_there_are_ends_and_the_next_one_adopts(self):
+        # An empty list of units is an answer: there is none.
+        for question, silence in (("list-units", "fails"), ("list-units", "hangs"), ("show", "fails"), ("show", "hangs"), ("show", "says nothing")):
+            with self.subTest(question, silence=silence):
+                launcher = RunningLauncher(self)
+                launcher.session_left_running("sleft")
+                launcher.silence = silence
+                launcher.silent = lambda cmd, question=question: cmd[1] == question and "mun-game-" in " ".join(cmd)
+                launcher.thread.start()
+                launcher.thread.join(5)
+                self.assertIsInstance(launcher.error, (launchd.subprocess.SubprocessError, RuntimeError), "systemd starts another a second later")
+                self.gave_nothing_back(launcher, "sleft")
+                after = RunningLauncher(self)
+                after.root, after.units = launcher.root, ["sleft"]
+                with after:
+                    self.assertEqual((after.manager.session or {}).get("id"), "sleft")
+                self.gave_nothing_back(after, "sleft")
+
+    def test_a_game_goes_on_through_questions_without_an_answer_and_ends_once(self):
+        launcher, asked = RunningLauncher(self), []
+        launcher.session_left_running("splay")
+        about = lambda cmd: cmd[1] == "show" and cmd[2] == "mun-game-splay.service"  # noqa: E731
+        with launcher:
+            launcher.silent = lambda cmd: about(cmd) and not asked.append(cmd)
+            for launcher.silence in ("fails", "hangs", "says nothing"):
+                with self.subTest(launcher.silence):
+                    before = len(asked)
+                    launcher.wait(lambda before=before: len(asked) > before + 5, "it is not asked again")
+                    self.assertEqual(launcher.manager.state, "running")
+                    self.gave_nothing_back(launcher, "splay")
+                    launcher.alive()
+            launcher.silent = lambda cmd: False
+            launcher.game = GAME_UNIT.replace("ActiveState=active", "ActiveState=inactive").replace("running", "dead")
+            launcher.wait(lambda: self.SHELL in launcher.commands, "the shell never came back")
+            launcher.wait(lambda: launcher.manager.state == "idle", "the session never ended")
+        self.assertEqual([launcher.commands.count(c) for c in (self.CLOCKS, self.SHELL)], [1, 1])
+        self.assertLess(launcher.commands.index(self.CLOCKS), launcher.commands.index(self.SHELL))
 
 
 class LoopSurvivalTests(unittest.TestCase):

@@ -47,7 +47,7 @@ import runtime_profiles
 from front_display import FrontDisplay
 from gpu_fault import GpuFaults
 from runtime_profiles import CLEANUP_UNIT, CONTENT_MOUNT, FRAMEBUFFER_PROFILE, GAME_LANGUAGES, STOP_TIMEOUT
-from session_compositor import CompositorUnit, DisplayLost, Leftovers
+from session_compositor import QUERY_TIMEOUT, CompositorUnit, DisplayLost, Leftovers
 from session_display import SessionDisplay
 from shell_control import ShellControl, ShellReturn
 from system_button import SystemButton
@@ -1645,10 +1645,18 @@ class Runner:
         if result.returncode != 0:
             raise RuntimeError((result.stderr or result.stdout).strip() or "systemd-run failed")
 
+    def _told(self, *arguments: str) -> str:
+        """What systemd answers about a game. Raises when it does not, for an unanswered question is neither "it runs" nor
+        "it is over": a tick then ends nothing and the next one asks again (run_step); at a launcher's start it ends
+        the launcher, and systemd starts another (reconcile_sessions)."""
+        told = subprocess.run(["systemctl", *arguments], capture_output=True, text=True, check=True, timeout=QUERY_TIMEOUT)
+        return told.stdout
+
     def unit_status(self, sid: str) -> dict:
-        show = subprocess.run(["systemctl", "show", self.unit_name(sid), "-p",
-                               "ActiveState,SubState,Result,ExecMainStatus,ExecMainCode,LoadState,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic"],
-                              capture_output=True, text=True, check=False).stdout
+        show = self._told("show", self.unit_name(sid), "-p", "ActiveState,SubState,Result,ExecMainStatus,ExecMainCode,LoadState,"
+                          "ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic")
+        if "ActiveState=" not in show:
+            raise RuntimeError(f"systemd did not say how {self.unit_name(sid)} is")
         return parse_unit_status(show)
 
     def cleanup_status(self, sid: str) -> dict:
@@ -1699,8 +1707,7 @@ class Runner:
             log(f"session {sid}: thaw failed: {exc}")
 
     def list_game_units(self) -> List[str]:
-        out = subprocess.run(["systemctl", "list-units", "--plain", "--no-legend", "--all", f"{UNIT_PREFIX}*"],
-                             capture_output=True, text=True, check=False).stdout
+        out = self._told("list-units", "--plain", "--no-legend", "--all", f"{UNIT_PREFIX}*")
         return [line.split()[0] for line in out.splitlines() if line.strip()]
 
 
@@ -2014,7 +2021,8 @@ def reconcile_sessions(runner: "Runner", manager: SessionManager, root: Path,
     its result is recorded before its directory is removed. True if a
     session was adopted. `cleanup_notices` (from sweep_cleanups) go with the
     result of their own session: recorded here, or added to the stored result
-    when that session's result was already stored."""
+    when that session's result was already stored. Raises, with nothing ended
+    that may still run, when systemd does not say which games there are."""
     notices = dict(cleanup_notices or {})
     adopted: Optional[str] = None
     for unit in runner.list_game_units():

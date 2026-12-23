@@ -7,27 +7,54 @@
 #   --free-display  before the restore unit's own work: ends the compositor of a
 #                   session that is over and waits until the display is free.
 #   --restore-only  the restore unit: the launcher failed.
-# The shell is started when no game session is running and the display is free,
-# never on a guess.
+# The shell is started when systemd says that no launcher is there to do it,
+# that no game is left and that the display is free: never on a guess, and never
+# because a time ran out. A question that is not answered leaves things as they
+# are, the game's clocks too. The restore unit then asks again, for as long as it
+# takes; a session's cleanup, whose time is short, leaves it to the restore unit.
 # A removal that fails does not stop the shell from coming back: the unit
 # still ends failed, so the failure stays visible (systemctl --failed, the
 # journal, and the session result when the launcher sees it).
 set -u
 SID="${1:-}"
 LAUNCH_ROOT="${MUN_LAUNCH_ROOT:-/run/mun/launch}"
-status=0
+RESTORE=mun-shell-restore.service
+LIMIT=5         # seconds for one question to systemd
+CLOCKS=3        # and for releasing the clocks: what their unit gives itself (TimeoutStopSec=)
+REMIND=60       # a wait that goes on is said again every so many looks, a second apart
+status=0 looks=0 released="" holder="" why=""
 
-# 0: one runs; 1: none does; 2: systemd does not say.
-game_running() {
-    games=$(timeout 5 systemctl list-units --plain --no-legend --state=active 'mun-game-*') || return 2
-    [ -n "$games" ]
+ask() {
+    timeout "$LIMIT" systemctl "$@"
+}
+
+# The three questions. 0: yes; 1: no; 2: systemd does not say, which is neither.
+launcher_there() {
+    ask is-active --quiet mun-launchd.service
+    case $? in
+        0) return 0 ;;
+        3|4) return 1 ;;        # it is not running; there is no such unit
+        *) return 2 ;;
+    esac
+}
+
+# Without --state=, systemd lists what runs, what is starting or stopping, what
+# waits for a job, and what failed: only this last is over.
+game_there() {
+    games=$(ask list-units --plain --no-legend 'mun-game-*') || return 2
+    while read -r unit _ state _; do
+        [ -z "$unit" ] || [ "$state" = failed ] || return 0
+    done <<EOF
+$games
+EOF
+    return 1
 }
 
 # The launcher's own rule (CompositorUnit.status() in session_compositor.py):
 # free is when systemd says of every compositor that it has ended, with nothing
-# asked of it. No answer is not a yes.
+# asked of it.
 display_free() {
-    states=$(timeout 5 systemctl show 'mun-compositor@*.service' -p ActiveState,Job) || return 1
+    states=$(ask show 'mun-compositor@*.service' -p ActiveState,Job) || return 2
     [ -n "$states" ] || return 0        # there is none
     ended=1
     for state in $states; do
@@ -40,49 +67,99 @@ display_free() {
     return "$ended"
 }
 
-if [ "$SID" = "--free-display" ]; then
-    told=""
-    until display_free; do
-        # A launcher that is back sees to it; a game that goes on keeps its display.
-        systemctl is-active --quiet mun-launchd.service && exit 0
-        game_running
-        case $? in
-            0) exit 0 ;;
-            1) timeout 5 systemctl stop --no-block 'mun-compositor@*.service' ;;
-        esac
-        [ -n "$told" ] || echo "mun-launch-cleanup: a compositor is still there; the shell waits for the display" >&2
-        told=yes
-        sleep 1
-    done
-    exit 0
-fi
-
-if [ "$SID" != "--restore-only" ]; then
-    case "$SID" in
-        ""|*/*|.*) echo "mun-launch-cleanup: bad session id" >&2; exit 64 ;;
+# Whose the console is, in `holder`: launcher, game, compositor (of a session
+# that is over), nobody; or unknown, with what systemd did not say in `why`.
+look() {
+    holder=unknown
+    launcher_there
+    case $? in
+        0) holder=launcher; return ;;
+        2) why="systemd does not say whether a launcher is there"; return ;;
     esac
-    # Only the staged copy goes. The rest of the session directory is its
-    # record (session.json) and, for directory saves, the files the last
-    # capture reads (docs/saves.md): the launcher, running now or at its next
-    # start, records the session's result from them and then removes them.
-    rm -f -- "$LAUNCH_ROOT/$SID/game" || status=1
+    game_there
+    case $? in
+        0) holder=game; return ;;
+        2) why="systemd does not say whether a game is left"; return ;;
+    esac
+    display_free
+    case $? in
+        0) holder=nobody ;;
+        1) holder=compositor; why="a compositor is still there" ;;
+        2) why="systemd does not say whether a compositor is left" ;;
+    esac
+}
+
+# No launcher is left to release the game clocks, and no game to need them. A
+# failure must still give Home a chance to return. Asked for once.
+release_clocks() {
+    [ -z "$released" ] || return 0
+    released=yes
+    timeout "$CLOCKS" systemctl stop mun-performance.service || status=1
+}
+
+start_shell() {
+    # Releasing the clocks may have taken seconds: the display is asked for anew.
+    release_clocks
+    display_free || { why="the display is no longer known to be free"; return 1; }
+    ask start --no-block mun-shell.service || { why="systemd did not take the shell's start"; return 1; }
+}
+
+# Between two looks: says what is waited for, at once, when it changes and every
+# REMIND looks.
+wait_for_it() {
+    if [ "$why" != "${told:-}" ] || [ $((looks % REMIND)) -eq 0 ]; then
+        echo "mun-launch-cleanup: $why; the shell waits (look $((looks + 1)))" >&2
+        told=$why
+    fi
+    looks=$((looks + 1))
+    sleep 1
+}
+
+case "$SID" in
+    --free-display)
+        while :; do
+            look
+            case "$holder" in
+                # A launcher that is back sees to it; a game that goes on keeps its
+                # display, and its own cleanup comes after it.
+                launcher|game|nobody) exit 0 ;;
+                compositor)
+                    release_clocks
+                    ask stop --no-block 'mun-compositor@*.service' ;;
+            esac
+            wait_for_it
+        done ;;
+    --restore-only)
+        while :; do
+            look
+            case "$holder" in
+                launcher|game) exit "$status" ;;
+                nobody) if start_shell; then exit "$status"; fi ;;
+                # One that came after the wait: the unit begins again with it. Not
+                # start: systemd takes that for the start that is under way.
+                compositor) if ask restart --no-block "$RESTORE"; then exit "$status"; fi ;;
+            esac
+            wait_for_it
+        done ;;
+    ""|*/*|.*|-*) echo "mun-launch-cleanup: bad session id" >&2; exit 64 ;;
+esac
+
+# Only the staged copy goes. The rest of the session directory is its
+# record (session.json) and, for directory saves, the files the last
+# capture reads (docs/saves.md): the launcher, running now or at its next
+# start, records the session's result from them and then removes them.
+rm -f -- "$LAUNCH_ROOT/$SID/game" || status=1
+# This unit has 10 s for everything (TimeoutStartSec=). Below are, at most, six
+# questions and the clocks: 9 s.
+LIMIT=1
+look
+case "$holder" in
     # A running launcher brings the shell back itself, once the session's last
     # save has been answered (docs/saves.md); starting it here would show the Home
     # screen while that write is still in flight.
-    if systemctl is-active --quiet mun-launchd.service; then
-        exit "$status"
-    fi
-fi
-
-if ! game_running; then
-    # No launcher is left to release the game clocks. A failed stop must
-    # still give Home a chance to return before the cleanup unit times out.
-    timeout 5 systemctl stop mun-performance.service || status=1
-    if display_free; then
-        systemctl start --no-block mun-shell.service || status=1
-    elif [ "$SID" != "--restore-only" ]; then
-        # This unit's time is short: the restore unit waits.
-        systemctl start --no-block mun-shell-restore.service || status=1
-    fi
-fi
+    launcher|game) exit "$status" ;;
+    nobody) if start_shell; then exit "$status"; fi ;;
+esac
+echo "mun-launch-cleanup: $why; left to $RESTORE" >&2
+ask start --no-block "$RESTORE" || status=1     # this unit's OnFailure= asks for it then
 exit "$status"

@@ -249,9 +249,12 @@ game's own read-only mount.
 - Every game unit carries `OnSuccess=` and `OnFailure=`
   `mun-launch-cleanup@<sid>.service`: whenever the unit stops (exit 0,
   stop, crash, kill, non-zero exit), systemd itself starts that oneshot unit,
-  which removes the staged copy and, if no launcher is active and no other
-  game unit runs, starts the shell, or hands over to the restore unit when a
-  compositor is still there. No dependency on launchd being alive. It
+  which removes the staged copy and, if no launcher is active, no other
+  game unit is left and the display is free, starts the shell. Anything else,
+  a question systemd does not answer included, it leaves to the restore unit:
+  its own time is 10 s for everything, and its questions add up to less. Should
+  it fail or be killed all the same, its `OnFailure=` asks for that unit.
+  No dependency on launchd being alive. It
   is a unit of its own, in the host's mount namespace, not an
   `ExecStopPost=` of the game unit: every process of the game unit gets its
   `MountImages=`, and while the card service holds the card read-write for
@@ -263,7 +266,11 @@ game's own read-only mount.
   limit (`StartLimitIntervalSec=0`) and `OnFailure=` the restore unit, which
   ends a compositor whose session is over, waits until the display is free
   (the launcher's own rule, [runtime](../../docs/runtime.md#compositor)) and
-  starts the shell if no game unit is running. With the default limit a
+  starts the shell if no game unit is left. It asks once a second, 5 s at most
+  for each question, for as long as systemd does not say who has the console;
+  the journal says what it waits for, at once and every sixty looks
+  (`journalctl -u mun-shell-restore`). It leaves the shell to a launcher that
+  is back. With the default limit a
   launcher that failed quickly a few times stayed failed until the next
   boot. Each failed run still passes through the failed state before it
   restarts, which is what triggers `OnFailure=`.
@@ -272,8 +279,11 @@ game's own read-only mount.
   scheduled step, a tick): its traceback goes to the journal once and the
   launcher goes on supervising. The shell is answered `launcher_error` for
   a `launch` or a `release` that failed so (`launch_result {accepted:
-  false}`, `released {ok: false}`), a game `save_failed`. Only a launcher
-  that cannot wait for events at all ends, and is restarted.
+  false}`, `released {ok: false}`), a game `save_failed`. A tick that
+  systemd does not tell how the game is ends nothing: the next one asks again.
+  Only a launcher that cannot wait for events at all ends, and is restarted;
+  and one that at its start is not told which games there are, which then
+  leaves everything as it found it for the next.
 - On start, launchd reconciles: an active game unit with a `session.json` is
   adopted and supervised to its end; stale units are stopped and stale session
   directories removed and reported as an `interrupted` result, so a player who

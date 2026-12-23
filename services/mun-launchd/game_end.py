@@ -60,7 +60,10 @@ def ending(status: Dict[str, Any], compositor: Optional[CompositorStatus] = None
     """`compositor` is the state of the session's, looked at after the game
     was seen ended. A game whose compositor fell first lost its display,
     however it took it. When which was first cannot be told, the game's own
-    end stands and the detail says so: nothing is blamed on a guess."""
+    end stands and the detail says so: nothing is blamed on a guess.
+
+    Each instant is when an end was learned of, by the launcher's connection
+    or by systemd: a moment after it came, never before."""
     own = of_the_game(status)
     if compositor is None or compositor.state == "up" or own.reason == "start_failed":
         return own
@@ -70,7 +73,9 @@ def ending(status: Dict[str, Any], compositor: Optional[CompositorStatus] = None
     if fell is None or ended is None or fell == ended:
         return replace(own, detail="compositor: it ended too; which ended first is not known")
     if fell > ended:
-        return own
+        return replace(
+            own, detail=f"compositor: it ended too, seen {(fell - ended) / 1e3:.1f} ms after the game"
+        )
     return Ending(
         "display_lost",
         "Se perdió la pantalla del juego",

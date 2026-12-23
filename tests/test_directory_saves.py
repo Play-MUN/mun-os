@@ -1401,6 +1401,10 @@ class StartupReconcileTests(unittest.TestCase):
             self.addCleanup(listener.close)
             server = unittest.mock.Mock()
             server.start.return_value = listener
+
+            def run(cmd, **_):
+                # An exec-capable mount, and a systemd that answers and has no unit of ours left.
+                return unittest.mock.Mock(returncode=0, stdout="rw,exec" if cmd[0] == "findmnt" else "", stderr="")
             with unittest.mock.patch.object(launchd, "LAUNCH_ROOT", root), \
                     unittest.mock.patch.object(launchd, "CONTENT_MOUNT", Path(td) / "content"), \
                     unittest.mock.patch.object(launchd, "Runner", return_value=runner), \
@@ -1408,7 +1412,7 @@ class StartupReconcileTests(unittest.TestCase):
                     unittest.mock.patch.object(launchd, "Server", return_value=server), \
                     unittest.mock.patch.object(launchd, "ShellControl", return_value=shell), \
                     unittest.mock.patch.object(launchd.signal, "signal"), \
-                    unittest.mock.patch.object(launchd.subprocess, "run", return_value=unittest.mock.Mock(stdout="rw,exec")):
+                    unittest.mock.patch.object(launchd.subprocess, "run", run):
                 with self.assertRaises(StopBeforeLoop):
                     launchd.main([])
             self.assertFalse(dest.exists())

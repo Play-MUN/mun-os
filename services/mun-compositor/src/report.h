@@ -19,7 +19,7 @@ struct mun_report {
 
 struct mun_picture {
 	struct mun_time presented;
-	int64_t published_ns; /* CLOCK_MONOTONIC, as the file is written */
+	int64_t published_ns; /* CLOCK_MONOTONIC, before the file is written */
 	int32_t width, height; /* the output's mode */
 };
 

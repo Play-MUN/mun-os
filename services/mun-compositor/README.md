@@ -36,10 +36,11 @@ the game. Nothing enables it, and it never restarts.
 
 `presented_ns` is when the display showed that frame, by its own clock, on
 `CLOCK_MONOTONIC`; `error_ns` is how far off it may be, 0 when the display
-counts on that clock already; both are `null` when it cannot be told.
-`published_ns` is when the file was written, on the same clock, and comes one
-refresh later: a frame is known to have been shown when the next one is
-prepared. The launcher reads them with a bound and checks them
+counts on that clock already; both are `null`, and never left out, when it
+cannot be told. `published_ns` is when the module began to write the file, on
+the same clock: the file has its name a moment after it. It comes one
+refresh later than the picture: a frame is known to have been shown when the
+next one is prepared. The launcher reads them with a bound and checks them
 ([`session_compositor.py`](../mun-launchd/session_compositor.py)).
 
 ## Weston

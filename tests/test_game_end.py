@@ -42,10 +42,11 @@ class WhoEndedFirst(unittest.TestCase):
                 self.assertEqual((end.reason, end.code, end.signal), ("display_lost", code, signal),
                                  "the reason is the console's, the process's end stays its own")
 
-    def test_a_compositor_that_ended_after_changes_nothing(self):
+    def test_a_compositor_seen_to_end_after_changes_nothing_but_that_it_is_said(self):
         for how, reason, code, signal in self.ENDS:
-            end = game_end.ending(how, CompositorStatus("ended", 2_000_001))
-            self.assertEqual((end.reason, end.detail), (reason, ""))
+            end = game_end.ending(how, CompositorStatus("ended", how["exited_at"] + 3_200))
+            self.assertEqual((end.reason, end.code, end.signal), (reason, code, signal))
+            self.assertIn("3.2 ms after the game", end.detail)
 
     def test_an_order_that_cannot_be_told_keeps_the_games_end_and_says_so(self):
         unknown = ((status(signal=11), CompositorStatus("ended", 2_000_000)), (status(signal=11), CompositorStatus("ended")),

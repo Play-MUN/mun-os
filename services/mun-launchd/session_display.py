@@ -57,6 +57,11 @@ class SessionDisplay:
         if self.screen is not None:
             self.screen.watch()
 
+    def check(self) -> None:
+        """The last look before the game's start; raises DisplayLost when the compositor fell since it was ready."""
+        if self.screen is not None and self.screen.fallen:
+            raise DisplayLost("the compositor fell before the game was started")
+
     def ready(self) -> bool:
         """Whether the game can start: at once, or when the compositor has its loading picture up."""
         if self.screen is None:
@@ -84,6 +89,7 @@ class SessionDisplay:
         if self.screen is None or self.clock() < self._look_next:
             return False
         self._look_next = self.clock() + LOOK_EVERY
+        self.screen.watch()                  # one that did not answer as the session was taken up is asked again
         return self.screen.status().state == "ended"
 
     def status(self) -> Optional[CompositorStatus]:

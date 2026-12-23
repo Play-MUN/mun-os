@@ -1,8 +1,10 @@
 # Safety net: if the launcher fails while the shell is stopped and no game unit
-# is running, bring the shell back.
+# is running, bring the shell back, once the display is free. The wait has no
+# limit of its own: it ends when the compositor does, or when a launcher is back.
 [Unit]
 Description=Restore MUN Shell after a launcher failure
 
 [Service]
 Type=oneshot
+ExecStartPre=/usr/local/libexec/mun-launch-cleanup --free-display
 ExecStart=/usr/local/libexec/mun-launch-cleanup --restore-only

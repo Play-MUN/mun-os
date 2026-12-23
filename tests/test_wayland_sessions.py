@@ -20,7 +20,8 @@ import session_compositor  # noqa: E402
 from first_image import FIRST_IMAGE_TIMEOUT, REPORT_GRACE, FirstImage  # noqa: E402
 from gpu_fault import GpuFaults, KernelLine  # noqa: E402
 from launch_record import LaunchRecord  # noqa: E402
-from session_compositor import OPEN_TIMEOUT, STOP_RETRY, STOP_TRIES, Report  # noqa: E402
+from session_compositor import OPEN_TIMEOUT, STOP_RETRY, STOP_TRIES, Leftovers, Report  # noqa: E402
+from session_display import LOOK_EVERY  # noqa: E402
 from shell_control import START_RETRY, START_TRIES  # noqa: E402
 from test_launchd import FakeDRM, FakePerformance, Harness, game_card  # noqa: E402
 from test_session_compositor import FakeUnit  # noqa: E402
@@ -232,6 +233,26 @@ class Opening(unittest.TestCase):
         self.assertEqual(h.m.state, "starting", "the bound itself is in time")
         self.lost(h)
 
+    def test_one_that_answers_no_client_starts_no_game(self):
+        h = Console(self).launch()
+        connect, h.compositor.line = h.compositor.line, lambda sid: None
+        h.opened()
+        self.assertEqual((h.m.state, h.runner.started), ("starting", []), "reported and up, and nobody there")
+        h.advance(OPEN_TIMEOUT - 1)
+        self.assertEqual(h.m.state, "starting")
+        self.lost(h)
+        self.assertNotIn("compositor_ready", h.stages())
+        h.compositor.line, h.compositor.state, h.compositor.reports = connect, "up", {}
+        self.assertEqual(h.running().runner.started, [h.sid], "and the next launch is a launch")
+
+    def test_one_that_falls_as_the_game_is_about_to_start_starts_no_game(self):
+        h = Console(self).launch()
+        # Between its being ready and the unit's start there is work to do: here, the clocks.
+        h.m.performance.hold = lambda: setattr(h.compositor.lines[-1], "fell_at", h.time)
+        h.opened()
+        self.lost(h)
+        self.assertNotIn("unit_started", h.stages())
+
     def test_the_player_or_the_card_can_end_it_meanwhile(self):
         for how, reason in ((lambda h: h.m.system_button(), "cancelled"), (lambda h: h.m.card_removed("c1", "ins-1"), "card_removed")):
             with self.subTest(reason):
@@ -259,6 +280,20 @@ class FirstPicture(unittest.TestCase):
                          (h.started + 0.25, 1e-6, h.started + 0.26, h.time))
         h.advance(FIRST_IMAGE_TIMEOUT * 2)
         self.assertEqual((h.m.state, h.stages().count("first_image")), ("running", 1))
+
+    def test_its_report_is_read_after_it_was_written_however_long_the_tick_takes(self):
+        h = Console(self).running()
+        asked = h.runner.unit_status
+
+        def slow(sid):                       # 40 ms for systemd's answer, and the picture comes meanwhile
+            h.picture(h.time + 0.010, published=h.time + 0.020)
+            h.time += 0.040
+            return asked(sid)
+        h.runner.unit_status = slow
+        h.advance(0.1)
+        noted = h.stage("first_image")
+        self.assertEqual((round(noted["published"] - noted["presented"], 6), round(noted["read"] - noted["published"], 6)),
+                         (0.010, 0.020), "on one clock, in the order it happened")
 
     def test_the_compositors_loading_picture_is_not_one(self):
         h = Console(self).running()
@@ -390,6 +425,35 @@ class Losing(unittest.TestCase):
                 result = h.result()
                 self.assertEqual((result["reason"], result.get("code"), result.get("signal")),
                                  ("display_lost", how.get("code"), how.get("signal")))
+
+    def both_end_while_asked(self, apart):
+        """The game was running at the tick's start. While the launcher asks for the compositor the game ends
+        by itself and the compositor falls `apart` seconds after it (None: when the game ended is not known)."""
+        h = Console(self).running()
+        h.picture(h.time); h.advance(0.5)
+        asked = h.compositor.status
+
+        def answer(sid):
+            h.compositor.status = asked
+            h.time += 0.010
+            h.ends(at=h.time, code=4)
+            h.compositor.lines[-1].fell_at = h.time + (apart or 0.0)
+            if apart is None:
+                h.runner.status[sid].update(exited_at=None)
+            h.compositor.state, h.compositor.exited_at = "ended", int((h.time + 0.090) * 1e6)
+            h.time += 0.100
+            return asked(sid)
+        h.compositor.status = answer
+        h.advance(2.1)
+        return h.until_idle()
+
+    def test_a_game_that_ends_while_the_launcher_looks_is_told_by_the_instants(self):
+        for apart, reason in ((-0.003, "display_lost"), (0.003, "failed"), (0.0, "failed"), (None, "failed")):
+            with self.subTest(compositor_after=apart):
+                h = self.both_end_while_asked(apart)
+                self.assertEqual((h.result()["reason"], h.result()["code"]), (reason, 4), h.result())
+                self.assertEqual(h.runner.stopped, [], "it had ended: it is not asked to")
+                self.assertIn("compositor: ", h.result()["detail"], "the other end is said, whichever it was")
 
     def test_a_game_that_crashes_under_a_compositor_that_is_up_crashed(self):
         h = Console(self).running()
@@ -634,16 +698,52 @@ class Restart(unittest.TestCase):
         h.ends(at=h.time + 0.008, code=4); h.until_idle()
         self.assertEqual(h.result()["reason"], "display_lost")
 
-    def test_compositors_of_sessions_that_are_over_are_ended_before_the_dashboard(self):
-        class Units(FakeUnit):
-            def sessions(self):
-                return ["s1", "s2"]
+    def test_a_connection_that_is_not_there_is_asked_for_again_and_the_game_goes_on(self):
+        first = Console(self).running()
+        connect, first.compositor.line = first.compositor.line, lambda sid: None
+        h = self.adopted(first)
+        h.advance(LOOK_EVERY + 0.1)
+        self.assertEqual((h.m.state, len(h.compositor.lines)), ("running", 1), "the earlier launcher's, and none of this one")
+        h.compositor.line = connect
+        for _ in range(3):
+            h.advance(LOOK_EVERY + 0.1)
+        self.assertEqual((h.m.state, len(h.compositor.lines)), ("running", 2), "one, and once")
 
-            def stop(self, sid, wait=0.0, kill=False):
-                super().stop(sid, wait, kill); self.ended = getattr(self, "ended", []) + [sid]
-        units = Units()
-        launchd.sweep_compositors(units, "s1", pause=lambda seconds: None)
-        self.assertEqual(units.ended, ["s2"], "the adopted game's is left alone")
+    def with_leftover(self, h, state):
+        """An earlier session's compositor, which does not end."""
+        orphan = FakeUnit()
+        orphan.state, orphan.ends_on, orphan.sessions = state, (), lambda: ["s9999999999"]
+        h.m.leftovers = Leftovers(orphan, h.m.session["id"] if h.m.session else None, h.m.clock, lambda text: None)
+        return orphan
+
+    def test_the_dashboard_waits_for_what_an_earlier_launcher_left(self):
+        for state in ("up", "unknown"):
+            with self.subTest(state=state):
+                h = Console(self)
+                orphan = self.with_leftover(h, state)
+                h.m.clear_display()
+                for _ in range(int(STOP_RETRY * (STOP_TRIES + 2))):
+                    h.advance(1.0)
+                self.assertEqual((h.log, h.m.hurried), ([], True))
+                answer = h.m.launch(REQUEST)
+                self.assertEqual((answer["accepted"], answer["error"]["code"]), (False, "busy"))
+                orphan.state = "ended"
+                for _ in range(20):
+                    h.advance(0.1)
+                self.assertEqual((h.log, h.m.hurried), (["shell starts"], False), "once")
+                h.running()
+
+    def test_nor_does_it_come_back_over_it_when_the_game_taken_up_ends_first(self):
+        h = self.adopted(Console(self).running())
+        orphan = self.with_leftover(h, "up")
+        h.advance(0.1)
+        h.ends()
+        for _ in range(50):
+            h.advance(0.1)
+        self.assertEqual((h.m.state, h.log.count("shell starts")), ("stopping", 0))
+        orphan.state = "ended"
+        h.until_idle(1)
+        self.assertEqual((h.log.count("shell starts"), h.result()["reason"]), (1, "exited"))
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ import runtime_profiles
 from front_display import FrontDisplay
 from gpu_fault import GpuFaults
 from runtime_profiles import CLEANUP_UNIT, CONTENT_MOUNT, FRAMEBUFFER_PROFILE, GAME_LANGUAGES, STOP_TIMEOUT
-from session_compositor import CompositorUnit, DisplayLost, SessionScreen
+from session_compositor import CompositorUnit, DisplayLost, Leftovers
 from session_display import SessionDisplay
 from shell_control import ShellControl, ShellReturn
 from system_button import SystemButton
@@ -210,9 +210,11 @@ class SessionManager:
         # what it lacks now (preflight.py).
         self.unavailable: Optional[Callable[[Optional[str]], Optional[str]]] = None
         self.preflight: Optional[Callable[[], Optional[dict]]] = None
-        # Set by serve(): the compositors of the sessions that have one, the
-        # caches of the games that keep one, and the GPU's faults.
+        # Set by serve(): the compositors of the sessions that have one, those
+        # an earlier launcher left and that have not ended yet, the caches of
+        # the games that keep one, and the GPU's faults.
         self.compositor: Optional[CompositorUnit] = None
+        self.leftovers: Optional[Leftovers] = None
         self.caches: Optional[game_cache.Preparer] = None
         self.gpu_faults: Optional[GpuFaults] = None
         # What needs no answer and may take a second is done beside the loop.
@@ -370,6 +372,8 @@ class SessionManager:
         is read once: the one checked here is the one launch() stages."""
         if self.state != "idle":
             return None, {"code": "busy", "message": "Ya hay una sesión de juego en curso"}
+        if self.leftovers is not None:
+            return None, {"code": "busy", "message": "La pantalla del juego anterior todavía se está cerrando"}
         if not self.cards.connected:
             return None, {"code": "reader_unavailable", "message": "El lector de tarjetas no está disponible"}
         card = self.cards.active()
@@ -648,11 +652,20 @@ class SessionManager:
     def hurried(self) -> bool:
         """Whether the player looks at a screen that waits for the next tick."""
         opening = self.state == "starting" and self.session is not None and not self.session.get("unit_started")
-        return opening or self.closing or self.returning is not None
+        return opening or self.closing or self.returning is not None or self.leftovers is not None
+
+    def clear_display(self) -> None:
+        """From a launcher's start: the compositors an earlier one left are ended,
+        and the dashboard, when no session was taken up, is asked for after them."""
+        if self.leftovers is not None and self.leftovers.gone():
+            self.leftovers = None
+            if self.session is None:
+                self.shell.start()
 
     def tick(self) -> None:
         now = self.clock()
         self._watch_cleanups(now)
+        self.clear_display()
         if self.returning is not None and self.returning.arrived():
             self._shell_is_back()
         if self.session is None:
@@ -706,12 +719,15 @@ class SessionManager:
     def _tick_running(self, sid: str, now: float) -> None:
         if self.sync is not None:
             self.sync.poll()
+        # Asked before the game: one that ended by itself in between is not
+        # taken for a game that runs on without its display.
+        lost = self.screen is not None and self.screen.lost()
         status = self.runner.unit_status(sid)
         if self.image is not None and status.get("started_at"):
             self.image.since = status["started_at"] / 1e6      # systemd's own word for it
         if status["finished"] or not status["active"]:
             self._finished(status)
-        elif self.screen is not None and self.screen.lost():
+        elif lost:
             self._end("display_lost", "Se perdió la pantalla del juego", "compositor: ended while the game was running")
         elif self._look_for_image(now) == "absent":
             late = self.image.at if self.image is not None else None
@@ -743,7 +759,7 @@ class SessionManager:
             # Not a reason to end a game: what cannot be told is not bounded.
             log(f"session {sid}: the display does not say what it shows; the first picture is not waited for")
         elif state == "shown":
-            facts = self._image_times(image, now)
+            facts = self._image_times(image)
             log(f"session {sid}: first picture"
                 + (f" {facts['seconds']:.2f}s after the launch was accepted" if "seconds" in facts else ", at a time the compositor cannot tell"))
             self.record.stage(sid, "first_image", **facts)
@@ -756,17 +772,19 @@ class SessionManager:
                 self._keep_identity()
         return state
 
-    def _image_times(self, image: FirstImage, now: float) -> dict:
+    def _image_times(self, image: FirstImage) -> dict:
         """When the first picture was: seconds since the launch was accepted
         (`seconds`) and since the game's unit started (`game_seconds`), and,
         when the compositor reports it, the instants themselves on the
-        console's monotonic clock: presented (within `error`), published, read."""
+        console's monotonic clock: presented (within `error`), its report
+        begun (`published`) and read here."""
         facts = {}
         if image.at is not None and self.session is not None:
             facts = {"seconds": round(image.at - self.session.get("started_at", image.at), 3),
                      "game_seconds": round(image.at - image.since, 3)}
         if image.told is not None:
-            facts.update({"presented": image.told.at, "error": image.told.error, "published": image.told.published, "read": now})
+            facts.update({"presented": image.told.at, "error": image.told.error,
+                          "published": image.told.published, "read": image.told.read})
         return facts
 
     def system_button(self, instant: Optional[float] = None) -> None:
@@ -972,6 +990,7 @@ class SessionManager:
             if self.session.get("front_display") == FRONT_DISPLAY_API and self.front is not None:
                 self.session["display_asked"] = True
                 self.session["display_socket"] = self.front.open_session(sid, self.runner.uid)
+            self.screen.check()
             self.runner.start_unit(sid, self.session)
             self.session["unit_started"] = True    # a cleanup unit will follow its end
             self.record.stage(sid, "unit_started")
@@ -1152,18 +1171,19 @@ class SessionManager:
         """After the game, its compositor: True once the display is free. The
         dashboard is never started over one that is still there, nor over
         one whose end systemd has not confirmed; tick() asks again, and the
-        session keeps its identity meanwhile."""
-        if self.session is None or self.screen is None:
+        session keeps its identity meanwhile. Nor over one that an earlier
+        launcher left (clear_display)."""
+        if self.session is None:
             return True
         sid = self.session["id"]
-        if self.screen.close():
-            if self.screen.composed:
+        if (self.screen is None or self.screen.close()) and self.leftovers is None:
+            if self.screen is not None and self.screen.composed:
                 self.record.stage(sid, "compositor_closed")
             return True
         if not self.closing:
             self.closing = True
             self._set_state("stopping")
-        if self.screen.stuck and not self.session.get("display_stuck"):
+        if self.screen is not None and self.screen.stuck and not self.session.get("display_stuck"):
             self.session["display_stuck"] = True
             log(f"session {sid}: its compositor does not end; the shell waits for the display")
             self.record.stage(sid, "display_stuck")
@@ -2113,19 +2133,6 @@ def sweep_cleanups(runner: "Runner", manager: SessionManager) -> Dict[str, dict]
     return notices
 
 
-def sweep_compositors(unit: CompositorUnit, keep: Optional[str], pause: Callable[[float], None] = time.sleep) -> None:
-    """At launcher start, before the shell comes back: end the compositors of
-    sessions that are over (all but `keep`'s), or say that one does not end.
-    The bound is SessionScreen's own, a few tries of a few seconds."""
-    for sid in unit.sessions():
-        if sid == keep:
-            continue
-        screen = SessionScreen(unit, sid, time.monotonic)
-        while not screen.close() and not screen.stuck:
-            pause(HURRY_INTERVAL)
-        log(f"session {sid}: its compositor was still there; " + ("it does not end" if screen.stuck else "ended"))
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--socket", default=str(SOCKET_PATH))
@@ -2180,7 +2187,7 @@ def serve(socket_path: Path, resources: ExitStack) -> int:
     manager.button = SystemButton()
     manager.unavailable = runtime_profiles.missing
     manager.preflight = preflight.refusal
-    manager.compositor = CompositorUnit()
+    manager.compositor = CompositorUnit(log=log)
     manager.caches = game_cache.Preparer(lambda key: game_cache.prepare(
         GAME_CACHE_ROOT, key, game_cache.build_id(RELEASE_FILE), runner.uid, runner.gid, log=log))
     manager.gpu_faults = GpuFaults(GPU_FAULTS_DIR, log)
@@ -2241,11 +2248,10 @@ def serve(socket_path: Path, resources: ExitStack) -> int:
     # Only now that the save socket can be opened: the one the adopted game
     # holds the name of died with the previous launcher, and a game adopted
     # before this point could not save for the rest of its session.
-    adopted = reconcile_sessions(runner, manager, LAUNCH_ROOT, sweep_cleanups(runner, manager))
+    reconcile_sessions(runner, manager, LAUNCH_ROOT, sweep_cleanups(runner, manager))
     close_lost_launches(manager.record, manager)
-    sweep_compositors(manager.compositor, manager.session["id"] if manager.session else None)
-    if not adopted:
-        manager.shell.start()
+    manager.leftovers = Leftovers(manager.compositor, manager.session["id"] if manager.session else None, manager.clock, log)
+    manager.clear_display()
 
     def card_feed() -> None:
         nonlocal cardd_sock

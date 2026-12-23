@@ -7,35 +7,53 @@ eighty milliseconds, while a game that finds its connection cut is gone in
 ten. By the two units' times the game always ended first (measured in a QEMU
 guest: twelve falls of twelve).
 
-So the launcher is one more client: it connects, binds nothing and draws
-nothing. The kernel cuts its connection in the same breath as the game's, and
-the instant it learns of that is the fall's, at most as late as a thread takes
-to wake up. The launcher closes the connection before it ends a compositor
-itself: only a fall that nobody asked for is one.
+So the launcher is one more client. It connects and asks for the one thing any
+compositor answers, a wl_display.sync, which also shows before a game is
+started that this one serves its clients and is not merely there. It binds
+nothing and draws nothing. The kernel cuts its connection in the same breath as
+the game's.
 
-Contract: made and closed by the launcher's loop. A thread of its own waits in
-the kernel, writes `fell_at` once, and closes the socket.
+`fell_at` is when this process learned of the cut: never before the fall, and
+after it by what a thread takes to wake up. It is an upper bound, as systemd's
+time for the game's end is (game_end.py compares the two). The launcher closes
+the connection before it ends a compositor itself: only a fall that nobody
+asked for is one.
+
+Contract: made and closed by the launcher's loop; making one takes at most
+twice ANSWER_TIMEOUT. A thread of its own waits in the kernel, writes `fell_at`
+once, and closes the socket.
 """
 
 import socket
+import struct
 import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
-CONNECT_TIMEOUT = 1.0
+# A compositor that serves its clients answers in under a millisecond. One that
+# is late is asked again by whoever needed it: this only bounds one attempt.
+ANSWER_TIMEOUT = 0.25
+# Wayland's wire format, in the machine's byte order: the object, its size and
+# request in one word, the arguments. Here wl_display (1), request 0 (sync), with
+# the id its answer will come from.
+CALLBACK = 2
+SYNC = struct.pack("=III", 1, 12 << 16, CALLBACK)
 
 
 class Lifeline:
     def __init__(self, path: Path, clock: Callable[[], float] = time.monotonic):
-        """Raises OSError when nothing listens at `path`. `clock` is the one
-        systemd's times are on (CLOCK_MONOTONIC)."""
+        """Raises OSError when no compositor answers at `path`. `clock` is
+        the one systemd's times are on (CLOCK_MONOTONIC)."""
         self.fell_at: Optional[float] = None
         self._clock, self._closed = clock, False
         self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            self._socket.settimeout(CONNECT_TIMEOUT)
+            self._socket.settimeout(ANSWER_TIMEOUT)
             self._socket.connect(str(path))
+            self._socket.sendall(SYNC)
+            if self._socket.recv(4096)[:4] != struct.pack("=I", CALLBACK):
+                raise ConnectionError("what listens there does not answer as a compositor")
             self._socket.settimeout(None)
         except OSError:
             self._socket.close()
@@ -45,7 +63,7 @@ class Lifeline:
     def _wait(self) -> None:
         try:
             while self._socket.recv(4096):
-                pass  # nothing is asked for, so nothing it says matters
+                pass  # nothing else was asked for, so nothing it says matters
         except OSError:
             pass  # cut with a reset
         at = self._clock()

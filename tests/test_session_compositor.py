@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +13,7 @@ sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 
 import session_compositor  # noqa: E402
 from session_compositor import (OPEN_TIMEOUT, STOP_RETRY, STOP_TRIES, CompositorStatus, CompositorUnit,  # noqa: E402
-                                DisplayLost, Report, SessionScreen, parse_report)
+                                DisplayLost, Leftovers, Report, SessionScreen, parse_report)
 
 SID = "s0123456789"
 # What the module writes (services/mun-compositor/src/report.h).
@@ -30,14 +31,20 @@ class Reports(unittest.TestCase):
 
     def test_what_is_not_this_sessions_report_as_agreed_is_none(self):
         changed = {"another session": {"session": "s9999999999"}, "another clock": {"clock": "realtime"},
-                   "another format": {"format": 2}, "a time that is a word": {"presented_ns": "5"},
+                   "another format": {"format": 2}, "a format that is true": {"format": True},
+                   "a format that is a fraction": {"format": 1.0}, "a time that is a word": {"presented_ns": "5"},
                    "a time that is true": {"presented_ns": True}, "a time and no error": {"error_ns": None},
                    "an error and no time": {"presented_ns": None}, "a negative error": {"error_ns": -1},
                    "no size": {"width": 0}, "a size that is a fraction": {"height": 10.5},
-                   "no publication": {"published_ns": None}}
+                   "no publication": {"published_ns": None}, "a time no clock reaches": {"presented_ns": 2**63}}
         for why, fields in changed.items():
             with self.subTest(why):
                 self.assertIsNone(parse_report(json.dumps(dict(WRITTEN, **fields)), SID))
+        for left_out in (*((field,) for field in WRITTEN), ("presented_ns", "error_ns")):
+            for known in (WRITTEN, dict(WRITTEN, presented_ns=None, error_ns=None)):
+                with self.subTest(left_out=left_out, presented=known["presented_ns"]):
+                    text = json.dumps({key: value for key, value in known.items() if key not in left_out})
+                    self.assertIsNone(parse_report(text, SID), "a time that is not known is said, not left out")
         for text in ("", "{", "[]", "null", "[" * 5000, json.dumps(WRITTEN)[:-10]):
             self.assertIsNone(parse_report(text, SID), text[:20])
 
@@ -78,7 +85,7 @@ class Unit(unittest.TestCase):
             with self.subTest(code=self.code, error=self.error):
                 self.assertEqual(self.unit.status(SID).state, "unknown")
         self.unit.stop(SID, wait=1.5); self.unit.forget(SID)      # not raised: status() says what came of it
-        self.assertEqual(self.unit.sessions(), [])
+        self.assertIsNone(self.unit.sessions(), "which are left is not known, and that is not none")
         with self.assertRaises(DisplayLost):
             self.unit.start(SID)
 
@@ -109,6 +116,21 @@ class Unit(unittest.TestCase):
         self.assertEqual(self.unit.report(SID, "ready").at, 5.0)
         (directory / "ready").write_text(json.dumps(dict(WRITTEN, more="x" * session_compositor.REPORT_MAX)))
         self.assertIsNone(self.unit.report(SID, "ready"), "longer than any report is")
+
+    def test_a_report_that_is_not_as_agreed_is_said_once_and_the_next_one_counts(self):
+        directory, told = self.run_dir / SID, []
+        directory.mkdir()
+        unit = CompositorUnit(self.run_dir, self.systemctl, told.append)
+        self.assertIsNone(unit.report(SID, "first_image"))
+        self.assertEqual(told, [], "none yet is nothing to say")
+        (directory / "first_image").write_text(json.dumps({**WRITTEN, "format": True}))
+        for _ in range(3):
+            self.assertIsNone(unit.report(SID, "first_image"))
+        self.assertEqual(len(told), 1)
+        self.assertIn(SID, told[0])
+        (directory / "first_image").write_text(json.dumps(WRITTEN))
+        self.assertEqual(unit.report(SID, "first_image").at, 5.0)
+        self.assertEqual(len(told), 1)
 
     def test_the_sessions_left_are_those_of_systemd_and_those_of_the_directory(self):
         (self.run_dir / "s2").mkdir()
@@ -254,17 +276,115 @@ class Life(unittest.TestCase):
         self.screen.close()
         self.assertEqual(self.unit.calls[1], "stop")
 
-    def test_without_a_connection_there_is_systemds_word(self):
-        self.unit.line = lambda sid: None
+    def test_a_picture_with_no_connection_is_no_open_display(self):
+        # Reported and up, and it answers no client: looked for until the bound, which is the same one.
+        connect, self.unit.line = self.unit.line, lambda sid: None
         self.unit.reports["ready"] = READY
-        self.screen.open(); self.screen.opened()
+        self.screen.open()
+        self.assertIsNone(self.screen.opened())
+        self.now = 100.0 + OPEN_TIMEOUT
+        self.assertIsNone(self.screen.opened())
+        self.now += 0.001
+        with self.assertRaisesRegex(DisplayLost, "answered no client in 10 s"):
+            self.screen.opened()
+        self.now, self.unit.line = 100.0 + OPEN_TIMEOUT, connect
+        self.assertEqual(self.screen.opened(), READY, "one that comes late, and in time, is a connection")
+
+    def test_the_bound_is_judged_once_the_connection_was_tried(self):
+        def slow(sid):
+            self.now = 100.0 + OPEN_TIMEOUT + 0.001
+        self.unit.line, self.unit.reports["ready"] = slow, READY
+        self.screen.open()
+        self.now = 100.0 + OPEN_TIMEOUT
+        with self.assertRaises(DisplayLost):
+            self.screen.opened()
+
+    def test_a_connection_that_is_cut_at_once_is_a_lost_display(self):
+        cut = FakeLine()
+        cut.fell_at = self.now
+        self.unit.line, self.unit.reports["ready"] = lambda sid: cut, READY
+        self.screen.open()
+        with self.assertRaisesRegex(DisplayLost, "ended before"):
+            self.screen.opened()
+
+    def test_it_has_one_connection_however_often_it_is_asked_for(self):
+        self.opened(); self.screen.opened(); self.screen.watch()
+        self.assertEqual(len(self.unit.lines), 1)
+
+    def test_a_game_taken_up_without_a_connection_has_systemds_word(self):
+        self.unit.line = lambda sid: None
+        self.screen.watch()
+        self.assertEqual(self.screen.status(), CompositorStatus("up"))
         self.unit.state, self.unit.exited_at = "ended", 77
         self.assertEqual(self.screen.status(), CompositorStatus("ended", 77))
+
+    def test_a_first_picture_says_when_it_was_read(self):
+        self.assertIsNone(self.screen.first_image())
+        report = self.unit.report
+
+        def slow(sid, name):
+            self.now += 0.040
+            return report(sid, name)
+        self.unit.report, self.unit.reports["first_image"] = slow, READY
+        self.assertEqual(self.screen.first_image(), replace(READY, read=100.040))
 
     def test_no_answer_is_not_an_end(self):
         self.unit.ends_on, self.unit.state = (), "unknown"
         self.assertFalse(self.screen.close())
         self.assertNotIn("forget", self.unit.calls)
+
+
+class Units:
+    """The compositors an earlier launcher left, each a FakeUnit by its session; `left` None: systemd does not say."""
+
+    def __init__(self, *sids):
+        self.left, self.units = list(sids), {sid: FakeUnit() for sid in sids}
+
+    def sessions(self):
+        return self.left
+
+    def __getattr__(self, name):
+        return lambda sid, *args, **how: getattr(self.units[sid], name)(sid, *args, **how)
+
+
+class Left(unittest.TestCase):
+    def setUp(self):
+        self.now, self.told = 100.0, []
+
+    def leftovers(self, units, keep=None):
+        return Leftovers(units, keep, lambda: self.now, self.told.append)
+
+    def test_with_none_the_display_is_free_at_once(self):
+        self.assertTrue(self.leftovers(Units()).gone())
+        self.assertEqual(self.told, [])
+
+    def test_all_are_ended_but_the_one_of_the_session_taken_up(self):
+        units = Units("s1", "s2", "s3")
+        self.assertTrue(self.leftovers(units, keep="s1").gone())
+        self.assertEqual([units.units[sid].calls for sid in ("s1", "s2", "s3")], [[], ["stop", "forget"], ["stop", "forget"]])
+
+    def test_one_that_does_not_end_keeps_the_display_and_is_said_once(self):
+        for state in ("up", "unknown"):
+            with self.subTest(state=state):
+                self.told, units = [], Units("s1", "s2")
+                units.units["s2"].ends_on, units.units["s2"].state = (), state
+                leftovers = self.leftovers(units)
+                for _ in range(int(STOP_RETRY * (STOP_TRIES + 2) * 10)):
+                    self.assertFalse(leftovers.gone())
+                    self.now += 0.1
+                self.assertEqual(units.units["s2"].calls, ["stop"] + ["kill"] * (STOP_TRIES - 1), "as at a session's own end")
+                self.assertEqual(len([text for text in self.told if "s2" in text]), 1)
+                units.units["s2"].state = "ended"
+                self.assertTrue(leftovers.gone())
+
+    def test_which_are_left_is_asked_until_systemd_says(self):
+        units = Units("s1")
+        units.left = None
+        leftovers = self.leftovers(units)
+        self.assertEqual([leftovers.gone(), leftovers.gone(), len(self.told)], [False, False, 1])
+        units.left = ["s1"]
+        self.assertTrue(leftovers.gone())
+        self.assertEqual(units.units["s1"].calls, ["stop", "forget"])
 
 
 if __name__ == "__main__":

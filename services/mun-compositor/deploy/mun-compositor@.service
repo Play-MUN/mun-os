@@ -6,9 +6,9 @@
 Description=MUN game compositor (session %i)
 Documentation=file:///usr/share/doc/mun-compositor/README.md
 After=systemd-udevd.service mun-shell.service
-# One of them has the display. The launcher stops the shell itself and waits;
-# this is for what starts the shell without it (mun-shell-restore.service):
-# the shell comes back to a display that this has let go of.
+# One of them has the display. The launcher and mun-shell-restore.service wait
+# for this unit's end before they ask for the shell; this is for whatever else
+# starts it: the shell comes back to a display that this has let go of.
 Conflicts=mun-shell.service
 
 [Service]

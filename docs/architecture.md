@@ -87,7 +87,9 @@ units and privileges.
   at the same time.
 - **Recovery does not depend on the launcher.** Each game unit has its own
   cleanup unit, the launcher restarts and adopts a running game, and a
-  restore unit brings the shell back if nothing else does.
+  restore unit brings the shell back if nothing else does. All of them wait
+  for a game's compositor to have ended first, by the same rule
+  ([runtime.md](runtime.md#compositor)).
 - **Offline.** Playing, saving and restoring need no account, no server
   and no network, and nothing waits for one. Nothing connects, cable or
   Wi-Fi, until the player allows the console online: the welcome asks at

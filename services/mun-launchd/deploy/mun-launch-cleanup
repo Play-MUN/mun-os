@@ -1,9 +1,14 @@
 #!/bin/sh
-# Runs as root when a game unit stops (as mun-launch-cleanup@<sid>.service,
-# started by the game unit's OnSuccess=/OnFailure=) or from the restore unit.
-# Removes the session's staged copy and, when no launcher is there to do it,
-# starts the shell unless another game session is still running.
-# Idempotent; safe to run twice.
+# Gives the console back to the shell when no launcher is there to do it. Runs
+# as root, idempotent, safe to run twice:
+#   <sid>           when a game unit stops (mun-launch-cleanup@<sid>.service,
+#                   started by the game unit's OnSuccess=/OnFailure=): also
+#                   removes the session's staged copy.
+#   --free-display  before the restore unit's own work: ends the compositor of a
+#                   session that is over and waits until the display is free.
+#   --restore-only  the restore unit: the launcher failed.
+# The shell is started when no game session is running and the display is free,
+# never on a guess.
 # A removal that fails does not stop the shell from coming back: the unit
 # still ends failed, so the failure stays visible (systemctl --failed, the
 # journal, and the session result when the launcher sees it).
@@ -11,6 +16,46 @@ set -u
 SID="${1:-}"
 LAUNCH_ROOT="${MUN_LAUNCH_ROOT:-/run/mun/launch}"
 status=0
+
+# 0: one runs; 1: none does; 2: systemd does not say.
+game_running() {
+    games=$(timeout 5 systemctl list-units --plain --no-legend --state=active 'mun-game-*') || return 2
+    [ -n "$games" ]
+}
+
+# The launcher's own rule (CompositorUnit.status() in session_compositor.py):
+# free is when systemd says of every compositor that it has ended, with nothing
+# asked of it. No answer is not a yes.
+display_free() {
+    states=$(timeout 5 systemctl show 'mun-compositor@*.service' -p ActiveState,Job) || return 1
+    [ -n "$states" ] || return 0        # there is none
+    ended=1
+    for state in $states; do
+        case "$state" in
+            ActiveState=inactive|ActiveState=failed) ended=0 ;;
+            Job=|Job=0) ;;
+            *) return 1 ;;
+        esac
+    done
+    return "$ended"
+}
+
+if [ "$SID" = "--free-display" ]; then
+    told=""
+    until display_free; do
+        # A launcher that is back sees to it; a game that goes on keeps its display.
+        systemctl is-active --quiet mun-launchd.service && exit 0
+        game_running
+        case $? in
+            0) exit 0 ;;
+            1) timeout 5 systemctl stop --no-block 'mun-compositor@*.service' ;;
+        esac
+        [ -n "$told" ] || echo "mun-launch-cleanup: a compositor is still there; the shell waits for the display" >&2
+        told=yes
+        sleep 1
+    done
+    exit 0
+fi
 
 if [ "$SID" != "--restore-only" ]; then
     case "$SID" in
@@ -29,10 +74,15 @@ if [ "$SID" != "--restore-only" ]; then
     fi
 fi
 
-if ! systemctl list-units --plain --no-legend --state=active 'mun-game-*' | grep -q mun-game-; then
+if ! game_running; then
     # No launcher is left to release the game clocks. A failed stop must
     # still give Home a chance to return before the cleanup unit times out.
     timeout 5 systemctl stop mun-performance.service || status=1
-    systemctl start --no-block mun-shell.service || status=1
+    if display_free; then
+        systemctl start --no-block mun-shell.service || status=1
+    elif [ "$SID" != "--restore-only" ]; then
+        # This unit's time is short: the restore unit waits.
+        systemctl start --no-block mun-shell-restore.service || status=1
+    fi
 fi
 exit "$status"

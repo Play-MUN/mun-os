@@ -78,7 +78,8 @@ So does a `linux-arm64-wayland-v0` game's, by the time its compositor reports.
 For a `linux-arm64-wayland-v0` game there are two steps more. Its cache is
 looked at while the dashboard is still on screen, on a thread of its own and
 for at most 5 s. And between the shell's stop and the game's start the launcher
-starts the session's compositor and waits for its picture; at the end it stops
+starts the session's compositor and waits for its picture and for its answer to
+a connection of the launcher's own; at the end it stops
 it after the game, and the shell comes back only once systemd says that it has
 ended ([runtime](../../docs/runtime.md#compositor)). While the player waits for
 one of these the launcher looks every 0.1 s instead of 0.5 s.
@@ -93,8 +94,8 @@ step does is in a module of its own, which does not know the session's states:
 | `runtime_profiles.py` | what a profile grants, tells its games and needs of the console |
 | `session_display.py` | the display of one session, the same steps for the three kinds: read, take, ready, first picture, lost, close |
 | `display_hold.py` | the display's mode, kept from the shell to a game or a compositor |
-| `session_compositor.py` | the session's compositor: its unit, its two reports, its opening and its certain end |
-| `lifeline.py` | the instant that compositor fell, by a connection of the launcher's own |
+| `session_compositor.py` | the session's compositor: its unit, its two reports, its opening and its certain end; and, at the launcher's start, the end of those an earlier one left |
+| `lifeline.py` | that the compositor answers a client, and the instant it fell, by a connection of the launcher's own |
 | `first_image.py` | whether the game has shown a picture, when, and whether its time is over |
 | `game_end.py` | why a session whose game ended by itself ended |
 | `gpu_fault.py` | whether the kernel says the GPU failed under this game |
@@ -249,7 +250,8 @@ game's own read-only mount.
   `mun-launch-cleanup@<sid>.service`: whenever the unit stops (exit 0,
   stop, crash, kill, non-zero exit), systemd itself starts that oneshot unit,
   which removes the staged copy and, if no launcher is active and no other
-  game unit runs, starts the shell. No dependency on launchd being alive. It
+  game unit runs, starts the shell, or hands over to the restore unit when a
+  compositor is still there. No dependency on launchd being alive. It
   is a unit of its own, in the host's mount namespace, not an
   `ExecStopPost=` of the game unit: every process of the game unit gets its
   `MountImages=`, and while the card service holds the card read-write for
@@ -259,6 +261,8 @@ game's own read-only mount.
   `Result` is now only the game's.
 - `mun-launchd.service` has `Restart=always`, one second apart, no start
   limit (`StartLimitIntervalSec=0`) and `OnFailure=` the restore unit, which
+  ends a compositor whose session is over, waits until the display is free
+  (the launcher's own rule, [runtime](../../docs/runtime.md#compositor)) and
   starts the shell if no game unit is running. With the default limit a
   launcher that failed quickly a few times stayed failed until the next
   boot. Each failed run still passes through the failed state before it

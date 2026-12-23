@@ -46,6 +46,7 @@ class RunningLauncher:
         self.root.mkdir()
         self.socket = self.folder / "l.sock"
         self.lines, self.handlers, self.error, self.managers, self.commands = [], {}, None, [], []
+        self.orphan = None                      # what systemctl answers about a compositor an earlier launcher left
         self.thread = threading.Thread(target=self._main, daemon=True)
         case.addCleanup(shutil.rmtree, self.folder, True)
 
@@ -53,6 +54,8 @@ class RunningLauncher:
         self.commands.append(list(cmd))
         if cmd[0] == "findmnt":
             return Done("rw,nosuid,nodev")
+        if self.orphan and "mun-compositor" in " ".join(cmd):
+            return self.orphan(cmd)
         if cmd[:2] == ["systemctl", "list-units"]:
             return Done("".join(f"mun-game-{sid}.service loaded active running Game session {sid}\n"
                                 for sid in self.units) if "mun-game-*" in cmd else "")
@@ -181,6 +184,29 @@ def _lines(conn: socket.socket):
             data += chunk
         line, _, data = data.partition(b"\n")
         yield json.loads(line)
+
+
+class LeftCompositor(unittest.TestCase):
+    SID, SHELL = "s0123456789", ["systemctl", "start", "--no-block", "mun-shell.service"]
+
+    def test_the_dashboard_is_asked_for_once_it_has_ended_and_the_launcher_serves_meanwhile(self):
+        launcher, state = RunningLauncher(self, HURRY_INTERVAL=0.01), {"now": "active"}
+
+        def answers(cmd):
+            if cmd[1] == "show":
+                return Done(f"ActiveState={state['now']}\nJob=0\n")
+            return Done(f"mun-compositor@{self.SID}.service loaded active running x\n" if cmd[1] == "list-units" else "")
+        launcher.orphan = answers
+        with launcher:
+            launcher.wait(lambda: sum(cmd[1] == "show" for cmd in launcher.commands) > 5, "it is not looked at again")
+            launcher.alive()
+            self.assertNotIn(self.SHELL, launcher.commands)
+            self.assertIn(["systemctl", "stop", "--no-block", f"mun-compositor@{self.SID}.service"], launcher.commands)
+            state["now"] = "inactive"
+            launcher.wait(lambda: self.SHELL in launcher.commands, "the shell never came back")
+            launcher.wait(lambda: not launcher.manager.hurried, "it is still waited for")
+            self.assertEqual(launcher.commands.count(self.SHELL), 1)
+        self.assertIsNone(launcher.error)
 
 
 class LoopSurvivalTests(unittest.TestCase):

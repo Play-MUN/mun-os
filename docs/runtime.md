@@ -200,9 +200,12 @@ shell, with a small module of MUN OS's own).
   launcher starts `mun-compositor@SESSION.service`; its only client is the
   game. Nothing the game does starts, stops or configures it.
 - **First the compositor, then the game.** The game's unit starts only when
-  the compositor has a picture of its own on the display, plain black, and its
-  socket listens. One that has not done so in 10 s, or that ends before, ends
-  the session as `display_lost` without the game having started.
+  three things hold: the compositor has reported a picture of its own on the
+  display, plain black; systemd says that it is up; and it has answered a
+  connection of the launcher's, as it will have to answer the game's. All
+  three are looked for until 10 s after it was asked for. One that has not
+  done so by then, or that ends before, ends the session as `display_lost`
+  without the game having started.
 - **One window, the whole display.** The game's window takes the display at
   the console's mode, whatever size it asks for. A second window of the game
   is shown over the first.
@@ -214,11 +217,20 @@ shell, with a small module of MUN OS's own).
   and its saves are taken. The next launch gets a new one.
 - **Last out.** At every end the game stops first, then the compositor. The
   shell comes back once systemd says that the compositor has ended, and with
-  it its hold on the display. One that does not end is killed after 5 s and,
-  if it is still there, again every 7 s, three times in all. The shell is never
-  started over it: the launcher notes that the display is stuck
-  (`display_stuck`, in the record and beside the result) and goes on looking,
-  and the shell comes back as soon as it has gone.
+  it its hold on the display. The launcher asks for that end once. Its unit
+  gives the compositor 5 s (`TimeoutStopSec=`), and then systemd kills it. If
+  it is still there the launcher orders it killed itself, 7 s after its first
+  request and again 7 s later. Past those the shell is still not started over
+  it: the launcher notes that the display is stuck (`display_stuck`, in the
+  record and beside the result) and goes on looking, and the shell comes back
+  as soon as it has gone.
+- **The same rule whoever brings the shell back.** The display is free when
+  systemd says of every compositor that it has ended, with nothing asked of
+  it; no answer is not a yes. A launcher that starts ends the compositors an
+  earlier one left, in the same way, and asks for the shell after them; until
+  then it serves its clients and refuses a launch as `busy`. Without a
+  launcher, the restore unit ends them and waits
+  (`mun-shell-restore.service`), unless a game goes on or a launcher is back.
 
 ## Display
 
@@ -269,9 +281,13 @@ the moment systemd says the unit started; a picture at exactly 120 s counts.
   launcher's too. What counts is a picture *presented*, whatever it shows, a
   transparent one included; a window without a picture, a picture the display
   never showed, the compositor's own and a cursor do not. The report also
-  carries the instant it was written and how far off its times may be. One
-  that arrives up to 1 s past the limit is still read, and is judged by when
-  the picture was presented, not by when the news of it came.
+  says how far off that time may be and when the compositor began to write
+  it. When it cannot relate the display's clock to that one it says so
+  (`null` for both the time and its error), and the picture counts all the
+  same. A report with a field left out, or of another type, session or clock,
+  is none: the journal says so once and the launcher waits for one that is as
+  agreed. One that arrives up to 1 s past the limit is still read, and is
+  judged by when the picture was presented, not by when the news of it came.
 - **`linux-arm64-v0`.** Nothing changes hands when such a game draws: its
   first picture cannot be told and its session is not bounded.
 
@@ -343,9 +359,17 @@ than the game to let go of the display, so the ends of the two processes alone
 would give the wrong order.
 
 A compositor that ended first makes the session `display_lost`; a game that
-ended first ends it as its own end would. Without both instants, or with equal
-ones, the order is not known: the game's own end stands and the result's
-detail says so.
+ended first ends it as its own end would. A compositor found down is not
+enough: the launcher then asks systemd for the game, and one that has ended
+meanwhile is judged by the two instants too. Only a game that still runs
+without its display is stopped, as `display_lost`.
+
+Both are the instants at which the end was learned of, by the launcher or by
+systemd: a moment after it came and never before, so ends that are nearly
+together can be told in the other order. Without both instants, or with equal
+ones, the order is not known. Then the game's own end stands, and whenever it
+does with a compositor that ended too, the result's detail says what is known
+of the order. The launcher does not wait to know more.
 
 ### When the GPU fails
 
@@ -490,10 +514,10 @@ session's own files are in memory.
 | `cache` | `linux-arm64-wayland-v0`: whether the game has its [cache](#cache) this time (`kept`) |
 | `shell_stopped` | the shell released the display |
 | `compositor_started` | `linux-arm64-wayland-v0`: the session's [compositor](#compositor) was asked for |
-| `compositor_ready` | it has its own picture on the display and listens; carries the seconds since the launch was accepted |
+| `compositor_ready` | it has its own picture on the display and has answered the launcher's connection; carries the seconds since the launch was accepted |
 | `unit_started` | the game's unit was asked to start |
 | `running` | the unit is active |
-| `first_image` | the game showed its first picture, where that can be told ([first picture](#first-picture)); carries the seconds since the launch was accepted (`seconds`) and since the game's unit started (`game_seconds`) and, where a compositor reports it, the instants on the console's monotonic clock: presented (`presented`, within `error` seconds), written (`published`) and read (`read`) |
+| `first_image` | the game showed its first picture, where that can be told ([first picture](#first-picture)); carries the seconds since the launch was accepted (`seconds`) and since the game's unit started (`game_seconds`) and, where a compositor reports it, the instants on the console's monotonic clock: presented (`presented`, within `error` seconds), its report begun (`published`) and read by the launcher (`read`) |
 | `result` | the session's result is known; carries its reason and, for the game's own ending, its exit code or signal |
 | `stopped` | [after v0.1.0-dev.6](after-dev6.md): the launcher ended the game (the system button, storage removed, no picture) and its unit is gone; carries the game's exit code or signal, systemd's result for the unit (`unit`) and whether the game had to be killed (`forced`) |
 | `compositor_closed` | systemd says that the session's compositor has ended |

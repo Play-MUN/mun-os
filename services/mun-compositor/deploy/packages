@@ -1,0 +1,16 @@
+# What the compositor's programs and modules load (deploy/stage.sh). Weston's
+# own libraries come with it.
+libdrm2
+libgbm1
+libegl1
+libgles2
+libgl1-mesa-dri
+libinput10
+libevdev2
+libudev1
+libseat1
+libpixman-1-0
+libwayland-server0
+libwayland-client0
+libxkbcommon0
+libdisplay-info2

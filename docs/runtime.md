@@ -197,15 +197,19 @@ on the display is a compositor that lives as long as the session
 shell, with a small module of MUN OS's own).
 
 - **One for each session, the launcher's.** Once the shell has stopped, the
-  launcher starts `mun-compositor@SESSION.service`; its only client is the
-  game. Nothing the game does starts, stops or configures it.
+  launcher starts `mun-compositor@SESSION.service`. The game is the only
+  client that draws in it; the launcher has a connection of its own, which
+  draws nothing, to know that the compositor answers and when it falls.
+  Nothing the game does starts, stops or configures it.
 - **First the compositor, then the game.** The game's unit starts only when
   three things hold: the compositor has reported a picture of its own on the
   display, plain black; systemd says that it is up; and it has answered a
-  connection of the launcher's, as it will have to answer the game's. All
-  three are looked for until 10 s after it was asked for. One that has not
-  done so by then, or that ends before, ends the session as `display_lost`
-  without the game having started.
+  connection of the launcher's, as it will have to answer the game's. That
+  answer is a whole one, to a `wl_display.sync` and within 0.25 s: a
+  compositor that stalls or hangs up halfway has not answered, and is asked
+  again. All three are looked for until 10 s after it was asked for. One that
+  has not done so by then, or that ends before, ends the session as
+  `display_lost` without the game having started.
 - **One window, the whole display.** The game's window takes the display at
   the console's mode, whatever size it asks for. A second window of the game
   is shown over the first.

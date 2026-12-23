@@ -78,6 +78,8 @@ PLAN: Tuple[Tuple[str, str], ...] = (
     # it rotated out (services/mun-launchd): the system's history too.
     ("var/lib/mun/launchd/launches.jsonl", "file"),
     ("var/lib/mun/launchd/launches.jsonl.1", "file"),
+    # What the kernel said of the GPU when it failed under a game: it names it.
+    ("var/lib/mun/launchd/gpu-faults", "contents"),
     # Games' caches (services/mun-launchd/game_cache.py): regenerable, and
     # they say which games were played. The volume they live on is removed
     # whole (an empty one is made at the next boot); its mount point is

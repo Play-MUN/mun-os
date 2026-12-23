@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import card_link  # noqa: E402
 import directory_saves  # noqa: E402
 import launchd  # noqa: E402
+import runtime_profiles  # noqa: E402
 import save_units  # noqa: E402
 from test_launchd import FakeRunner, Harness, game_card  # noqa: E402
 
@@ -1231,7 +1232,7 @@ class SessionTests(unittest.TestCase):
         replies = []
         h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"x": 1}}, replies.append)
         self.assertEqual(replies[-1]["error"]["code"], "save_invalid")
-        environment = launchd.unit_environment("linux-arm64-gl-v0", sid, h.m.session, h.runner.root / sid)
+        environment = runtime_profiles.unit_environment("linux-arm64-gl-v0", sid, h.m.session, h.runner.root / sid)
         for name in ("MUN_SAVE_FILE", "MUN_SAVE_SOCKET", "NEPTUNE_SAVE_FILE", "NEPTUNE_SAVE_SOCKET"):
             self.assertNotIn(name, environment)
 

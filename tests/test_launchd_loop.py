@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import card_link  # noqa: E402
 import directory_saves as session_saves  # noqa: E402
 import launchd  # noqa: E402
+import shell_control  # noqa: E402
 import test_directory_saves as directory_saves  # noqa: E402
 
 GAME_UNIT = ("ActiveState=active\nSubState=running\nResult=success\nExecMainStatus=0\nExecMainCode=0\n"
@@ -300,7 +301,7 @@ class AdoptionTests(unittest.TestCase):
         with RunningLauncher(self) as launcher:
             self.assertEqual(launcher.manager.state, "idle")
             self.assertEqual([path.name for path in launcher.root.iterdir() if path.is_dir()], [])
-            self.assertIn(["systemctl", "start", "--no-block", launchd.SHELL_UNIT], launcher.commands)
+            self.assertIn(["systemctl", "start", "--no-block", shell_control.SHELL_UNIT], launcher.commands)
 
 
 def still_open(conn: socket.socket) -> bool:

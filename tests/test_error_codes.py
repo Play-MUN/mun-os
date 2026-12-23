@@ -17,7 +17,7 @@ I18N = (ROOT / "services/mun-shell/qml/I18n.qml").read_text(encoding="utf-8")
 # The services, and the modules of the card tool they import to read a card.
 SERVICES = ("services/mun-cardd/cardd.py", "services/mun-cardd/card_saves.py", "services/mun-cardd/card_wire.py", "services/mun-cardd/library.py", "services/mun-cardd/exfat.py",
             "services/mun-launchd/launchd.py", "services/mun-launchd/card_link.py", "services/mun-launchd/save_gate.py", "services/mun-launchd/save_units.py", "services/mun-launchd/directory_saves.py",
-            "services/mun-launchd/launch_frames.py", "services/mun-launchd/preflight.py",
+            "services/mun-launchd/launch_frames.py", "services/mun-launchd/preflight.py", "services/mun-launchd/game_end.py",
             "tools/mun-card/mun_card/validate.py", "tools/mun-card/mun_card/edition.py", "tools/mun-card/mun_card/ext4.py",
             "tools/mun-card/mun_card/source.py", "tools/mun-card/mun_card/saves.py", "tools/mun-card/mun_card/minitoml.py")
 # The shell's own refusals, said with a code as a service's are.
@@ -44,6 +44,9 @@ NOT_WORDED = {
     "bad_request": "protocol",
     # Printed by the launcher's command-line requests, for a person at a terminal.
     "no_reply": "command line", "no_snapshot": "command line", "cardd_unavailable": "command line",
+    # What went wrong with the console after a game, not with the game: the
+    # shell has one line for all of it (I18n.qml, platformText).
+    "display_stuck": "platform",
     # Notes of a MUN Shape export, shown by the Shape report with their own words.
     "shape_export_failed": "shape", "shape_export_size": "shape",
 }
@@ -65,8 +68,9 @@ def function(name):
 
 
 def launcher():
-    """The launcher's sessions and the save directory of one, where its notes are written."""
-    return "".join((ROOT / "services/mun-launchd" / module).read_text(encoding="utf-8") for module in ("launchd.py", "directory_saves.py"))
+    """The launcher's sessions, how a game's end is told and the save directory of one, where its notes are written."""
+    return "".join((ROOT / "services/mun-launchd" / module).read_text(encoding="utf-8")
+                   for module in ("launchd.py", "game_end.py", "directory_saves.py"))
 
 
 def save_notes():
@@ -78,7 +82,10 @@ def save_notes():
 
 def session_reasons():
     """The reasons the launcher ends a session with."""
-    return set(re.findall(rf'(?:_end|_record)\(\s*"({CODE})"', launcher())) | set(re.findall(rf'"reason": "({CODE})"', launcher()))
+    # _end("x", …) and _record("x", …); game_end's Ending("x", …) and reason="x"; the pair a hold of the system
+    # button gives; a result written whole.
+    ways = (rf'(?:_end|_record|Ending)\(\s*"({CODE})"', rf'\breason="({CODE})"', rf'\("({CODE})", "El jugador', rf'"reason": "({CODE})"')
+    return {reason for way in ways for reason in re.findall(way, launcher())}
 
 
 class ErrorCodeTests(unittest.TestCase):
@@ -115,7 +122,7 @@ class ErrorCodeTests(unittest.TestCase):
 
     def test_every_reason_a_session_ends_for_has_words(self):
         reasons = session_reasons()
-        self.assertTrue({"exited", "card_removed", "prepare_failed", "interrupted"} <= reasons, reasons)
+        self.assertTrue({"exited", "card_removed", "prepare_failed", "interrupted", "gpu_lost", "cancelled"} <= reasons, reasons)
         for name in ("sessionTitle", "sessionText"):
             worded = set(re.findall(rf'case "({CODE})":', function(name)))
             self.assertEqual(reasons - worded, set(), name)

@@ -161,7 +161,9 @@ QtObject {
                            "No hay ninguna pantalla conectada. Conecta la consola a una pantalla y vuelve a intentarlo."],
             "too_hot": ["The console is too hot to start a game. Let it cool down and try again.",
                         "La consola está demasiado caliente para arrancar un juego. Déjala enfriar y vuelve a intentarlo."],
-            "no_session": ["The session has already ended.", "La sesión ya terminó."]
+            "no_session": ["The session has already ended.", "La sesión ya terminó."],
+            "profile_unavailable": ["This console cannot start this game yet.",
+                                    "Esta consola todavía no puede arrancar este juego."]
         }
     }
 
@@ -242,6 +244,8 @@ QtObject {
         case "closed_by_player": return t("Game closed", "Juego cerrado")
         case "cancelled": return t("Start canceled", "Arranque cancelado")
         case "no_image": return t("The game showed nothing", "El juego no mostró nada")
+        case "display_lost": return t("The game's screen was lost", "Se perdió la pantalla del juego")
+        case "gpu_lost": return t("The graphics stopped responding", "Los gráficos dejaron de responder")
         case "entry_not_executable": return t("The game has no valid program", "El juego no contiene un ejecutable válido")
         case "prepare_failed":
         case "entry_not_file":
@@ -279,6 +283,8 @@ QtObject {
         case "closed_by_player": return title + t("You closed the game with the system button.", "Cerraste el juego con el botón de sistema.")
         case "cancelled": return title + t("You canceled the start with the system button.", "Cancelaste el arranque con el botón de sistema.")
         case "no_image": return title + t("It ran without showing a picture, and the console closed it.", "Estuvo en marcha sin mostrar ninguna imagen, y la consola lo cerró.")
+        case "display_lost": return title + t("The console could not keep the game's screen open, and closed the game.", "La consola no pudo mantener abierta la pantalla del juego, y lo cerró.")
+        case "gpu_lost": return title + t("The graphics chip failed during the game, and it closed. You can start it again.", "El chip gráfico falló durante el juego, y se cerró. Puedes volver a abrirlo.")
         case "entry_not_executable": return title + t("Its program is not one this console can run.", "Su programa no es uno que esta consola pueda ejecutar.")
         case "prepare_failed":
         case "entry_not_file":

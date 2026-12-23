@@ -13,7 +13,7 @@ edition gets one directory that outlives its sessions:
 
 The caches live on a file system of their own, an ext4 image of fixed size
 whose blocks are all allocated when it is made (`ensure_volume`, run before
-the launcher by mun-game-cache.service; var-lib-mun-cache.mount mounts it). A
+the launcher by mun-cache-volume.service; var-lib-mun-cache.mount mounts it). A
 game writes into its cache while it runs, and only the kernel can bound that
 growth: when the volume is full, a write into a cache fails (engines and
 drivers then go on without caching) and the console's own storage, with
@@ -23,12 +23,17 @@ game starts without one.
 
 A cache is an optimisation and is never a save. It is dropped whole when the
 OS build changes (a new image may carry another graphics driver; Mesa tells
-its own builds apart, the bound is what this protects), emptied at launch
-when it has grown past PER_GAME, and the least recently launched games'
-caches are removed while all of them together exceed what is left for them
-(`budget`), so that a session starts with room to grow. When anything here
-fails the game simply starts without one: prepare() returns None and the
-launch goes on.
+its own builds apart, the bound is what this protects), and emptied at launch
+when it has grown past PER_GAME. While the volume has room for the game to
+grow (`pressed`), the other games' caches are not even looked at; without it
+the least recently launched ones are removed, one by one, until there is. When
+anything here fails the game simply starts without one: prepare() returns
+None and the launch goes on.
+
+Only the games of a profile that keeps a cache get one (runtime_profiles.py).
+Measuring and removing files can take long on slow storage, so the launcher
+has it done on a thread of its own (`Preparer`) while the dashboard is still
+on screen, and waits for it no longer than it chooses.
 
 Everything under data/ was written by a game and is untrusted: sizes are read
 without following links, and removal never follows them either.
@@ -39,12 +44,13 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Callable, List, Optional, Tuple
+import threading
+from typing import Callable, List, Optional
 
 MIB = 1024 * 1024
-# Bounds proposed with the compositor-backed profile; one game's measured cache
-# (Tower of Chaos with Turnip, 2026-12-20: 4.3 MB of the engine's shaders,
-# 4.1 MB of its pipelines, 5.1 MB of the driver's) fits well inside the first.
+# One large 3D game's cache, measured on the reference board (2026-12-20): 4.3 MB
+# of the engine's shaders, 4.1 MB of its pipelines and 5.1 MB of the driver's.
+# The first bound is far above it.
 PER_GAME = 512 * MIB
 TOTAL = 2048 * MIB
 
@@ -58,8 +64,8 @@ VOLUME_SHARE = 4
 RESERVE = 1024 * MIB
 # Smaller than this is not worth a file system.
 VOLUME_MIN = 64 * MIB
-# At launch, the caches together are trimmed to this part of the volume (3/4),
-# so the game about to run has a quarter of it to grow into.
+# At launch, the caches together may hold this part of the volume (3/4), in
+# blocks and in files, so the game about to run has a quarter of it to grow into.
 BUDGET_NUM, BUDGET_DEN = 3, 4
 
 # The card service validated the id; this is the console's own guard for a
@@ -117,10 +123,12 @@ def volume_ready(root: Path) -> bool:
     return os.path.ismount(root)
 
 
-def budget(root: Path, total: int = TOTAL) -> int:
-    """What all the caches together may keep at a launch: TOTAL, or 3/4 of the volume when that is less."""
+def pressed(root: Path) -> bool:
+    """Whether the volume is fuller than a launch should find it, in blocks or
+    in files: what the file system itself says, no cache is read for it."""
     st = os.statvfs(root)
-    return min(total, st.f_blocks * st.f_frsize * BUDGET_NUM // BUDGET_DEN)
+    return ((st.f_blocks - st.f_bfree) * BUDGET_DEN > st.f_blocks * BUDGET_NUM
+            or (st.f_files - st.f_ffree) * BUDGET_DEN > st.f_files * BUDGET_NUM)
 
 
 def _fresh(entry: Path, build: str, uid: int, gid: int) -> Path:
@@ -137,26 +145,21 @@ def _fresh(entry: Path, build: str, uid: int, gid: int) -> Path:
     return data
 
 
-def _trim(root: Path, keep: str, total: int, log: Callable[[str], None]) -> None:
-    """Remove the least recently launched games' caches until all fit in `total`; `keep` stays."""
-    entries: List[Tuple[float, int, Path]] = []
-    for entry in root.iterdir():
-        if entry.is_symlink() or not entry.is_dir() or not _KEY.fullmatch(entry.name):
-            continue
-        entries.append((entry.stat().st_mtime, tree_size(entry), entry))
-    used = sum(size for _, size, _ in entries)
-    for _, size, entry in sorted(entries):
-        if used <= total:
-            break
-        if entry.name == keep:
-            continue
+def _make_room(root: Path, keep: str, log: Callable[[str], None]) -> None:
+    """While the volume is pressed, remove the least recently launched game's cache; `keep` stays."""
+    if not pressed(root):
+        return
+    others = [entry for entry in root.iterdir()
+              if entry.name != keep and _KEY.fullmatch(entry.name) and entry.is_dir() and not entry.is_symlink()]
+    for entry in sorted(others, key=lambda other: other.stat().st_mtime):
         shutil.rmtree(entry)
-        used -= size
-        log(f"game cache: {entry.name} removed, least recently launched ({size // MIB} MiB)")
+        log(f"game cache: {entry.name} removed, least recently launched")
+        if not pressed(root):
+            return
 
 
 def prepare(root: Path, key: Optional[str], build: Optional[str], uid: int, gid: int,
-            per_game: int = PER_GAME, total: int = TOTAL,
+            per_game: int = PER_GAME,
             log: Callable[[str], None] = lambda message: None) -> Optional[Path]:
     """The data directory to bind into a session for the game `key`, or None (no cache this time)."""
     if key is None or build is None:
@@ -180,15 +183,37 @@ def prepare(root: Path, key: Optional[str], build: Optional[str], uid: int, gid:
         elif tree_size(data) > per_game:
             log(f"game cache: {key} over {per_game // MIB} MiB, emptied")
             data = _fresh(entry, build, uid, gid)
-        os.utime(entry)                     # the last launch, for _trim()
-        _trim(root, key, budget(root, total), log)
+        os.utime(entry)                     # the last launch, for _make_room()
+        _make_room(root, key, log)
         return data
-    except OSError as exc:
+    except (OSError, RecursionError) as exc:       # a game may leave a tree deeper than rmtree can descend into
         log(f"game cache: {key}: {exc}; this session has none")
         return None
 
 
-# --- the volume (mun-game-cache.service, before its mount and the launcher) -------
+class Preparer:
+    """prepare() away from the launcher's loop, one cache at a time: a request
+    waits for the one before it, so no two of them touch the volume at once
+    even when the launcher has stopped waiting for the first."""
+
+    def __init__(self, prepare_one: Callable[[str], Optional[Path]]):
+        self._prepare_one = prepare_one
+        self._turn = threading.Lock()
+
+    def ask(self, key: str, done: Callable[[Optional[Path]], None]) -> None:
+        """`done` is called once, from the request's own thread, with the data directory or None."""
+        threading.Thread(target=self._run, args=(key, done), name="game-cache", daemon=True).start()
+
+    def _run(self, key: str, done: Callable[[Optional[Path]], None]) -> None:
+        found = None
+        try:
+            with self._turn:
+                found = self._prepare_one(key)
+        finally:
+            done(found)
+
+
+# --- the volume (mun-cache-volume.service, before its mount and the launcher) -------
 
 def volume_size(fs_bytes: int, total: int = TOTAL) -> int:
     """The volume's size on a file system of `fs_bytes`: TOTAL or a quarter of it, in whole MiB."""

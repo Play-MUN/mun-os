@@ -73,6 +73,35 @@ saves: [docs/saves.md](../../docs/saves.md).
 A `linux-arm64-gl-v0` game's first picture is noted in the launch record
 (`first_image`), and a session that has shown none 120 s after its unit
 started ends as `no_image` ([runtime](../../docs/runtime.md#first-picture)).
+So does a `linux-arm64-wayland-v0` game's, by the time its compositor reports.
+
+For a `linux-arm64-wayland-v0` game there are two steps more. Its cache is
+looked at while the dashboard is still on screen, on a thread of its own and
+for at most 5 s. And between the shell's stop and the game's start the launcher
+starts the session's compositor and waits for its picture; at the end it stops
+it after the game, and the shell comes back only once systemd says that it has
+ended ([runtime](../../docs/runtime.md#compositor)). While the player waits for
+one of these the launcher looks every 0.1 s instead of 0.5 s.
+
+## The code
+
+`launchd.py` has the socket, the session's states and their order. What each
+step does is in a module of its own, which does not know the session's states:
+
+| Module | Answers |
+| --- | --- |
+| `runtime_profiles.py` | what a profile grants, tells its games and needs of the console |
+| `session_display.py` | the display of one session, the same steps for the three kinds: read, take, ready, first picture, lost, close |
+| `display_hold.py` | the display's mode, kept from the shell to a game or a compositor |
+| `session_compositor.py` | the session's compositor: its unit, its two reports, its opening and its certain end |
+| `lifeline.py` | the instant that compositor fell, by a connection of the launcher's own |
+| `first_image.py` | whether the game has shown a picture, when, and whether its time is over |
+| `game_end.py` | why a session whose game ended by itself ended |
+| `gpu_fault.py` | whether the kernel says the GPU failed under this game |
+| `shell_control.py` | stopping the shell, starting it and knowing that it is back |
+| `game_cache.py` | the game's cache for this launch, and the volume of all of them |
+| `card_link.py`, `save_gate.py`, `directory_saves.py`, `save_units.py`, `launch_frames.py` | the card service, a game's saves and the messages' bounds |
+| `preflight.py`, `system_button.py`, `launch_record.py`, `front_display.py`, `performance.py` | what refuses a launch, the button that leaves a game, the record of launches, the front display, the processors' and the GPU's speed |
 
 From the moment a launch is accepted until the shell is back, the launcher
 reads the system button (`system_button.py`): held for a second, it cancels
@@ -100,24 +129,27 @@ DRM class (card and render nodes), the ALSA class and evdev, groups `video`,
 `render`, `audio`, `input`, 2 GiB and 64 tasks, and sets
 `SDL_VIDEODRIVER=kmsdrm`, `SDL_AUDIODRIVER=alsa`, `ALSOFT_DRIVERS=alsa` so
 SDL and OpenAL Soft do not probe display and sound servers the console does
-not run. Every game receives `MUN_RUNTIME_PROFILE`.
+not run. `linux-arm64-wayland-v0` (beta) grants the GPU's render nodes, never the
+display's card, with ALSA and evdev, the groups `render`, `audio` and `input`,
+2 GiB and 128 tasks, a cache between sessions and the socket of its
+compositor. The table is `PROFILES` in `runtime_profiles.py`. Every game receives `MUN_RUNTIME_PROFILE`.
 
 The game user is a member of no device group: systemd gives a unit every
 group its user belongs to, so a membership would reach every game whatever
 its profile. Each profile names its groups itself (`SupplementaryGroups=`),
 and `deploy/sysusers.conf` only creates the user and makes sure the four
-groups exist. The image installs the system libraries the GL profile
-promises and records their versions in its BUILD-INFO.
+groups exist. The image installs the system libraries the GL and Wayland
+profiles promise and records their versions in its BUILD-INFO.
 
-Input devices are allowed for reading only (`char-input r`) in both
-profiles. An event written to an input device is delivered to the whole
+Input devices are allowed for reading only (`char-input r`) in every
+profile. An event written to an input device is delivered to the whole
 console as if a key had been pressed, so a game with write access could type
 on the console's keyboard. Reading, and grabbing a device, need no write
 access; force feedback and keyboard LEDs do, and games do not get them.
 
 Shared memory and IPC are the session's own: the unit has a tmpfs of its
 own on `/dev/shm` (`TemporaryFileSystem=`, mode 1777, `nosuid,nodev`, 128 MiB
-for `linux-arm64-v0` and 512 MiB for `linux-arm64-gl-v0`, charged to the
+for `linux-arm64-v0` and 512 MiB for the others, charged to the
 unit's memory) and an IPC namespace of its own (`PrivateIPC=yes`), which
 also brings its own `/dev/mqueue`. In the system's `/dev/shm` a game's files
 outlived it, counted against no session and readable by the next card's
@@ -605,8 +637,9 @@ Two ways, the same files. A MUN OS image build (`os/`) runs
 helper, the exec tmpfs, the cleanup and restore units, the launcher unit and
 `mun-performance` with its unit (started only by the launcher),
 and `deploy/sysusers.conf` (the `mun-game` user and the groups the profiles name). Its
-runtime packages and the GL profile's libraries (`deploy/packages`,
-`deploy/runtime-linux-arm64-gl-v0.packages`) are in `os/mkosi/mkosi.conf`
+runtime packages and the libraries of the GL and Wayland profiles
+(`deploy/packages`, `deploy/runtime-linux-arm64-gl-v0.packages`,
+`deploy/runtime-linux-arm64-wayland-v0.packages`) are in `os/mkosi/mkosi.conf`
 and in the image's BUILD-INFO.
 
 ## Operate

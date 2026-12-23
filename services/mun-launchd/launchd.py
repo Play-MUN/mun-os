@@ -30,7 +30,7 @@ import uuid
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, TypedDict
+from typing import Callable, Dict, List, Optional, Tuple
 
 from launch_frames import (JSON_MAX_DEPTH as JSON_MAX_DEPTH, MAX_FRAME_BYTES as MAX_FRAME_BYTES,
                            FrameTooLarge, LineReader, encode_line)
@@ -38,13 +38,21 @@ from card_link import (CARDD_SOCKET, PREPARE_TIMEOUT, SAVE_TIMEOUT, card_records
                        stage_via_cardd)
 from directory_saves import CARD_NOT_HELD, DIRECTORY_SAVE_SCHEMA, DirectorySync, SaveDirectory
 from display_hold import DisplayHold
+from first_image import FirstImage
 from launch_record import LaunchRecord
 import game_cache
+import game_end
 import preflight
+import runtime_profiles
 from front_display import FrontDisplay
+from gpu_fault import GpuFaults
+from runtime_profiles import CLEANUP_UNIT, CONTENT_MOUNT, FRAMEBUFFER_PROFILE, GAME_LANGUAGES, STOP_TIMEOUT
+from session_compositor import CompositorUnit, DisplayLost, SessionScreen
+from session_display import SessionDisplay
+from shell_control import ShellControl, ShellReturn
 from system_button import SystemButton
 from save_gate import SaveGate, SAVE_CLIENTS_MAX as SAVE_CLIENTS_MAX
-from save_units import card_naming, directory_saves_spec, launch_naming
+from save_units import directory_saves_spec, launch_naming
 
 PROTOCOL = 1
 SOCKET_PATH = Path(os.environ.get("MUN_LAUNCHD_SOCKET", "/run/mun/launchd.sock"))
@@ -55,33 +63,26 @@ RESULT_FILE = LAUNCH_ROOT / "last-result.json"
 # is under LAUNCH_ROOT does not survive a loss of power.
 RECORD_FILE = Path(os.environ.get("MUN_LAUNCH_RECORD", "/var/lib/mun/launchd/launches.jsonl"))
 GAME_USER = "mun-game"
-# Where a game finds its session's endpoint to the front display, when it
-# declares the API and the service gives one (front_display.py).
-GAME_DISPLAY_SOCKET = "/run/mun/display-game.sock"
 FRONT_DISPLAY_API = "mun-display/1"
-SHELL_UNIT = "mun-shell.service"
 PERFORMANCE_UNIT = "mun-performance.service"
+# Of the sessions' units alone: a launcher that starts ends what is left of
+# them, and the cleanup gives the shell back once none is there. No unit of
+# the image has a name like this.
 UNIT_PREFIX = "mun-game-"
-# Cleanup after a game unit, as a unit of its own (deploy/mun-launch-cleanup@.service)
-# started by the game unit's OnSuccess=/OnFailure=; see unit_properties().
-CLEANUP_UNIT = "mun-launch-cleanup@{sid}.service"
 # How long the launcher keeps watching a session's cleanup after the session
 # ended. The unit bounds its own run (TimeoutStartSec=10s, then it fails);
 # this is the backstop for a cleanup that never started or never ends.
 CLEANUP_TIMEOUT = 15.0
-# Where a mount-access game sees its Game Card inside the unit (docs/runtime.md): a
-# fixed path, so a game's data location can be built into it. systemd mounts
-# the card's block device there (MountImages=) read-only, nosuid, nodev,
-# noexec, in the unit's own mount namespace, and the mount goes with the
-# unit. The card service's own mount lives in its private namespace and
-# cannot be bound from outside; the device can. Same block device, same
-# superblock: the service's read-write window for a save (docs/saves.md) never
-# reaches the game, whose mount stays read-only on its own flags.
-CONTENT_MOUNT = Path(os.environ.get("MUN_CONTENT_MOUNT", "/run/mun/card"))
 # A game's cache between its sessions (game_cache.py, docs/runtime.md: Cache), and
 # the image's identity, whose OS build tells a cache made under another one.
 GAME_CACHE_ROOT = Path(os.environ.get("MUN_GAME_CACHE", "/var/lib/mun/cache"))
 RELEASE_FILE = Path(os.environ.get("MUN_RELEASE_FILE", "/usr/lib/mun/release"))
+# How long a launch waits for its game's cache, with the dashboard still on
+# screen, before it goes on without one. A choice: emptying the largest cache
+# a game may leave (game_cache.PER_GAME) is what takes longest.
+CACHE_TIMEOUT = 5.0
+# What the kernel said of the GPU when it failed under a game (gpu_fault.py).
+GPU_FAULTS_DIR = Path(os.environ.get("MUN_GPU_FAULTS", "/var/lib/mun/launchd/gpu-faults"))
 # The same place under its name from before the MUN naming (docs/game-cards.md): a
 # symbolic link to CONTENT_MOUNT that deploy/tmpfiles.conf creates, for games
 # with /run/neptune/card compiled in. Resolved inside the game's namespace,
@@ -104,19 +105,15 @@ def content_grant(content) -> Optional[dict]:
     return {"device": device, "root": root}
 
 START_TIMEOUT = 10.0       # unit must become active within this
-# How long a game whose first picture the launcher can see (first_image in
-# PROFILES) may run without showing one. A choice, open to measurement:
-# three times the longest start to a first picture measured for a game on
-# the reference board, 40 s. Past it the session ends as `no_image`, so a
-# console is never left on a black display with no way back but its player.
-FIRST_IMAGE_TIMEOUT = 120.0
-STOP_TIMEOUT = 3.0         # SIGTERM grace before SIGKILL (also in the unit)
 # cardd unreachable (or unable to confirm the session's card) for longer than
 # this ends the session. The environment variable is a lab hook for timing
 # experiments that would otherwise be decided by the clock instead of by the
 # identity check; unset it is the 5 s policy.
 READER_GRACE = float(os.environ.get("MUN_LAUNCHD_READER_GRACE", "5.0"))
 POLL_INTERVAL = 0.5
+# The same while the player looks at a screen that waits for the launcher: the
+# compositor opening or closing, the dashboard on its way back.
+HURRY_INTERVAL = 0.1
 # At most this often, the player's presses during a game reach the front
 # display as activity (front_display.py): well inside its idle clock's first
 # step (dim_after, 30 s), and a line a few seconds whatever the player does.
@@ -208,8 +205,31 @@ class SessionManager:
         # dashboard is back (system_button.py).
         self.button: Optional[SystemButton] = None
         # Set by serve(): what refuses a launch while the dashboard is still
-        # on screen, as the error to answer with (preflight.py).
+        # on screen: what this console lacks for a profile
+        # (runtime_profiles.missing()), and the error to answer with for
+        # what it lacks now (preflight.py).
+        self.unavailable: Optional[Callable[[Optional[str]], Optional[str]]] = None
         self.preflight: Optional[Callable[[], Optional[dict]]] = None
+        # Set by serve(): the compositors of the sessions that have one, the
+        # caches of the games that keep one, and the GPU's faults.
+        self.compositor: Optional[CompositorUnit] = None
+        self.caches: Optional[game_cache.Preparer] = None
+        self.gpu_faults: Optional[GpuFaults] = None
+        # What needs no answer and may take a second is done beside the loop.
+        self.aside: Callable[[Callable[[], object]], None] = lambda work: threading.Thread(target=work, daemon=True).start()
+        # The session's display (session_display.py) from the shell's stop
+        # until it is free again, and the wait for the game's first picture.
+        self.screen: Optional[SessionDisplay] = None
+        self.image: Optional[FirstImage] = None
+        # When the player held the system button, while what it did, cancel
+        # the launch or close the game, is still to be told (_stopped).
+        self.pressed_at: Optional[float] = None
+        # The session is over and its display is not free yet (_free_display).
+        self.closing = False
+        # The launch waits for its game's cache (_ask_cache).
+        self.cache_awaited = False
+        # The dashboard on its way back after a session.
+        self.returning: Optional[ShellReturn] = None
         # Set by serve(): the loading scene on the front display, best effort
         # and never waited for (front_display.py).
         self.front: Optional[FrontDisplay] = None
@@ -367,6 +387,14 @@ class SessionManager:
             return None, {"code": "entry_unknown", "message": "La opción elegida no está en el menú del juego"}
         return card, {}
 
+    def _refusal(self, profile: Optional[str]) -> Optional[dict]:
+        """Why this console cannot start a game of `profile` now, or None."""
+        lacking = self.unavailable(profile) if self.unavailable is not None else None
+        if lacking is not None:
+            return {"code": "profile_unavailable", "message": "Esta consola todavía no puede arrancar este juego",
+                    "detail": lacking}
+        return self.preflight() if self.preflight is not None else None
+
     def launch(self, request: dict) -> dict:
         card, refusal = self._requested_card(request)
         if card is None:
@@ -386,7 +414,7 @@ class SessionManager:
         # is told names that place.
         where = "console" if card.get("library") else "card"
         storage = _storage_of(card)
-        refused = self.preflight() if self.preflight is not None else None
+        refused = self._refusal(info.get("profile"))
         if refused is not None:
             # Nothing was prepared and the shell was never stopped.
             log(f"launch of {info.get('id')} refused: {refused['code']}" + (f" ({refused['detail']})" if refused.get("detail") else ""))
@@ -403,6 +431,7 @@ class SessionManager:
             if not self.remove_ended(old, self.runner.remove_dir):
                 return {"accepted": False, "error": {
                     "code": "cleanup_pending", "message": "No se pudo liberar el espacio temporal de la sesión anterior"}}
+        self._shell_is_back()            # the one asking: only the dashboard launches games
         sid = "s" + uuid.uuid4().hex[:10]
         self.session = {"id": sid, "slot": card["slot"], "insertion": card.get("insertion"), "serial": card["serial"],
                         "card_id": info.get("id"), "title": info.get("title"), "version": info.get("version"),
@@ -431,7 +460,7 @@ class SessionManager:
         if self.front is not None:
             # Played from now until the session's end, whatever the game may draw: panel care waits meanwhile.
             self.front.game(sid, active=True)
-            self.front.loading(sid, until_picture=_sees_first_image(self.session.get("profile")))
+            self.front.loading(sid, until_picture=runtime_profiles.sees_first_image(self.session.get("profile")))
         log(f"session {sid}: launch accepted for {info.get('id')} {info.get('version')} on {card['slot']} ({card['serial']})"
             + (f", menu option {entry}" if entry else "") + "; staging")
         self.stager({"type": "stage", "slot": card["slot"], "insertion": card.get("insertion"), "serial": card["serial"],
@@ -615,16 +644,29 @@ class SessionManager:
         self.front.activity()
         self.activity_press, self.activity_sent = press, now
 
+    @property
+    def hurried(self) -> bool:
+        """Whether the player looks at a screen that waits for the next tick."""
+        opening = self.state == "starting" and self.session is not None and not self.session.get("unit_started")
+        return opening or self.closing or self.returning is not None
+
     def tick(self) -> None:
         now = self.clock()
         self._watch_cleanups(now)
+        if self.returning is not None and self.returning.arrived():
+            self._shell_is_back()
         if self.session is None:
+            return
+        if self.closing:
+            self._cleanup()              # over but for its display
             return
         if self.identity_unkept:
             self._keep_identity()
-        if self.button is not None and self.state in ("preparing", "starting", "running") and self.button.held():
-            self.system_button()
-            return
+        if self.button is not None and self.state in ("preparing", "starting", "running"):
+            held = self.button.held()
+            if held is not None:
+                self.system_button(held)
+                return
         self._pass_activity(now)
         if self.reader_lost_at is not None and now - self.reader_lost_at > READER_GRACE and self.state in ("preparing", "starting", "running"):
             if self.cards.connected:
@@ -632,73 +674,130 @@ class SessionManager:
             else:
                 self._end("reader_lost", "Se perdió la comunicación con el lector de tarjetas")
             return
-        if self.state == "preparing" and self.deadline and now > self.deadline:
-            self._end("prepare_failed", "La preparación del juego tardó demasiado")
-        elif self.state == "starting":
-            status = self.runner.unit_status(self.session["id"])
-            if status["active"]:
-                self.record.stage(self.session["id"], "running",
-                                  seconds=round(now - self.session.get("started_at", now), 3))
-                self._set_state("running")
-            elif status["finished"]:
-                self._finished(status)
-            elif self.deadline and now > self.deadline:
-                self._end("start_failed", "El juego no llegó a arrancar")
-        elif self.state == "running":
-            if self.sync is not None:
-                self.sync.poll()
-            status = self.runner.unit_status(self.session["id"])
-            if status["finished"] or not status["active"]:
-                self._finished(status)
-            else:
-                self._watch_first_image(now)
-        elif self.state == "stopping":
-            status = self.runner.unit_status(self.session["id"])
-            if status["finished"] or not status["active"]:
-                self._stopped(status)
-                self._after_stop()
-        elif self.state == "saving" and self.deadline and now > self.deadline:
-            log(f"session {self.session['id']}: the last save was not answered in time")
-            if self.sync is not None:
-                self.sync.abandon()
-            self._cleanup()
+        step = {"preparing": self._tick_preparing, "starting": self._tick_starting, "running": self._tick_running,
+                "stopping": self._tick_stopping, "saving": self._tick_saving}.get(self.state)
+        if step is not None:
+            step(self.session["id"], now)
 
-    def _watch_first_image(self, now: float) -> None:
-        """Until the running game has shown a picture of its own: note when
-        it does, and end a session that has shown none by its deadline."""
-        if self.session is None or self.session.get("image_deadline") is None:
+    def _tick_preparing(self, sid: str, now: float) -> None:
+        if not self.deadline or now <= self.deadline:
             return
-        sid = self.session["id"]
-        shown = self.display.replaced() if self.display is not None else None
-        if shown is None:
+        if self.cache_awaited:
+            log(f"session {sid}: its cache was not ready in {CACHE_TIMEOUT:.0f} s; it starts without one")
+            self._cached(sid, None)
+        else:
+            self._end("prepare_failed", "La preparación del juego tardó demasiado")
+
+    def _tick_starting(self, sid: str, now: float) -> None:
+        if self.session is None:
+            return
+        if not self.session.get("unit_started"):
+            self._start_when_ready(sid)      # its display is still opening
+            return
+        status = self.runner.unit_status(sid)
+        if status["active"]:
+            self.record.stage(sid, "running", seconds=round(now - self.session.get("started_at", now), 3))
+            self._set_state("running")
+        elif status["finished"]:
+            self._finished(status)
+        elif self.deadline and now > self.deadline:
+            self._end("start_failed", "El juego no llegó a arrancar")
+
+    def _tick_running(self, sid: str, now: float) -> None:
+        if self.sync is not None:
+            self.sync.poll()
+        status = self.runner.unit_status(sid)
+        if self.image is not None and status.get("started_at"):
+            self.image.since = status["started_at"] / 1e6      # systemd's own word for it
+        if status["finished"] or not status["active"]:
+            self._finished(status)
+        elif self.screen is not None and self.screen.lost():
+            self._end("display_lost", "Se perdió la pantalla del juego", "compositor: ended while the game was running")
+        elif self._look_for_image(now) == "absent":
+            late = self.image.at if self.image is not None else None
+            self._end("no_image", "El juego no mostró ninguna imagen",
+                      f"first picture {late - self.image.since:.3f} s after its start" if late is not None and self.image else "")
+
+    def _tick_stopping(self, sid: str, now: float) -> None:
+        status = self.runner.unit_status(sid)
+        if status["finished"] or not status["active"]:
+            self._stopped(status)
+            self._after_stop()
+
+    def _tick_saving(self, sid: str, now: float) -> None:
+        if not self.deadline or now <= self.deadline:
+            return
+        log(f"session {sid}: the last save was not answered in time")
+        if self.sync is not None:
+            self.sync.abandon()
+        self._cleanup()
+
+    def _look_for_image(self, now: float) -> Optional[str]:
+        """What is known of the running game's first picture (FirstImage), or
+        None once that is settled. Settling it is noted once, here."""
+        if self.session is None or self.image is None or not self.image.waiting:
+            return None
+        sid, image = self.session["id"], self.image
+        state = image.check(now)
+        if state == "untold":
             # Not a reason to end a game: what cannot be told is not bounded.
             log(f"session {sid}: the display does not say what it shows; the first picture is not waited for")
-            self.session["image_deadline"] = None
+        elif state == "shown":
+            facts = self._image_times(image, now)
+            log(f"session {sid}: first picture"
+                + (f" {facts['seconds']:.2f}s after the launch was accepted" if "seconds" in facts else ", at a time the compositor cannot tell"))
+            self.record.stage(sid, "first_image", **facts)
+        if state in ("untold", "shown"):
             if self.front is not None:
                 self.front.done(sid)
-        elif shown:
-            seconds = round(now - self.session.get("started_at", now), 3)
-            log(f"session {sid}: first picture {seconds:.2f}s after the launch was accepted")
-            self.record.stage(sid, "first_image", seconds=seconds)
-            self.session["image_deadline"] = None
-            if self.front is not None:
-                self.front.done(sid)
-        elif now > self.session["image_deadline"]:
-            self._end("no_image", "El juego no mostró ninguna imagen")
+            if image.reported:
+                # For a launcher that adopts the session: it is not waited for again.
+                self.session["first_image"] = state
+                self._keep_identity()
+        return state
 
-    def system_button(self) -> None:
-        """The player held the system button: back to the dashboard. While
-        the game is still being prepared or started, or its first picture is
-        still waited for, this cancels the launch: the player has seen the
-        loading and no game. After that it closes the game. Either way a
-        unit that runs is stopped as at any other end (SIGTERM first) and
-        its saves are taken as after an exit."""
+    def _image_times(self, image: FirstImage, now: float) -> dict:
+        """When the first picture was: seconds since the launch was accepted
+        (`seconds`) and since the game's unit started (`game_seconds`), and,
+        when the compositor reports it, the instants themselves on the
+        console's monotonic clock: presented (within `error`), published, read."""
+        facts = {}
+        if image.at is not None and self.session is not None:
+            facts = {"seconds": round(image.at - self.session.get("started_at", image.at), 3),
+                     "game_seconds": round(image.at - image.since, 3)}
+        if image.told is not None:
+            facts.update({"presented": image.told.at, "error": image.told.error, "published": image.told.published, "read": now})
+        return facts
+
+    def system_button(self, instant: Optional[float] = None) -> None:
+        """The player held the system button until `instant`: back to the
+        dashboard. While the game is still being prepared or started, or its
+        first picture is still waited for, this cancels the launch: the
+        player has seen the loading and no game. After that it closes the
+        game. Either way a unit that runs is stopped as at any other end
+        (SIGTERM first) and its saves are taken as after an exit.
+
+        With a compositor the picture has a time of its own, and one that was
+        on the display at `instant` may be told a moment later: the game is
+        stopped at once, and which of the two it was is said when it is gone
+        (_stopped)."""
         if self.session is None or self.state not in ("preparing", "starting", "running"):
             return
-        if self.state == "running" and self.session.get("image_deadline") is None:
-            self._end("closed_by_player", "El jugador cerró el juego con el botón de sistema")
-        else:
-            self._end("cancelled", "El jugador canceló el arranque con el botón de sistema")
+        image, instant = self.image, self.clock() if instant is None else instant
+        if image is not None and image.reported:
+            if image.waiting:
+                self.pressed_at = instant
+                self._stop_game()
+            else:
+                self._end(*self._pressed(image.shown_by(instant)))
+            return
+        self._end(*self._pressed(self.state == "running" and (image is None or not image.waiting)))
+
+    @staticmethod
+    def _pressed(shown: bool) -> Tuple[str, str]:
+        """The reason and the sentence of a session the player ended, by whether the game was on the display."""
+        return ("closed_by_player", "El jugador cerró el juego con el botón de sistema") if shown \
+            else ("cancelled", "El jugador canceló el arranque con el botón de sistema")
 
     # --- reconciliation after a restart -------------------------------------------
     def adopt(self, sid: str, session: dict) -> None:
@@ -717,6 +816,12 @@ class SessionManager:
             self.front.game(sid, active=True)
         self.session["saving"] = False
         self.session["unit_started"] = True
+        kind = runtime_profiles.display_of(self.session.get("profile"))
+        if kind == "compositor":
+            # Its compositor outlived the launcher too, and still tells when the first picture was.
+            self.screen = SessionDisplay(kind, sid, self.display, self.compositor, self.clock)
+            self.screen.resume()
+            self.image = None if self.session.get("first_image") else self.screen.first_image(self.clock())
         # A record of this format always names an edition, known or not
         # (`None`); one an earlier launcher wrote has no such field and is
         # taken up as it always was.
@@ -791,21 +896,75 @@ class SessionManager:
                 log(f"session {sid}: save directory preparation failed: {exc}")
                 self._end("prepare_failed", "No se pudo preparar la carpeta de partidas", str(exc))
                 return
-        log(f"session {sid}: staged {reply.get('size')} bytes in {self.clock() - self.session['started_at']:.2f}s; stopping shell, starting unit")
+        log(f"session {sid}: staged {reply.get('size')} bytes in {self.clock() - self.session['started_at']:.2f}s")
         self.record.stage(sid, "staged", bytes=reply.get("size"),
                           seconds=round(self.clock() - self.session["started_at"], 3))
+        self._ask_cache(sid)
+
+    def _ask_cache(self, sid: str) -> None:
+        """Have the game's cache made ready (game_cache.py), the dashboard
+        still on screen, and start the game with it, or without one: a cache
+        never stops a game. The files are looked at on a thread of their
+        own; meanwhile the player can cancel and the card can leave."""
+        if self.session is None:
+            return
+        key = game_cache.cache_key(self.session.get("card_id"), self.session.get("edition")) \
+            if self.caches is not None and runtime_profiles.keeps_cache(self.session.get("profile")) else None
+        if key is None or self.caches is None:
+            self._start(sid)
+            return
+        self.cache_awaited = True
+        self.deadline = self.clock() + CACHE_TIMEOUT
+        self.caches.ask(key, lambda found: self.schedule(lambda: self._cached(sid, found)))
+
+    def _cached(self, sid: str, found: Optional[Path]) -> None:
+        """The cache's directory, or None for a session without one. Late, or for a session that ended, it is not used."""
+        if not self.cache_awaited or not self.session or self.session["id"] != sid or self.state != "preparing":
+            return
+        self.cache_awaited = False
+        self.session["cache"] = str(found) if found is not None else None
+        self.record.stage(sid, "cache", kept=found is not None)
+        if not self.cards.connected or self._continuity(self.cards.active()) != "same":
+            self._end("card_removed", "La tarjeta desapareció antes de arrancar")     # as in _staged()
+            return
+        self._start(sid)
+
+    def _start(self, sid: str) -> None:
+        """From the dashboard to the session's display; the game follows as
+        soon as that is ready, in this same step unless it is a compositor's."""
+        if self.session is None:
+            return
+        log(f"session {sid}: stopping shell, starting the session")
         self._set_state("starting")
         self.deadline = self.clock() + START_TIMEOUT
         try:
             if self.gate_open:
                 self.gate_open(sid)          # before the game exists: it may save at any time
-            # The console's mode, read while the shell still shows it, and put
-            # back for a game that asks the display for its mode (DisplayHold).
-            shown = self.display.current() if self.display and self.session.get("profile") == GL_PROFILE else None
+            self.screen = SessionDisplay(runtime_profiles.display_of(self.session.get("profile")), sid,
+                                         self.display, self.compositor, self.clock)
+            self.screen.read()
             self.shell.stop()
             self.record.stage(sid, "shell_stopped")
-            if shown and self.display is not None:
-                self.session["display"] = self.display.hold(shown)
+            self.screen.take()
+            if self.screen.composed:
+                self.record.stage(sid, "compositor_started")
+        except Exception as exc:  # noqa: BLE001 - must become a visible result
+            self._not_started(sid, exc)
+            return
+        self._start_when_ready(sid)
+
+    def _start_when_ready(self, sid: str) -> None:
+        """Start the game's unit if its display is ready for it."""
+        if self.session is None or self.screen is None:
+            return
+        try:
+            if not self.screen.ready():
+                return
+            if self.screen.composed:
+                self.record.stage(sid, "compositor_ready", seconds=round(self.clock() - self.session["started_at"], 3))
+                self.deadline = self.clock() + START_TIMEOUT      # the game's own, from here
+            if self.screen.mode:
+                self.session["display"] = self.screen.mode
             if not self.session.get("saves"):
                 self.asked = SocketSaves(where=self.session.get("where"), before=self.saves_failure)
             if self.performance is not None:
@@ -816,39 +975,53 @@ class SessionManager:
             self.runner.start_unit(sid, self.session)
             self.session["unit_started"] = True    # a cleanup unit will follow its end
             self.record.stage(sid, "unit_started")
-            if self.session.get("display") and _sees_first_image(self.session.get("profile")):
-                # Only when the black picture is up: without it there is
-                # nothing a first picture would be told from.
-                self.session["image_deadline"] = self.clock() + FIRST_IMAGE_TIMEOUT
-            elif _sees_first_image(self.session.get("profile")) and self.front is not None:
+            self.image = self.screen.first_image(self.clock())
+            if self.image is None and self.front is not None \
+                    and runtime_profiles.sees_first_image(self.session.get("profile")):
                 # The loading scene was asked to wait for a picture no one
                 # will see: nothing else would end it before the session.
                 self.front.done(sid)
         except Exception as exc:  # noqa: BLE001 - must become a visible result
-            # Nothing is running: no unit to stop, go straight to cleanup.
-            log(f"session {sid}: start failed: {exc}")
+            self._not_started(sid, exc)
+
+    def _not_started(self, sid: str, exc: Exception) -> None:
+        """Nothing is running: no unit to stop, go straight to cleanup."""
+        log(f"session {sid}: start failed: {exc}")
+        if isinstance(exc, DisplayLost):
+            self._record("display_lost", "No se pudo abrir la pantalla del juego", detail=str(exc))
+        else:
             self._record("start_failed", "No se pudo arrancar el juego", detail=str(exc))
-            self._cleanup()
+        self._cleanup()
 
     def _finished(self, status: dict) -> None:
-        """Keep the game exit status separate from a failure of its systemd unit."""
+        """The game ended by itself: say how (game_end.py)."""
         if self.session is None:
             return
-        code, unit_result = status.get("exit_code"), status.get("result")
-        if status.get("started") is False:
-            self._record("start_failed", "El juego no llegó a arrancar", detail=f"systemd: {unit_result}")
-        elif status.get("signal"):
-            self._record("crashed", f"El juego terminó de forma inesperada (señal {status['signal']})", signal=status["signal"])
-        elif code not in (None, 0):
-            self._record("failed", f"El juego terminó con error (código {code})", code=code)
-        else:
-            if unit_result not in (None, "success"):
-                # The game exited 0; the unit failed for a reason of the console's.
-                log(f"session {self.session['id']}: game exited 0 but the unit ended with result {unit_result}")
-                self.session["platform"] = {"ok": False, "code": unit_result,
-                                            "message": f"La consola no cerró la sesión con normalidad (systemd: {unit_result})"}
-            self._record("exited", "La sesión terminó", code=0)
+        sid = self.session["id"]
+        if self.image is not None and self.image.reported:
+            self._look_for_image(self.clock())       # a picture shown just before the end was shown
+        end = game_end.ending(status, self.screen.status() if self.screen is not None else None)
+        look = self._gpu_look(status)
+        if look is not None and end.reason == "exited":
+            self.aside(look)                 # kept, if there was one; the game ended well and nobody waits for it
+        elif look is not None:
+            end = game_end.with_fault(end, look())
+        if end.platform is not None:
+            log(f"session {sid}: game exited 0 but the unit ended with result {end.platform['code']}")
+            self.session["platform"] = end.platform
+        self._record(end.reason, end.message, code=end.code, signal=end.signal, detail=end.detail)
         self._after_stop()
+
+    def _gpu_look(self, status: dict) -> Optional[Callable[[], Optional[dict]]]:
+        """The look for a fault of the GPU under this session's game, which
+        also keeps it; None for a game that does not have one to itself."""
+        if self.gpu_faults is None or self.session is None or self.screen is None or not self.screen.composed:
+            return None
+        faults, sid, since = self.gpu_faults, self.session["id"], (status.get("started_at") or 0) / 1e6
+        program = Path(self.session["dest"]) / "game"
+        facts = {"card_id": self.session.get("card_id"), "version": self.session.get("version"),
+                 "code": status.get("exit_code"), "signal": status.get("signal")}
+        return lambda: faults.under(sid, program, since, facts)
 
     def _stopped(self, status: dict) -> None:
         """How a game the launcher had to stop went down, for the journal and
@@ -865,6 +1038,13 @@ class SessionManager:
         log(f"session {sid}: stopped (code={code}, signal={signal}, unit={unit})"
             + (f": it did not answer within {STOP_TIMEOUT:.0f}s and was killed" if forced else ""))
         self.record.stage(sid, "stopped", code=code, signal=signal, unit=unit, forced=forced)
+        look = self._gpu_look(status)
+        if look is not None:
+            self.aside(look)                 # a game that hung on the GPU is ended by the player or by its time
+        if self.pressed_at is not None and self.image is not None:
+            # The game is gone, and with it any picture still to be told (system_button).
+            self._look_for_image(self.clock())
+            self._record(*self._pressed(self.image.shown_by(self.pressed_at)))
 
     def _after_stop(self) -> None:
         """The unit is gone. A directory-save session captures once more
@@ -932,12 +1112,16 @@ class SessionManager:
     def _end(self, reason: str, message: str, detail: str = "") -> None:
         """Terminate whatever is running and finish with the given reason."""
         self._record(reason, message, detail=detail)
-        if self.state in ("starting", "running") and self.session:
-            self._set_state("stopping")
-            self.runner.stop_unit(self.session["id"])
-            # tick() completes the cleanup once the unit is gone
+        if self.state in ("starting", "running") and self.session and self.session.get("unit_started"):
+            self._stop_game()
             return
         self._cleanup()
+
+    def _stop_game(self) -> None:
+        """Ask the game's unit to stop; tick() completes the session once it is gone."""
+        if self.session is not None:
+            self._set_state("stopping")
+            self.runner.stop_unit(self.session["id"])
 
     def _record(self, reason: str, message: str, code: Optional[int] = None, signal: Optional[int] = None, detail: str = "") -> None:
         if self.session is None:
@@ -964,9 +1148,44 @@ class SessionManager:
             return
         self.results.store(result)
 
+    def _free_display(self) -> bool:
+        """After the game, its compositor: True once the display is free. The
+        dashboard is never started over one that is still there, nor over
+        one whose end systemd has not confirmed; tick() asks again, and the
+        session keeps its identity meanwhile."""
+        if self.session is None or self.screen is None:
+            return True
+        sid = self.session["id"]
+        if self.screen.close():
+            if self.screen.composed:
+                self.record.stage(sid, "compositor_closed")
+            return True
+        if not self.closing:
+            self.closing = True
+            self._set_state("stopping")
+        if self.screen.stuck and not self.session.get("display_stuck"):
+            self.session["display_stuck"] = True
+            log(f"session {sid}: its compositor does not end; the shell waits for the display")
+            self.record.stage(sid, "display_stuck")
+            notice = {"ok": False, "code": "display_stuck", "message": "La pantalla del juego tardó demasiado en cerrarse"}
+            current = self.results.current()
+            if self.pending_result is not None:
+                self.pending_result.setdefault("platform", notice)
+            elif current and current.get("session") == sid and not current.get("platform"):
+                self.results.store(dict(current, platform=notice))
+        return False
+
+    def _shell_is_back(self) -> None:
+        """The dashboard is on its way no more: the last session owes nothing."""
+        if self.returning is not None:
+            self.record.stage(self.returning.sid, "shell_restored")
+            self.returning = None
+
     def _cleanup(self) -> None:
-        if self.gate_close:
+        if self.gate_close and not self.closing:
             self.gate_close()
+        if not self._free_display():
+            return
         # Given back below whenever one was asked for: a reply too late for
         # the launcher left no path here, but the service made the endpoint
         # all the same, and a session it does not hold is closed as nothing.
@@ -1006,23 +1225,33 @@ class SessionManager:
         self.session = None
         self.deadline = None
         self.reader_lost_at = None
-        self.identity_unkept = self.edition_unproven = False
+        self.identity_unkept = self.edition_unproven = self.closing = self.cache_awaited = False
+        self.screen = self.image = self.pressed_at = None
         if self.display:
             self.display.release()
         if self.performance is not None:
             self.performance.release()
         if self.button is not None:
             self.button.unwatch()
-        if ended and self.front is not None:
-            self.front.done(ended)
-            if endpoint:
-                self.front.close_session(ended)
-            self.front.game(ended, active=False)
-            self.front.farewell(ended, ended_as)    # whatever the result, said by it; not at a shutdown
-        self._set_state("idle")
-        self.shell.start()
         if ended:
-            self.record.stage(ended, "shell_restored")
+            self._leave_front(ended, ended_as, endpoint)
+        self._set_state("idle")
+        if ended:
+            self.returning = ShellReturn(self.shell, ended, self.clock, log)
+            if self.returning.arrived():
+                self._shell_is_back()
+        else:
+            self.shell.start()
+
+    def _leave_front(self, sid: str, ended_as: Optional[str], endpoint: bool) -> None:
+        """The front display's part of an end; `endpoint`: one was asked for."""
+        if self.front is None:
+            return
+        self.front.done(sid)
+        if endpoint:
+            self.front.close_session(sid)
+        self.front.game(sid, active=False)
+        self.front.farewell(sid, ended_as)    # whatever the result, said by it; not at a shutdown
 
     def game_over(self, sid: str) -> None:
         """Session `sid`, found ended at the launcher's start, is over for the front display too: a display
@@ -1241,153 +1470,6 @@ class CardView:
         return None
 
 
-# Runtime profiles (docs/runtime.md): what a game unit may touch
-# and what it is told, chosen by the manifest's content.profile the validator
-# already accepted. Everything else about the unit is common: no capabilities,
-# no network, read-only system, the session's work/ as the only writable path.
-#
-# linux-arm64-v0: framebuffer and evdev, as before. linux-arm64-gl-v0
-# (provisional until a complete game has run on it): DRM/KMS with a render
-# node for Mesa, ALSA for audio, evdev for input; SDL is pointed at KMSDRM and
-# ALSA and OpenAL Soft at ALSA, because the console runs no display or sound
-# server and their probing would otherwise burn time before falling back.
-# Input devices are read-only in every profile: what is written to an event
-# device is delivered to the whole console as if a key had been pressed, so a
-# game with write access could type on the console's keyboard (Ctrl+Alt+Del
-# reboots it). Reading, and grabbing a device (an ioctl), need no write
-# access; force feedback and keyboard LEDs do, and games do not get them.
-# Memory and task ceilings are provisional lab figures for a software-rendered
-# 2D game, not console specifications. `shm_max` bounds the session's own
-# /dev/shm (unit_properties()), well inside its memory ceiling.
-FRAMEBUFFER_PROFILE = "linux-arm64-v0"
-GL_PROFILE = "linux-arm64-gl-v0"
-
-
-class RuntimeProfile(TypedDict):
-    groups: tuple[str, ...]
-    devices: tuple[str, ...]
-    memory_max: str
-    tasks_max: str
-    shm_max: str
-    # Whether the launcher can tell this profile's first picture (docs/runtime.md,
-    # "First picture"): only then is its absence bounded.
-    first_image: bool
-    environment: Dict[str, str]
-
-
-PROFILES: Dict[str, RuntimeProfile] = {
-    FRAMEBUFFER_PROFILE: {
-        "groups": ("video", "input"),
-        "devices": ("/dev/fb0 rw", "char-input r"),
-        "memory_max": "512M", "tasks_max": "32", "shm_max": "128M",
-        # It draws on the kernel console's own buffer: nothing changes hands.
-        "first_image": False,
-        "environment": {},
-    },
-    GL_PROFILE: {
-        "groups": ("video", "render", "audio", "input"),
-        "devices": ("char-drm rw", "char-alsa rw", "char-input r"),
-        "memory_max": "2G", "tasks_max": "64", "shm_max": "512M",
-        # Its first picture replaces the black one the launcher holds (DisplayHold).
-        "first_image": True,
-        "environment": {"SDL_VIDEODRIVER": "kmsdrm", "SDL_AUDIODRIVER": "alsa", "ALSOFT_DRIVERS": "alsa"},
-    },
-}
-
-
-def _sees_first_image(profile: Optional[str]) -> bool:
-    """Whether the launcher can tell a game of `profile` has shown its first picture."""
-    spec = PROFILES.get(profile or "")
-    return spec is not None and spec["first_image"]
-
-
-def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optional[dict] = None,
-                    display_socket: Optional[str] = None, cache: Optional[Path] = None) -> List[str]:
-    """systemd properties of a game unit for `profile`; raises for an unknown one.
-    `content` is the card's {"device", "root"} to mount read-only at CONTENT_MOUNT
-    (mount access), or None for a copy-only game."""
-    if profile not in PROFILES:
-        raise RuntimeError(f"unknown runtime profile {profile!r}")
-    spec = PROFILES[profile]
-    properties = [
-        "KillMode=control-group", f"TimeoutStopSec={int(STOP_TIMEOUT)}",
-        f"WorkingDirectory={dest / 'work'}", f"ReadWritePaths={dest / 'work'}",
-    ]
-    if content is not None:
-        # PID 1 mounts the card's device inside the unit's namespace; the
-        # device cgroup must let the unit's setup open it (read-only), the
-        # node's root:disk 0660 mode still keeps the game itself away from it.
-        # The leading "-" makes a vanished device non-fatal for namespace
-        # set-up; the launcher ends the session on removal anyway.
-        # errors=remount-ro: without an error policy of the mount's own,
-        # ext4 takes the one written in the card's superblock, and a card
-        # may say "panic": the first damaged inode a game reads would then
-        # stop the kernel. The card service's mount fixes the policy the same
-        # way; this one must not be the mount that leaves it to the card.
-        properties.append(f"MountImages=-{content['device']}:{CONTENT_MOUNT}:root:ro,nosuid,nodev,noexec,errors=remount-ro")
-    properties += [f"SupplementaryGroups={group}" for group in spec["groups"]]
-    properties += [
-        "NoNewPrivileges=yes", "CapabilityBoundingSet=", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes",
-        "PrivateNetwork=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
-        "ProtectControlGroups=yes", "RestrictNamespaces=yes", "RestrictRealtime=yes",
-        "LockPersonality=yes", "RestrictSUIDSGID=yes", f"MemoryMax={spec['memory_max']}", f"TasksMax={spec['tasks_max']}",
-        "DevicePolicy=closed",
-        # Shared memory and IPC of the session's own. In the system's
-        # /dev/shm a game's files outlived it: their memory was no longer
-        # counted against any session (MemoryMax= bounds one), it added up
-        # from session to session, and the next card's game could read them;
-        # System V IPC objects and POSIX message queues stayed the same way.
-        # The unit gets a tmpfs of its own on /dev/shm, world-writable with
-        # the sticky bit like the system's so that shm_open() works for the
-        # game user, bounded, charged to the unit's memory like anything the
-        # game writes, and gone with the unit's mount namespace; and an IPC
-        # namespace of its own, which also brings its own /dev/mqueue.
-        "PrivateIPC=yes", f"TemporaryFileSystem=/dev/shm:nosuid,nodev,size={spec['shm_max']},mode=1777",
-    ]
-    properties += [f"DeviceAllow={device}" for device in spec["devices"]]
-    if content is not None:
-        properties.append(f"DeviceAllow={content['device']} r")
-    if display_socket:
-        # The session's endpoint to the front display, and nothing else of the
-        # service's: the game never sees the system's control socket. "-": an
-        # endpoint gone between its opening and the unit's start (the service
-        # restarted) is left out, and the game plays as on a console without
-        # the panel; the front display is never on a launch's path.
-        properties.append(f"BindPaths=-{display_socket}:{GAME_DISPLAY_SOCKET}")
-    if cache is not None:
-        # The game's own cache (game_cache.py), writable at <session>/cache. The
-        # other games' stay out of reach under their root-only parent.
-        properties.append(f"BindPaths={cache}:{dest / 'cache'}")
-    # The cleanup runs as root when the unit stops, whatever happened to
-    # launchd: copy gone, shell back if no launcher is there to do it. It is a
-    # unit of its own, in the host's mount namespace, and not ExecStopPost=:
-    # systemd gives every process of this unit, a "+" one included, the
-    # unit's MountImages=, and while the card service holds the card
-    # read-write for a save the kernel refuses a new read-only mount of it
-    # ("Can't mount, would change RO state", EBUSY). The hook then never ran
-    # and the unit failed with exit-code although the game had exited 0.
-    # OnSuccess= covers an exit 0 and a stop, OnFailure= a crash, a kill and
-    # a non-zero exit; the unit's own Result is then only the game's.
-    cleanup = CLEANUP_UNIT.format(sid=sid)
-    properties += [
-        "StandardOutput=journal", "StandardError=journal",
-        f"OnSuccess={cleanup}", f"OnFailure={cleanup}",
-    ]
-    return properties
-
-
-# The game environment is one set of facts published under MUN_ and, for
-# cards of the earlier naming generation only (docs/game-cards.md), also under
-# NEPTUNE_, the names games on those cards were built against (docs/game-cards.md).
-# Both always carry the same values, because they come from the same entry.
-GAME_ENV_PREFIXES = {"mun": ("MUN_",), "earlier": ("MUN_", "NEPTUNE_")}
-
-# The console's language, as the shell sends it with the launch (docs/runtime.md). Every game is told it under its
-# naming's prefixes and in the POSIX variables an engine reads (Godot's OS.get_locale(), gettext's LANGUAGE). The
-# image carries no locale data: a program that passes LANG to setlocale() gets "C" back, as it does without LANG.
-GAME_LANGUAGES = {"en": "en_US.UTF-8", "es": "es_ES.UTF-8"}
-
-
 def requested_language(request: dict) -> Optional[str]:
     """The console's language of a launch request, or None: absent (an earlier shell) or not one the console has.
     It is a hint to the game, so an unknown value is not told rather than refused."""
@@ -1400,48 +1482,6 @@ def menu_ids(info: dict) -> List[str]:
     menu = info.get("menu")
     return [entry["id"] for entry in menu if isinstance(entry, dict) and isinstance(entry.get("id"), str)] \
         if isinstance(menu, list) else []
-
-
-def unit_environment(profile: Optional[str], sid: str, session: dict, dest: Path,
-                     cache: bool = False) -> Dict[str, str]:
-    """Environment a game unit receives: session facts, the save contract, profile hints."""
-    if profile not in PROFILES:
-        raise RuntimeError(f"unknown runtime profile {profile!r}")
-    facts = {}
-    if session.get("content") is not None:
-        facts["CONTENT_DIR"] = str(CONTENT_MOUNT / session["content"]["root"])
-    facts.update({
-        "CARD_ID": str(session.get("card_id", "")),
-        "CONTENT_VERSION": str(session.get("version", "")),
-        "SESSION": sid,
-        "RUNTIME_PROFILE": profile,
-    })
-    if session.get("display"):
-        facts["DISPLAY_MODE"] = str(session["display"])     # the display's mode as the game starts
-    if session.get("entry"):
-        facts["MENU_ENTRY"] = str(session["entry"])         # the option of its menu the player chose
-    if session.get("display_socket"):
-        facts["DISPLAY_SOCKET"] = GAME_DISPLAY_SOCKET       # its session's endpoint to the front display
-    language = session.get("language")
-    if not (isinstance(language, str) and language in GAME_LANGUAGES):
-        language = None                                     # an earlier shell, or a record from before
-    if language is not None:
-        facts["LANGUAGE"] = language                        # the console's language, en or es
-    if not session.get("saves"):
-        # Saves (docs/saves.md): the current save as a file, and the socket to ask for a
-        # write. A game with directory saves (docs/saves.md) is saved by the console instead.
-        facts["SAVE_FILE"] = str(dest / "work" / "save.json")
-        facts["SAVE_SOCKET"] = str(dest / "save.sock")
-    prefixes = GAME_ENV_PREFIXES[card_naming(session)]
-    environment = {prefix + name: value for name, value in facts.items() for prefix in prefixes}
-    environment["HOME"] = str(dest / "work")
-    if cache:
-        environment["XDG_CACHE_HOME"] = str(dest / "cache")   # kept between sessions (game_cache.py)
-    if language is not None:
-        environment["LANG"] = GAME_LANGUAGES[language]
-        environment["LANGUAGE"] = language
-    environment.update(PROFILES[profile]["environment"])
-    return environment
 
 
 def parse_unit_status(show: str) -> dict:
@@ -1466,7 +1506,13 @@ def parse_unit_status(show: str) -> dict:
     # knows the unit. A unit that never ran did not end with the game's code.
     started = None if props.get("LoadState") == "not-found" \
         else props.get("ExecMainStartTimestampMonotonic", "0") not in ("", "0")
-    return {"active": active and not finished, "finished": finished, "result": props.get("Result"),
+
+    def moment(name: str) -> Optional[int]:
+        """A time systemd took, in microseconds of the monotonic clock, or None."""
+        value = props.get(name, "")
+        return int(value) or None if value.isdigit() else None
+    return {"started_at": moment("ExecMainStartTimestampMonotonic"), "exited_at": moment("ExecMainExitTimestampMonotonic"),
+            "active": active and not finished, "finished": finished, "result": props.get("Result"),
             "exit_code": None if signal_number else code, "signal": signal_number, "started": started,
             "raw": props}
 
@@ -1568,14 +1614,11 @@ class Runner:
         # unit_status() has read them; forget_unit() removes it then.
         cmd = ["systemd-run", "--unit", self.unit_name(sid)[:-8], "--description", f"Game session {sid}",
                "--uid", str(self.uid), "--gid", str(self.gid), "--quiet"]
-        # Its cache, or none this time: a cache never stops a game (game_cache.py).
-        cache = game_cache.prepare(GAME_CACHE_ROOT,
-                                   game_cache.cache_key(session.get("card_id"), session.get("edition")),
-                                   game_cache.build_id(RELEASE_FILE), self.uid, self.gid, log=log)
-        for prop in unit_properties(profile, sid, dest, session.get("content"), session.get("display_socket"),
-                                    cache):
+        cache = Path(session["cache"]) if session.get("cache") else None
+        for prop in runtime_profiles.unit_properties(profile, sid, dest, session.get("content"),
+                                                     session.get("display_socket"), cache):
             cmd += ["--property", prop]
-        for name, value in unit_environment(profile, sid, session, dest, cache=cache is not None).items():
+        for name, value in runtime_profiles.unit_environment(profile, sid, session, dest, cache=cache is not None).items():
             cmd.append(f"--setenv={name}={value}")
         cmd += ["--", str(dest / "game")]
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -1584,7 +1627,7 @@ class Runner:
 
     def unit_status(self, sid: str) -> dict:
         show = subprocess.run(["systemctl", "show", self.unit_name(sid), "-p",
-                               "ActiveState,SubState,Result,ExecMainStatus,ExecMainCode,LoadState,ExecMainStartTimestampMonotonic"],
+                               "ActiveState,SubState,Result,ExecMainStatus,ExecMainCode,LoadState,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic"],
                               capture_output=True, text=True, check=False).stdout
         return parse_unit_status(show)
 
@@ -1639,14 +1682,6 @@ class Runner:
         out = subprocess.run(["systemctl", "list-units", "--plain", "--no-legend", "--all", f"{UNIT_PREFIX}*"],
                              capture_output=True, text=True, check=False).stdout
         return [line.split()[0] for line in out.splitlines() if line.strip()]
-
-
-class ShellControl:
-    def stop(self) -> None:
-        subprocess.run(["systemctl", "stop", SHELL_UNIT], capture_output=True, check=False)
-
-    def start(self) -> None:
-        subprocess.run(["systemctl", "start", "--no-block", SHELL_UNIT], capture_output=True, check=False)
 
 
 class PerformanceHold:
@@ -1976,6 +2011,7 @@ def reconcile_sessions(runner: "Runner", manager: SessionManager, root: Path,
                 if manager.sync is not None:
                     manager.sync.close()
                 manager.session, manager.sync, manager.reader_lost_at, manager.state = None, None, None, "idle"
+                manager.screen = manager.image = None
         runner.stop_unit(sid)
         manager.game_over(sid)
         if (root / sid).is_dir() and (manager.results.current() or {}).get("session") != sid:
@@ -2077,6 +2113,19 @@ def sweep_cleanups(runner: "Runner", manager: SessionManager) -> Dict[str, dict]
     return notices
 
 
+def sweep_compositors(unit: CompositorUnit, keep: Optional[str], pause: Callable[[float], None] = time.sleep) -> None:
+    """At launcher start, before the shell comes back: end the compositors of
+    sessions that are over (all but `keep`'s), or say that one does not end.
+    The bound is SessionScreen's own, a few tries of a few seconds."""
+    for sid in unit.sessions():
+        if sid == keep:
+            continue
+        screen = SessionScreen(unit, sid, time.monotonic)
+        while not screen.close() and not screen.stuck:
+            pause(HURRY_INTERVAL)
+        log(f"session {sid}: its compositor was still there; " + ("it does not end" if screen.stuck else "ended"))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--socket", default=str(SOCKET_PATH))
@@ -2129,7 +2178,12 @@ def serve(socket_path: Path, resources: ExitStack) -> int:
     manager.display = DisplayHold(log=log)
     manager.performance = PerformanceHold()
     manager.button = SystemButton()
+    manager.unavailable = runtime_profiles.missing
     manager.preflight = preflight.refusal
+    manager.compositor = CompositorUnit()
+    manager.caches = game_cache.Preparer(lambda key: game_cache.prepare(
+        GAME_CACHE_ROOT, key, game_cache.build_id(RELEASE_FILE), runner.uid, runner.gid, log=log))
+    manager.gpu_faults = GpuFaults(GPU_FAULTS_DIR, log)
     manager.front = FrontDisplay(log=log)
     resources.callback(manager.button.unwatch)
     server = Server(socket_path, manager)
@@ -2189,8 +2243,9 @@ def serve(socket_path: Path, resources: ExitStack) -> int:
     # before this point could not save for the rest of its session.
     adopted = reconcile_sessions(runner, manager, LAUNCH_ROOT, sweep_cleanups(runner, manager))
     close_lost_launches(manager.record, manager)
+    sweep_compositors(manager.compositor, manager.session["id"] if manager.session else None)
     if not adopted:
-        ShellControl().start()
+        manager.shell.start()
 
     def card_feed() -> None:
         nonlocal cardd_sock
@@ -2255,18 +2310,19 @@ def serve(socket_path: Path, resources: ExitStack) -> int:
     # ending is then what lets systemd start one that adopts the session.
     last_tick = time.monotonic()
     while not stop["flag"]:
+        interval = HURRY_INTERVAL if manager.hurried else POLL_INTERVAL
         if cardd_sock is None and time.monotonic() - last_cardd_attempt > 1.0:
             last_cardd_attempt = time.monotonic()
             cardd_sock = connect_cardd()
             if cardd_sock is not None:
                 selector.register(cardd_sock, selectors.EVENT_READ, "cardd")
                 cardd_reader = LineReader()
-        for key, _ in selector.select(timeout=POLL_INTERVAL):
+        for key, _ in selector.select(timeout=interval):
             if not run_step(faults, f"event {key.data}", event, key):
                 # What failed may still be waiting (a connection that could
                 # not be accepted): the loop must not spin on it.
                 time.sleep(0.05)
-        if time.monotonic() - last_tick >= POLL_INTERVAL:
+        if time.monotonic() - last_tick >= interval:
             run_step(faults, "tick", manager.tick)
             gate.expire()
             last_tick = time.monotonic()

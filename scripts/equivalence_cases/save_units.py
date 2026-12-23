@@ -324,13 +324,13 @@ def _generations(service) -> Dict[str, dict]:
              "a generation that is a number": {"naming": 1}, "a generation that is a list": {"naming": ["mun"]}}
     records = {f"generation: {told}": _outcome(lambda record=record: _held(service, "card_naming")(record)) for told, record in named.items()}
     dest = Path("/run/mun/launch/s1")
-    for profile in sorted(service.PROFILES):
+    for profile in sorted(_held(service, "PROFILES")):
         for told in ("mun", "earlier", "no generation named", "a generation nobody knows"):
             for saved, saves in (("saved by its own request", None), ("saved by the console", {"directory": "work/saves"})):
                 session = {**named[told], "card_id": "mun.keeper", "version": "0.1.0", "display": "1280x720",
                            "content": {"root": "content"}, "saves": saves}
                 records[f"environment: {profile}, {told}, {saved}"] = _outcome(
-                    lambda session=session, profile=profile: service.unit_environment(profile, "s1", session, dest))
+                    lambda session=session, profile=profile: _held(service, "unit_environment")(profile, "s1", session, dest))
     return records
 
 

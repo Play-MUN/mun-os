@@ -4,8 +4,8 @@
 # does not need it: without it a game starts without a cache.
 [Unit]
 Description=MUN games' cache volume
-Requires=mun-game-cache.service
-After=mun-game-cache.service
+Requires=mun-cache-volume.service
+After=mun-cache-volume.service
 ConditionPathExists=/var/lib/mun/cache.img
 
 [Mount]

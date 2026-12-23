@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -50,6 +51,11 @@ class Prepare(unittest.TestCase):
         mounted = patch.object(game_cache, "volume_ready", lambda root: root == self.root)
         mounted.start()
         self.addCleanup(mounted.stop)
+        # Empty unless a test says otherwise: how full this computer's own disk is decides nothing here.
+        self.used = lambda which: 0
+        measured = self.volume()
+        measured.start()
+        self.addCleanup(measured.stop)
         self.logged = []
 
     def prepare(self, key, build="b1", **bounds):
@@ -83,19 +89,60 @@ class Prepare(unittest.TestCase):
         self.prepare(key, per_game=64 * KIB)
         self.assertTrue((data / "small").exists(), "within it, kept")
 
-    def test_the_least_recently_launched_go_first_when_all_together_exceed_the_total(self):
-        # Each cache holds 40 KiB of data plus its build file and directories (a few KiB at most): three come to
-        # more than 110 KiB, two to less.
-        keys = [name + "@" + EDITION for name in ("a", "b", "c")]
-        for key in keys:
-            fill(self.prepare(key) / "data", 40 * KIB)
-        os.utime(self.root / keys[0], (1000, 1000))     # a launched longest ago, then b; c is launched now
-        os.utime(self.root / keys[1], (2000, 2000))
-        self.prepare(keys[2], total=110 * KIB)
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), keys[1:])
-        self.assertIn("a@" + EDITION + " removed", self.logged[-1])
-        self.prepare(keys[2], total=1)
-        self.assertEqual([p.name for p in self.root.iterdir()], [keys[2]], "the game being launched always stays")
+    def volume(self, blocks=1000, files=1000):
+        """statvfs of the volume as if it had `blocks` blocks and `files` inodes, `self.used` of each taken."""
+        class Stat:
+            f_blocks, f_files = blocks, files
+            f_bfree = property(lambda _: blocks - self.used(0))
+            f_ffree = property(lambda _: files - self.used(1))
+        return patch.object(game_cache.os, "statvfs", lambda path: Stat())
+
+    def caches(self, *ages):
+        """A cache for each age, its last launch that long ago in seconds from the epoch."""
+        keys = []
+        for number, age in enumerate(ages):
+            keys.append(f"game{number}@{EDITION}")
+            fill(self.prepare(keys[-1]) / "data", 4 * KIB)
+            os.utime(self.root / keys[-1], (age, age))
+        return keys
+
+    def left(self):
+        return sorted(path.name for path in self.root.iterdir())
+
+    def test_the_volume_is_pressed_over_three_quarters_of_its_blocks_or_of_its_files(self):
+        for used, pressed in (((750, 750), False), ((751, 0), True), ((0, 751), True)):
+            with self.subTest(used=used):
+                self.used = used.__getitem__
+                with self.volume():
+                    self.assertEqual(game_cache.pressed(self.root), pressed)
+
+    def test_with_room_to_spare_no_other_games_cache_is_looked_at(self):
+        keys = self.caches(1000, 2000)
+        self.used = lambda which: 750
+        measured = []
+        walk = os.walk
+        with self.volume(), patch.object(game_cache.os, "walk", lambda top, **o: measured.append(Path(top)) or walk(top, **o)):
+            self.prepare(keys[1])
+        self.assertEqual(measured, [self.root / keys[1] / "data"], "its own, and nothing else")
+        self.assertEqual(self.left(), keys)
+
+    def test_without_room_the_least_recently_launched_go_one_by_one_until_there_is(self):
+        keys = self.caches(3000, 1000, 2000)      # launched longest ago: the second, then the third
+        for each, left in ((100, [keys[0], keys[2]]), (30, [keys[0]]), (0, [keys[0]])):
+            # 850 taken; each cache removed gives back `each`: 100 is enough with one, 30 not with two.
+            for key in keys[1:]:
+                (self.root / key / "data").mkdir(parents=True, exist_ok=True)
+            os.utime(self.root / keys[1], (1000, 1000)); os.utime(self.root / keys[2], (2000, 2000))
+            self.used = lambda which, each=each: 850 - each * (3 - len(self.left()))
+            with self.subTest(each=each), self.volume():
+                self.assertIsNotNone(self.prepare(keys[0]), "the game being launched always stays")
+                self.assertEqual(self.left(), sorted(left))
+
+    def test_a_volume_that_cannot_be_measured_gives_no_cache(self):
+        keys = self.caches(1000, 2000)
+        with patch.object(game_cache.os, "statvfs", side_effect=OSError(5, "Input/output error")):
+            self.assertIsNone(self.prepare(keys[1]))
+        self.assertEqual(self.left(), keys, "and nothing is removed on a guess")
 
     def test_a_link_the_game_left_is_neither_measured_through_nor_followed_on_removal(self):
         outside = Path(self.tmp.name) / "outside"
@@ -134,20 +181,59 @@ class Prepare(unittest.TestCase):
         self.assertEqual(list(plain.iterdir()), [])
         self.assertIn("no cache volume", self.logged[-1])
 
-    def test_what_is_not_a_cache_on_the_volume_is_never_measured_or_removed(self):
+    def test_what_is_not_a_cache_on_the_volume_is_never_removed(self):
         found = self.root / "lost+found"
         found.mkdir()
         fill(found / "recovered", 64 * KIB)
-        self.prepare("game@" + EDITION, total=1)
+        self.used = lambda which: 1000
+        with self.volume():
+            self.prepare("game@" + EDITION)
         self.assertTrue((found / "recovered").exists())
 
-    def test_at_a_launch_all_together_keep_three_quarters_of_the_volume_at_most(self):
-        class Volume:
-            f_frsize = 4096
-            f_blocks = 1000         # 4,096,000 bytes; 3/4 of it is 3,072,000
-        with patch.object(game_cache.os, "statvfs", lambda path: Volume):
-            self.assertEqual(game_cache.budget(self.root), 3072000)
-            self.assertEqual(game_cache.budget(self.root, total=1000), 1000, "TOTAL when that is less")
+
+class Preparing(unittest.TestCase):
+    """Preparer: away from the launcher's loop, one at a time."""
+
+    def test_the_answer_comes_from_another_thread_and_the_asker_goes_on(self):
+        go, answers, answered = threading.Event(), [], threading.Event()
+
+        def slow(key):
+            go.wait(10)
+            return Path("/cache") / key
+        game_cache.Preparer(slow).ask("a", lambda found: (answers.append((found, threading.current_thread())), answered.set()))
+        self.assertEqual(answers, [], "asked, not waited for")
+        go.set()
+        self.assertTrue(answered.wait(10))
+        self.assertEqual(answers[0][0], Path("/cache/a"))
+        self.assertIsNot(answers[0][1], threading.current_thread())
+
+    def test_the_second_waits_for_the_first_even_when_no_one_waits_for_the_first(self):
+        go, order, done = threading.Event(), [], threading.Event()
+
+        def work(key):
+            order.append("begins " + key)
+            if key == "a":
+                go.wait(10)
+            order.append("ends " + key)
+        preparer = game_cache.Preparer(work)
+        started = threading.Event()
+        preparer._prepare_one = lambda key: (started.set(), work(key))[1]
+        preparer.ask("a", lambda found: None)
+        self.assertTrue(started.wait(10))
+        preparer.ask("b", lambda found: done.set())
+        go.set()
+        self.assertTrue(done.wait(10))
+        self.assertEqual(order, ["begins a", "ends a", "begins b", "ends b"])
+
+    def test_one_that_fails_unforeseen_is_answered_as_none(self):
+        answers, answered = [], threading.Event()
+
+        def broken(key):
+            raise ValueError("unforeseen")
+        with patch.object(threading, "excepthook", lambda args: None):
+            game_cache.Preparer(broken).ask("a", lambda found: (answers.append(found), answered.set()))
+            self.assertTrue(answered.wait(10))
+        self.assertEqual(answers, [None])
 
 
 class FakeFs:

@@ -13,9 +13,12 @@ the calendar time is kept too but proves nothing on its own):
     {"v": 1, "boot": "…", "up": 93.4, "at": 1797214784.2,
      "session": "s0123456789", "stage": "unit_started", …}
 
-The stages, in order (docs/runtime.md): `accepted`, `staged`,
-`shell_stopped`, `unit_started`, `running`, `result`, `stopped` (only when
-the launcher ended the game), `shell_restored`. A session whose last line is not `shell_restored` did not come back to the
+The stages, in order (docs/runtime.md, "Launch record"): `accepted`,
+`staged`, `cache`, `shell_stopped`, `compositor_started`, `compositor_ready`,
+`unit_started`, `running`, `first_image`, `result`, `stopped` (only when the
+launcher ended the game), `compositor_closed` or `display_stuck`,
+`shell_restored`. `cache` and the compositor's are only of a profile that has
+them. A session whose last line is not `shell_restored` did not come back to the
 shell under this launcher; the next launcher to start closes it with
 `not_finished`, saying whether the console or only the launcher restarted.
 

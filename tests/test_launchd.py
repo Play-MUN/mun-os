@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT / "services" / "mun-launchd"))
 import display_hold  # noqa: E402
 import card_link  # noqa: E402
 import launchd  # noqa: E402
+import runtime_profiles  # noqa: E402
+import save_units  # noqa: E402
 
 
 def game_card(slot="c1", serial="NPT-game", version="0.1.0", kind="game", entry="content/mun-collect", state="valid",
@@ -84,6 +86,7 @@ class FakeShell:
     def __init__(self): self.log = []
     def stop(self): self.log.append("stop")
     def start(self): self.log.append("start")
+    def running(self): return self.log[-1:] == ["start"]
 
 
 class FakePerformance:
@@ -232,13 +235,7 @@ class RecordedRunner(launchd.Runner):
         return self.root / sid
 
     def start_unit(self, sid, session):
-        # Games' caches and the image's identity in the temporary root, never the host's /var/lib/mun.
-        release = self.root.parent / "release"
-        if not release.exists():
-            release.write_text('build_id = "20261220T000000Z-0123456789ab"\n')
-        with patch.object(launchd.subprocess, "run", return_value=launchd.subprocess.CompletedProcess([], 0)) as run, \
-                patch.object(launchd, "GAME_CACHE_ROOT", self.root.parent / "cache"), \
-                patch.object(launchd, "RELEASE_FILE", release):
+        with patch.object(launchd.subprocess, "run", return_value=launchd.subprocess.CompletedProcess([], 0)) as run:
             super().start_unit(sid, session)
         self.commands.append(run.call_args[0][0])
         self.units.start_unit(sid, session)
@@ -270,51 +267,6 @@ class RecordedRunner(launchd.Runner):
     def record(self, sid):
         path = self.root / sid / "session.json"
         return json.loads(path.read_text()) if path.exists() else None
-
-
-class GameCacheInTheUnit(unittest.TestCase):
-    """A game's cache reaches its unit (game_cache.py, docs/runtime.md: Cache): bound writable at <session>/cache
-    and named by XDG_CACHE_HOME, or absent, with the launch going on, when the console cannot keep one."""
-
-    def setUp(self):
-        import tempfile
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
-        self.runner = RecordedRunner(self.tmp / "launch")
-        self.runner.root.mkdir()
-        # The temporary cache root stands for the mounted cache volume.
-        (self.tmp / "cache").mkdir()
-        mounted = patch.object(launchd.game_cache, "volume_ready", lambda root: root == self.tmp / "cache")
-        mounted.start()
-        self.addCleanup(mounted.stop)
-
-    def launched(self, edition):
-        h = Harness(dict(game_card(), edition=edition) if edition else game_card())
-        h.m.runner = self.runner
-        sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["session"]
-        h.pump(); h.advance(0.5)
-        self.assertEqual(h.m.state, "running", "a cache, or none, never stops the game")
-        return sid, self.runner.commands[-1]
-
-    def test_a_game_of_a_known_edition_gets_its_own_cache(self):
-        edition = "ab" * 16
-        sid, cmd = self.launched(edition)
-        data = self.tmp / "cache" / f"mun.collect@{edition}" / "data"
-        session_cache = self.runner.root / sid / "cache"
-        self.assertTrue(data.is_dir())
-        self.assertIn(f"BindPaths={data}:{session_cache}", cmd)
-        self.assertIn(f"--setenv=XDG_CACHE_HOME={session_cache}", cmd)
-
-    def test_a_game_whose_edition_is_not_known_yet_starts_without_one(self):
-        sid, cmd = self.launched(None)
-        self.assertFalse([arg for arg in cmd if "XDG_CACHE_HOME" in arg or arg.startswith("BindPaths=") and "/cache" in arg])
-        self.assertEqual(list((self.tmp / "cache").iterdir()), [], "nothing made for it")
-
-    def test_a_console_without_the_cache_volume_starts_the_game_without_one(self):
-        with patch.object(launchd.game_cache, "volume_ready", lambda root: False):
-            sid, cmd = self.launched("ab" * 16)
-        self.assertFalse([arg for arg in cmd if "XDG_CACHE_HOME" in arg or arg.startswith("BindPaths=") and "/cache" in arg])
-        self.assertEqual(list((self.tmp / "cache").iterdir()), [], "nothing written outside a volume")
 
 
 class TheEditionKeptForRecovery(unittest.TestCase):
@@ -684,9 +636,9 @@ class LaunchTests(unittest.TestCase):
         sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0", "entry": "gallery"})["session"]
         session = h.m.session
         self.assertEqual(session["entry"], "gallery")
-        env = launchd.unit_environment("linux-arm64-gl-v0", sid, session, Path("/x") / sid)
+        env = runtime_profiles.unit_environment("linux-arm64-gl-v0", sid, session, Path("/x") / sid)
         self.assertEqual(env["MUN_MENU_ENTRY"], "gallery")
-        play = launchd.unit_environment("linux-arm64-gl-v0", sid, dict(session, entry=""), Path("/x") / sid)
+        play = runtime_profiles.unit_environment("linux-arm64-gl-v0", sid, dict(session, entry=""), Path("/x") / sid)
         self.assertNotIn("MUN_MENU_ENTRY", play)
         self.assertEqual(Harness(game_card()).m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0",
                                                         "entry": "gallery"})["error"]["code"], "entry_unknown",
@@ -699,9 +651,9 @@ class LaunchTests(unittest.TestCase):
             h = Harness(game_card())
             sid = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0", "language": language})["session"]
             self.assertEqual(h.m.session["language"], language)
-            env = launchd.unit_environment("linux-arm64-gl-v0", sid, h.m.session, Path("/x") / sid)
+            env = runtime_profiles.unit_environment("linux-arm64-gl-v0", sid, h.m.session, Path("/x") / sid)
             self.assertEqual((env["MUN_LANGUAGE"], env["LANG"], env["LANGUAGE"]), (language, posix, language))
-            earlier = launchd.unit_environment("linux-arm64-v0", sid, dict(h.m.session, naming="earlier"), Path("/x"))
+            earlier = runtime_profiles.unit_environment("linux-arm64-v0", sid, dict(h.m.session, naming="earlier"), Path("/x"))
             self.assertEqual(earlier["NEPTUNE_LANGUAGE"], language, "both names, as every MUN_ variable")
         for unknown in (None, "fr", "es_ES", "ES", 5, ["es"], {"es": 1}):
             h = Harness(game_card())
@@ -711,10 +663,10 @@ class LaunchTests(unittest.TestCase):
             reply = h.m.launch(request)
             self.assertTrue(reply["accepted"], "a hint the console cannot use does not refuse the game: %r" % (unknown,))
             self.assertIsNone(h.m.session["language"])
-            env = launchd.unit_environment("linux-arm64-gl-v0", reply["session"], h.m.session, Path("/x"))
+            env = runtime_profiles.unit_environment("linux-arm64-gl-v0", reply["session"], h.m.session, Path("/x"))
             self.assertFalse({"MUN_LANGUAGE", "LANG", "LANGUAGE"} & set(env), unknown)
         # A record written before the language existed, or altered on disk, tells nothing either.
-        self.assertNotIn("LANG", launchd.unit_environment("linux-arm64-gl-v0", "s1", {"language": "xx"}, Path("/x")))
+        self.assertNotIn("LANG", runtime_profiles.unit_environment("linux-arm64-gl-v0", "s1", {"language": "xx"}, Path("/x")))
 
     def test_duplicate_requests_are_busy(self):
         h = Harness(game_card())
@@ -1382,11 +1334,11 @@ class RuntimeProfileTests(unittest.TestCase):
     """The unit a game gets is decided by the manifest profile the validator accepted."""
 
     def test_framebuffer_profile_keeps_the_v0_unit(self):
-        props = launchd.unit_properties("linux-arm64-v0", "s1", Path("/run/mun/launch/s1"))
+        props = runtime_profiles.unit_properties("linux-arm64-v0", "s1", Path("/run/mun/launch/s1"))
         self.assertIn("DeviceAllow=/dev/fb0 rw", props); self.assertIn("DeviceAllow=char-input r", props)
         self.assertNotIn("DeviceAllow=char-drm rw", props); self.assertNotIn("SupplementaryGroups=audio", props)
         self.assertIn("MemoryMax=512M", props); self.assertIn("DevicePolicy=closed", props)
-        env = launchd.unit_environment("linux-arm64-v0", "s1", {"card_id": "mun.collect", "version": "0.1.0"}, Path("/x/s1"))
+        env = runtime_profiles.unit_environment("linux-arm64-v0", "s1", {"card_id": "mun.collect", "version": "0.1.0"}, Path("/x/s1"))
         self.assertEqual(env["MUN_RUNTIME_PROFILE"], "linux-arm64-v0")
         self.assertNotIn("SDL_VIDEODRIVER", env)
         self.assertEqual(env["MUN_SAVE_SOCKET"], "/x/s1/save.sock")
@@ -1395,7 +1347,7 @@ class RuntimeProfileTests(unittest.TestCase):
         # MUN Collect on existing cards was built to read NEPTUNE_SAVE_FILE and
         # NEPTUNE_SAVE_SOCKET (docs/game-cards.md); a game built now reads MUN_*.
         session = {"card_id": "mun.collect", "version": "0.1.0", "content": {"device": "/dev/vdc", "root": "content"}}
-        env = launchd.unit_environment("linux-arm64-gl-v0", "s1", session, Path("/x/s1"))
+        env = runtime_profiles.unit_environment("linux-arm64-gl-v0", "s1", session, Path("/x/s1"))
         mun = {k[len("MUN_"):]: v for k, v in env.items() if k.startswith("MUN_")}
         neptune = {k[len("NEPTUNE_"):]: v for k, v in env.items() if k.startswith("NEPTUNE_")}
         self.assertEqual(mun, neptune, "one source, two names, the same values")
@@ -1409,11 +1361,11 @@ class RuntimeProfileTests(unittest.TestCase):
         # mun.toml carries games built for MUN_* alone.
         session = {"card_id": "mun.collect", "version": "0.1.0", "naming": "mun",
                    "content": {"device": "/dev/vdc", "root": "content"}}
-        env = launchd.unit_environment("linux-arm64-gl-v0", "s1", session, Path("/x/s1"))
+        env = runtime_profiles.unit_environment("linux-arm64-gl-v0", "s1", session, Path("/x/s1"))
         self.assertFalse([k for k in env if k.startswith("NEPTUNE_")])
         self.assertEqual(env["MUN_SAVE_FILE"], "/x/s1/work/save.json")
         self.assertEqual(env["MUN_CONTENT_DIR"], "/run/mun/card/content")
-        earlier = launchd.unit_environment("linux-arm64-v0", "s1", dict(session, naming="earlier"), Path("/x/s1"))
+        earlier = runtime_profiles.unit_environment("linux-arm64-v0", "s1", dict(session, naming="earlier"), Path("/x/s1"))
         self.assertEqual(earlier["NEPTUNE_SAVE_FILE"], earlier["MUN_SAVE_FILE"])
 
     def test_a_naming_generation_the_launcher_does_not_know_is_refused_before_anything_is_staged(self):
@@ -1441,7 +1393,7 @@ class RuntimeProfileTests(unittest.TestCase):
         # A record is read to close the session it describes: it is never refused.
         for naming in ("bogus", "", [], ["mun"], {}, 1, None):
             with self.subTest(naming=naming):
-                self.assertEqual(launchd.card_naming({"naming": naming}), "earlier")
+                self.assertEqual(save_units.card_naming({"naming": naming}), "earlier")
 
     def test_the_card_naming_travels_in_the_session_and_its_record(self):
         for naming, expected in (("mun", "mun"), ("earlier", "earlier"), (None, "earlier")):
@@ -1453,8 +1405,8 @@ class RuntimeProfileTests(unittest.TestCase):
                 self.assertTrue(h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"})["accepted"])
                 self.assertEqual(h.m.session["naming"], expected)
                 record = json.loads(json.dumps(h.m.session))       # what session.json holds for adoption
-                self.assertEqual(launchd.card_naming(record), expected)
-        self.assertEqual(launchd.card_naming({}), "earlier", "a record from before the naming generations")
+                self.assertEqual(save_units.card_naming(record), expected)
+        self.assertEqual(save_units.card_naming({}), "earlier", "a record from before the naming generations")
 
     def test_a_single_object_save_of_the_other_generation_is_reported_with_the_result(self):
         card = game_card(); card["info"]["naming"] = "mun"
@@ -1469,23 +1421,23 @@ class RuntimeProfileTests(unittest.TestCase):
         self.assertIn("no se usó", h.result()["saves"]["message"])
 
     def test_gl_profile_opens_drm_alsa_and_input_only_and_points_sdl_at_them(self):
-        props = launchd.unit_properties("linux-arm64-gl-v0", "s2", Path("/run/mun/launch/s2"))
+        props = runtime_profiles.unit_properties("linux-arm64-gl-v0", "s2", Path("/run/mun/launch/s2"))
         allowed = [p for p in props if p.startswith("DeviceAllow=")]
         self.assertEqual(sorted(allowed), sorted(["DeviceAllow=char-drm rw", "DeviceAllow=char-alsa rw", "DeviceAllow=char-input r"]))
         for common in ("CapabilityBoundingSet=", "PrivateNetwork=yes", "ProtectSystem=strict", "NoNewPrivileges=yes",
                        "DevicePolicy=closed", "ReadWritePaths=/run/mun/launch/s2/work"):
             self.assertIn(common, props)
         self.assertIn("SupplementaryGroups=render", props); self.assertIn("SupplementaryGroups=audio", props)
-        env = launchd.unit_environment("linux-arm64-gl-v0", "s2", {}, Path("/x/s2"))
+        env = runtime_profiles.unit_environment("linux-arm64-gl-v0", "s2", {}, Path("/x/s2"))
         self.assertEqual((env["SDL_VIDEODRIVER"], env["SDL_AUDIODRIVER"], env["ALSOFT_DRIVERS"]), ("kmsdrm", "alsa", "alsa"))
         self.assertEqual(env["HOME"], "/x/s2/work")
 
     def test_input_devices_can_be_read_and_never_written_in_any_profile(self):
         # A descriptor open for writing on an event device injects events for
         # the whole console: a game wrote Ctrl+Alt+Del and the console rebooted.
-        for profile in launchd.PROFILES:
+        for profile in runtime_profiles.PROFILES:
             with self.subTest(profile):
-                props = launchd.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
+                props = runtime_profiles.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
                 self.assertIn("DevicePolicy=closed", props)
                 inputs = [p for p in props if p.startswith("DeviceAllow=") and "input" in p]
                 self.assertEqual(inputs, ["DeviceAllow=char-input r"])
@@ -1497,20 +1449,20 @@ class RuntimeProfileTests(unittest.TestCase):
                  .read_text().splitlines() if line.strip() and not line.startswith("#")]
         self.assertEqual([line for line in lines if line[0] == "m"], [], "no membership for mun-game")
         created = {line[1] for line in lines if line[0] == "g"}
-        for profile, spec in launchd.PROFILES.items():
+        for profile, spec in runtime_profiles.PROFILES.items():
             with self.subTest(profile):
-                props = launchd.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
+                props = runtime_profiles.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
                 groups = [p[len("SupplementaryGroups="):] for p in props if p.startswith("SupplementaryGroups=")]
                 self.assertEqual(sorted(groups), sorted(spec["groups"]))
                 self.assertLessEqual(set(groups), created, "a group a profile names must exist on the console")
-        self.assertEqual(launchd.PROFILES["linux-arm64-v0"]["groups"], ("video", "input"))
+        self.assertEqual(runtime_profiles.PROFILES["linux-arm64-v0"]["groups"], ("video", "input"))
 
     def test_shared_memory_and_ipc_are_the_sessions_own_and_bounded_in_both_profiles(self):
         def size(text):
             return int(text[:-1]) * {"M": 1 << 20, "G": 1 << 30}[text[-1]]
-        for profile in launchd.PROFILES:
+        for profile in runtime_profiles.PROFILES:
             with self.subTest(profile):
-                props = launchd.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
+                props = runtime_profiles.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
                 self.assertIn("PrivateIPC=yes", props, "System V IPC and POSIX message queues end with the session")
                 (shm,) = [p for p in props if p.startswith("TemporaryFileSystem=")]
                 path, _, options = shm[len("TemporaryFileSystem="):].partition(":")
@@ -1524,9 +1476,9 @@ class RuntimeProfileTests(unittest.TestCase):
 
     def test_unknown_profile_is_refused_before_a_unit_exists(self):
         with self.assertRaises(RuntimeError):
-            launchd.unit_properties("windows-v9", "s3", Path("/x/s3"))
+            runtime_profiles.unit_properties("windows-v9", "s3", Path("/x/s3"))
         with self.assertRaises(RuntimeError):
-            launchd.unit_environment(None, "s3", {}, Path("/x/s3"))
+            runtime_profiles.unit_environment(None, "s3", {}, Path("/x/s3"))
 
     def test_launch_records_the_card_profile_in_the_session(self):
         card = game_card(); card["info"]["profile"] = "linux-arm64-gl-v0"
@@ -1548,20 +1500,20 @@ class ContentAccessTests(unittest.TestCase):
         h.m._staged(sid, {"ok": True, "path": "x", "size": 1, "sha256": "ab" * 32, "content": dict(self.GRANT, extra="ignored")})
         self.assertEqual(h.m.state, "starting")
         self.assertEqual(h.m.session["content"], self.GRANT)
-        props = launchd.unit_properties("linux-arm64-gl-v0", sid, Path("/run/mun/launch") / sid, h.m.session["content"])
+        props = runtime_profiles.unit_properties("linux-arm64-gl-v0", sid, Path("/run/mun/launch") / sid, h.m.session["content"])
         self.assertIn("MountImages=-/dev/vdc:/run/mun/card:root:ro,nosuid,nodev,noexec,errors=remount-ro", props)
         self.assertIn("DeviceAllow=/dev/vdc r", props)
         self.assertIn("DevicePolicy=closed", props)
-        env = launchd.unit_environment("linux-arm64-gl-v0", sid, h.m.session, Path("/x"))
+        env = runtime_profiles.unit_environment("linux-arm64-gl-v0", sid, h.m.session, Path("/x"))
         self.assertEqual(env["MUN_CONTENT_DIR"], "/run/mun/card/content")
         self.assertEqual(env["NEPTUNE_CONTENT_DIR"], env["MUN_CONTENT_DIR"])
 
     def test_the_games_mount_of_the_card_never_takes_its_error_policy_from_the_card(self):
         # ext4 acts on a file system error as the card's own superblock says
         # unless the mount says otherwise, and a card can say "panic".
-        for profile in launchd.PROFILES:
+        for profile in runtime_profiles.PROFILES:
             with self.subTest(profile):
-                props = launchd.unit_properties(profile, "s1", Path("/run/mun/launch/s1"), self.GRANT)
+                props = runtime_profiles.unit_properties(profile, "s1", Path("/run/mun/launch/s1"), self.GRANT)
                 (mount,) = [p for p in props if p.startswith("MountImages=")]
                 options = mount.rsplit(":", 1)[1].split(",")
                 self.assertEqual([o for o in options if o.startswith("errors=")], ["errors=remount-ro"])
@@ -1572,10 +1524,10 @@ class ContentAccessTests(unittest.TestCase):
         h = Harness(game_card())
         reply = h.m.launch({"slot": "c1", "serial": "NPT-game", "version": "0.1.0"}); h.pump()
         self.assertIsNone(h.m.session["content"])
-        props = launchd.unit_properties("linux-arm64-v0", reply["session"], Path("/x"), None)
+        props = runtime_profiles.unit_properties("linux-arm64-v0", reply["session"], Path("/x"), None)
         self.assertFalse(any(p.startswith("MountImages=") or (p.startswith("DeviceAllow=/dev/") and p.endswith(" r"))
                              for p in props), "no mount of the card and no access to its device")
-        env = launchd.unit_environment("linux-arm64-v0", reply["session"], h.m.session, Path("/x"))
+        env = runtime_profiles.unit_environment("linux-arm64-v0", reply["session"], h.m.session, Path("/x"))
         self.assertNotIn("MUN_CONTENT_DIR", env); self.assertNotIn("NEPTUNE_CONTENT_DIR", env)
 
     def test_content_grants_that_are_not_a_plain_device_and_safe_root_cancel_the_launch(self):
@@ -1833,7 +1785,7 @@ class CleanupUnitTests(unittest.TestCase):
 
     def test_the_game_unit_triggers_its_cleanup_unit_and_keeps_its_sandbox(self):
         content = {"device": "/dev/vdc", "root": "content"}
-        props = launchd.unit_properties("linux-arm64-gl-v0", "s9", Path("/run/mun/launch/s9"), content)
+        props = runtime_profiles.unit_properties("linux-arm64-gl-v0", "s9", Path("/run/mun/launch/s9"), content)
         self.assertFalse([p for p in props if p.startswith("ExecStopPost")], "nothing runs in the game's mount namespace at stop")
         self.assertIn("OnSuccess=mun-launch-cleanup@s9.service", props)
         self.assertIn("OnFailure=mun-launch-cleanup@s9.service", props)
@@ -1889,9 +1841,17 @@ class LauncherUnitTests(unittest.TestCase):
         self.assertEqual(mount["Where"], str(launchd.game_cache.VOLUME_MOUNT))
         self.assertEqual(Path(mount["Where"]), Path("/var/lib/mun/cache"), "GAME_CACHE_ROOT's default")
         self.assertTrue({"nodev", "nosuid", "noexec"} <= set(mount["Options"].split(",")))
-        check = unit_file("mun-game-cache.service")
+        check = unit_file("mun-cache-volume.service")
         self.assertIn(("Before", "var-lib-mun-cache.mount shutdown.target"), check["Unit"])
         self.assertIn("game_cache.py volume", dict(check["Service"])["ExecStart"])
+
+    def test_no_unit_of_the_image_is_named_as_a_games_session(self):
+        # The launcher ends every unit of that name when it starts, and the cleanup waits for them.
+        root = Path(__file__).resolve().parents[1]
+        units = [path for place in ("services", "os") for path in (root / place).rglob("*")
+                 if path.suffix in (".service", ".mount", ".socket", ".timer", ".target")]
+        self.assertIn("mun-launchd.service", [path.name for path in units])
+        self.assertEqual([path.name for path in units if path.name.startswith(launchd.UNIT_PREFIX)], [])
 
     def test_the_launcher_is_restarted_however_often_and_however_it_ended(self):
         unit = unit_file("mun-launchd.service")
@@ -2248,7 +2208,7 @@ class DisplayLaunchTests(unittest.TestCase):
         for refused in (False, True):
             with self.subTest(drop_refused=refused):
                 card = game_card()
-                card["info"]["profile"] = launchd.GL_PROFILE
+                card["info"]["profile"] = runtime_profiles.GL_PROFILE
                 h = Harness(card)
                 h.drm = FakeDRM()
                 h.m.display = display_hold.DisplayHold(ioctl=h.drm, opener=h.drm.open, closer=h.drm.close, log=launchd.log)
@@ -2272,14 +2232,14 @@ class DisplayLaunchTests(unittest.TestCase):
                 self.assertEqual(h.runner.started, [sid], "the game starts either way")
 
     def test_a_gl_game_finds_the_consoles_mode_and_is_told_it(self):
-        h, sid = self.launch(launchd.GL_PROFILE)
+        h, sid = self.launch(runtime_profiles.GL_PROFILE)
         calls = h.drm.calls
         self.assertLess(calls.index("DRM_GETCRTC"), calls.index("shell stopped"), "read while the shell shows it")
         self.assertLess(calls.index("shell stopped"), calls.index("DRM_SETCRTC"), "put back once the shell is gone")
         self.assertIsNone(h.drm.master, "left for the game")
         self.assertEqual(h.runner.started, [sid])
         self.assertEqual(h.m.session["display"], "2560x1440")
-        env = launchd.unit_environment(launchd.GL_PROFILE, sid, h.m.session, Path("/x") / sid)
+        env = runtime_profiles.unit_environment(runtime_profiles.GL_PROFILE, sid, h.m.session, Path("/x") / sid)
         self.assertEqual(env["MUN_DISPLAY_MODE"], "2560x1440")
         h.advance(0.5)
         h.runner.finish(sid, code=0)
@@ -2288,7 +2248,7 @@ class DisplayLaunchTests(unittest.TestCase):
         self.assertEqual(h.shell.log, ["stop", "start"])
 
     def test_a_framebuffer_game_is_left_the_kernels_console(self):
-        h, sid = self.launch(launchd.FRAMEBUFFER_PROFILE)
+        h, sid = self.launch(runtime_profiles.FRAMEBUFFER_PROFILE)
         self.assertNotIn("DRM_SETCRTC", h.drm.calls)
         self.assertNotIn("display", h.m.session)
         self.assertEqual(h.runner.started, [sid])

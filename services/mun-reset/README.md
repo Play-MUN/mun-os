@@ -28,6 +28,7 @@ What it never does:
 | `/var/log/journal/` | the system's history: which cards and games were used, errors | emptied | journald |
 | `/var/log/wtmp`, `/var/log/btmp`, `/var/log/lastlog` | the record of boots and sessions | emptied | systemd, login |
 | `/etc/machine-id` | this installation's identifier | kept | systemd |
+| `/var/lib/mun/launchd/gpu-faults/` | what the kernel said of the GPU the last times it failed under a game, with the game's id ([when the GPU fails](../../docs/runtime.md#when-the-gpu-fails)) | emptied | mun-launchd |
 | `/var/lib/systemd/` (random seed, timers, catalogue), `ldconfig`'s caches | the system's own state | kept | systemd |
 | `/run/mun/`, `/run/mun-shell/` | what the services hold while running | gone with the restart that carries out the reset | the services |
 | A card: its device, its mount at `/run/mun/card`, its game, its saves, its MUN Shape | the player's | **never**: the reset refuses while a card is in the slot | mun-cardd |

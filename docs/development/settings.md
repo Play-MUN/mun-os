@@ -60,6 +60,7 @@ in a component's source is a defect.
 | `MUN_SHELL_SOUND_WARM` | shell | milliseconds the device plays well before the start-up's sound, 0 to 5000 (after v0.1.0-dev.6) | 2000 ms |
 | `MUN_SHELL_SOUND_OUTPUT` | shell | what the output is called in Settings (`hdmi`, `virtual`) | not named |
 | `MUN_SHELL_STARTUP_SOUND` | shell | the start-up's sound (16-bit 48 kHz stereo PCM, at most 4 MiB); none there, no intro | `/usr/share/mun-shell/startup.wav` |
+| `MUN_COMPOSITOR_RENDERER` | the compositor of a game's session, in its unit | what it draws with: `gl`, or `pixman` on a machine without a GPU | `gl`, which the unit itself sets |
 
 The Qt platform variables (`QT_QPA_PLATFORM` and the rest) are also the
 profile's: the unit carries the framebuffer default, a board with a GPU
@@ -111,7 +112,8 @@ against a stand-in service in `services/mun-shell/tests/behaviour.py`
 
 What a game sees (`MUN_SAVE_SOCKET`, `MUN_CONTENT_DIR` and the others the
 launcher sets for it) is the runtime contract of [runtime](../runtime.md),
-not a setting.
+not a setting. Nor is `MUN_SESSION`, the session's identifier, which the
+compositor's unit gives to its module as the launcher gives it to the game.
 
 ## Safety
 
@@ -153,6 +155,10 @@ hardware. Their defaults are the product's layout:
 | `MUN_LAUNCH_ROOT`, `MUN_CONTENT_MOUNT`, `MUN_SHAPE_ROOT` | `/run/mun/launch`, `/run/mun/card`, `/run/mun/shape` |
 | `MUN_LAUNCH_RECORD` | `/var/lib/mun/launchd/launches.jsonl` |
 | `MUN_GAME_CACHE`, `MUN_RELEASE_FILE` (the image's identity, whose build drops a game's cache) | `/var/lib/mun/cache`, `/usr/lib/mun/release` |
+| `MUN_COMPOSITOR_PREFIX`, `MUN_COMPOSITOR_RUN` (where the compositor is installed and where each session's writes) | `/usr/lib/mun/weston`, `/run/mun-compositor` |
+| `MUN_COMPOSITOR_BUILT` (where `services/mun-compositor/deploy/stage.sh` takes the built one from) | `/usr/lib/mun/weston` |
+| `MUN_DRI_DIR` | `/dev/dri` |
+| `MUN_GPU_FAULTS` | `/var/lib/mun/launchd/gpu-faults` |
 | `MUN_NETWORK_CTRL_DIR`, `MUN_NETWORK_SYS_NET`, `MUN_NETWORK_STATE_DIR`, `MUN_NETWORK_DEFAULT_CONFIG` | `/run/wpa_supplicant`, `/sys/class/net`, `/var/lib/mun-wifi`, `/usr/lib/mun/wifi-default.conf` |
 | `MUN_NETWORK_SYSTEMCTL`, `MUN_NETWORK_WPA_SUPPLICANT` | `/usr/bin/systemctl`, `/usr/sbin/wpa_supplicant` |
 | `MUN_NETWORK_INTERNET_DIR`, `MUN_NETWORK_NETWORKD_RUN`, `MUN_NETWORK_NETWORKCTL` | `/var/lib/mun-internet`, `/run/systemd/network`, `/usr/bin/networkctl` |

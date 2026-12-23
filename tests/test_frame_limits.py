@@ -24,11 +24,12 @@ import card_wire  # noqa: E402
 import directory_saves  # noqa: E402
 import launch_frames  # noqa: E402
 import launchd  # noqa: E402
+import runtime_profiles  # noqa: E402
 import save_units  # noqa: E402
 from mun_card import saves, validate  # noqa: E402
 
 # The launcher's modules that hold a limit or a format.
-LAUNCHER = (launchd, launch_frames, save_units, directory_saves)
+LAUNCHER = (launchd, launch_frames, runtime_profiles, save_units, directory_saves)
 # What the launcher keeps a copy of, and whose value it copies.
 LAUNCHER_COPIES = {
     saves: ("DIRECTORY_SAVE_SCHEMA", "ENVELOPE_MAX_SEPARATORS", "INFLATE_FACTOR", "INFLATE_LIMIT",
@@ -75,7 +76,7 @@ class CopiesAgreeTests(unittest.TestCase):
             self.assertEqual(launcher & constants(owner), set(names) | set(SAME_KEYS.get(owner, ())), owner.__name__)
 
     def test_the_launcher_runs_the_profiles_a_card_may_ask_for(self):
-        self.assertEqual(set(launchd.PROFILES), set(validate.PROFILES))
+        self.assertEqual(set(runtime_profiles.PROFILES), set(validate.PROFILES))
 
     def test_the_shell_the_launcher_and_the_card_service_frame_alike(self):
         self.assertEqual({shell_frame_limit(), launch_frames.MAX_FRAME_BYTES, card_wire.MAX_FRAME_BYTES},

@@ -339,7 +339,8 @@ Item {
     // a shell started later, when the game may have been given back, and
     // noting it again would forget where the game is.
     // Only some ends say that the game ran: its own (exited, crashed,
-    // failed), and the player's with the system button (closed_by_player).
+    // failed, and gpu_lost, one of those with its cause known), and the
+    // player's with the system button (closed_by_player).
     // A session that ended for another reason may never have started, the
     // player's cancelled launch included, and a launch that ended with this
     // shell still here did not (LaunchClient.launchFailed). Where its saves are kept
@@ -357,7 +358,7 @@ Item {
         notedSession = session
         if (ShellSettings.sessionNoted(session))
             return
-        if (["exited", "crashed", "failed", "closed_by_player"].indexOf(result.reason) < 0 || !result.title)
+        if (["exited", "crashed", "failed", "gpu_lost", "closed_by_player"].indexOf(result.reason) < 0 || !result.title)
             return
         const where = result.where === "console" || result.where === "card" ? result.where : ""
         ShellSettings.rememberGame(result.title, result.version || "", where !== "" ? String(result.edition || "") : "",

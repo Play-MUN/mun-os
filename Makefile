@@ -49,10 +49,12 @@ shell-check:
 	sh services/mun-shell/tests/ci/check.sh
 
 # Development tools only. Keep check usable offline with the system Python.
-QUALITY_MODULES := tools/vulkan/shader_cache.py services/mun-launchd/launch_frames.py services/mun-launchd/save_gate.py services/mun-cardd/exfat.py
+QUALITY_MODULES := tools/vulkan/shader_cache.py services/mun-launchd/launch_frames.py services/mun-launchd/save_gate.py services/mun-launchd/session_compositor.py services/mun-launchd/lifeline.py \
+                   services/mun-launchd/first_image.py services/mun-launchd/game_end.py services/mun-launchd/gpu_fault.py services/mun-launchd/shell_control.py services/mun-cardd/exfat.py
 # The card service brings in the modules of the card tool that run on the
 # console (validation, saves, editions, Shape); mypy.ini holds the options.
 QUALITY_SERVICES := services/mun-launchd/launchd.py services/mun-launchd/performance.py services/mun-launchd/card_link.py services/mun-launchd/save_units.py services/mun-launchd/directory_saves.py services/mun-launchd/display_hold.py \
+                    services/mun-launchd/runtime_profiles.py services/mun-launchd/session_display.py services/mun-launchd/game_cache.py services/mun-launchd/system_button.py \
                     services/mun-cardd/cardd.py services/mun-cardd/card_saves.py services/mun-cardd/card_wire.py services/mun-cardd/library.py services/mun-network/network.py services/mun-bluetooth/bluetooth.py services/mun-bluetooth/links.py services/mun-reset/reset.py
 
 quality:

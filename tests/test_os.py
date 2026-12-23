@@ -79,9 +79,29 @@ class CompositionTests(unittest.TestCase):
         # `libname.so.N`, is not one).
         promised = package_file(ROOT / "services/mun-launchd/deploy/runtime-linux-arm64-gl-v0.packages")
         contract = (ROOT / "docs/runtime.md").read_text()
-        section = contract[contract.index("**`linux-arm64-gl-v0`.**"):contract.index("## Environment")]
+        section = contract[contract.index("**`linux-arm64-gl-v0`.**"):contract.index("**`linux-arm64-wayland-v0`.**")]
         named = {name for name in re.findall(r"`(lib[a-z0-9.+-]+)`", section) if ".so" not in name}
         self.assertEqual(sorted(named), sorted(promised))
+
+    def test_the_wayland_profile_contract_names_every_library_the_image_promises(self):
+        # As the GL profile's, and the Vulkan driver is not among them: which one an image has is its own business.
+        promised = package_file(ROOT / "services/mun-launchd/deploy/runtime-linux-arm64-wayland-v0.packages")
+        contract = (ROOT / "docs/runtime.md").read_text()
+        section = contract[contract.index("**`linux-arm64-wayland-v0`.**"):contract.index("## Environment")]
+        named = {name for name in re.findall(r"`(lib[a-z0-9.+-]+)`", section) if ".so" not in name}
+        self.assertEqual(sorted(named), sorted(promised))
+        self.assertNotIn("mesa-vulkan-drivers", promised)
+
+    def test_only_the_virtual_image_draws_vulkan_on_the_processor(self):
+        # A game on hardware must find its GPU or nothing: Debian's drivers include one that needs no GPU at all.
+        self.assertNotIn("mesa-vulkan-drivers", mkosi_list(MKOSI / "mkosi.conf", "Packages"))
+        having = [profile.parent.name for profile in PROFILES
+                  if "mesa-vulkan-drivers" in mkosi_list(profile, "Packages")]
+        self.assertEqual(having, ["qemu-dev"])
+
+    def test_the_seat_daemon_that_comes_with_the_compositor_does_not_run(self):
+        preset = next(MKOSI.glob("mkosi.extra/**/10-mun.preset")).read_text()
+        self.assertRegex(preset, r"(?m)^disable seatd\.service$")
 
     def test_every_service_build_package_is_in_the_build_overlay(self):
         overlay = set(mkosi_list(MKOSI / "mkosi.conf", "BuildPackages"))
@@ -707,6 +727,8 @@ PINNED_KERNEL = {"name": "linux-image-7.1.2-example", "version": "7.1.2-3", "arc
                  "url": "https://example.invalid/pool/linux-image-7.1.2-example_7.1.2-3_arm64.deb",
                  "sha256": "b" * 64, "size": 1234, "license": "GPL-2.0-only",
                  "source": {"repository": "https://example.invalid/kernel.git", "commit": "f" * 40}}
+PINNED_SOURCE = {"name": "example", "version": "1.0", "url": "https://example.invalid/example-1.0.tar.xz",
+                 "sha256": "a" * 64, "license": "MIT", "size": 12}
 
 
 class BuildInfoTests(unittest.TestCase):
@@ -746,11 +768,13 @@ class BuildInfoTests(unittest.TestCase):
         source.write_text(json.dumps({"commit": "c" * 40, "clean": clean}))
         record = tmp / "pinned.json"
         record.write_text(json.dumps(list(pinned)))
+        archives = tmp / "sources.json"
+        archives.write_text(json.dumps([PINNED_SOURCE]))
         result = subprocess.run([sys.executable, str(OS / "builder" / "build_info.py"),
                                  "--inputs", str(OS / "inputs.json"), "--source-info", str(source), "--profile", "qemu-dev",
                                  "--build-id", "20260927T000000Z-cccccccccccc", "--started", "2026-09-27T00:00:00Z",
                                  "--image", str(image), "--raw", str(raw), "--image-format", image_format,
-                                 "--pinned", str(record), "--manifest", str(manifest),
+                                 "--pinned", str(record), "--sources", str(archives), "--manifest", str(manifest),
                                  "--initrd-manifest", str(initrd_manifest), "--initrd", str(initrd),
                                  "--builder-packages", str(builder), "--toolchain", str(toolchain),
                                  "--config", str(config), "--out", str(tmp)],
@@ -822,6 +846,7 @@ class BuildInfoTests(unittest.TestCase):
         info = self.build_info()
         self.assertEqual(info["image_format"], "qcow2")
         self.assertEqual(info["pinned_packages"], [])
+        self.assertEqual(info["pinned_sources"], [PINNED_SOURCE], "what it compiled, from where and under which licence")
         self.assertEqual(set(info["artifacts"]), {"mun-os-0.1.0-dev-qemu-arm64.qcow2", "raw_image"})
         self.assertEqual(info["artifacts"]["raw_image"]["note"],
                          "the uncompressed disk the qcow2 was converted from; not shipped")

@@ -13,7 +13,9 @@
 # The profile decides the image's format (os/builder/profiles.py): a qcow2
 # for the QEMU laboratory, or a raw disk compressed with xz to write to a
 # board's storage. It may also pin .deb packages from outside the Debian
-# snapshot, which are fetched and verified here before mkosi sees them.
+# snapshot, which are fetched and verified here before mkosi sees them, as are
+# the source archives the image's own components are built from
+# (os/builder/source_archives.py).
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -62,7 +64,10 @@ python3 "$HERE/profiles.py" fetch "$PROFILE_DIR" "$WORK/packages" > "$WORK/pinne
 PINNED_DIR=
 [ ! -f "$PROFILE_DIR/pinned-packages.json" ] || PINNED_DIR="$WORK/packages"
 
-SOURCES="$SRC:mun"
+# The upstream sources this image builds, each checked against its SHA-256.
+python3 "$HERE/source_archives.py" fetch "$PROFILE_DIR" "$WORK/sources" > "$WORK/sources.json"
+
+SOURCES="$SRC:mun,$WORK/sources:sources"
 # The same packages, read-only, for the build step: a pinned package that is
 # a source to compile, never installed (mkosi.build.chroot, the board's
 # radio), is taken from there.
@@ -132,7 +137,7 @@ cp -a "$ARTIFACTS/games/." "$OUT/games/"
 python3 "$HERE/build_info.py" \
     --inputs "$SRC/os/inputs.json" --source-info "$SOURCE_INFO" --profile "$PROFILE" \
     --build-id "$BUILD_ID" --started "$STARTED" --image "$OUT/$IMAGE" --raw "$WORK/image/mun-os.raw" \
-    --image-format "$IMAGE_FORMAT" --pinned "$WORK/pinned.json" \
+    --image-format "$IMAGE_FORMAT" --pinned "$WORK/pinned.json" --sources "$WORK/sources.json" \
     --manifest "$OUT/manifest.json" --initrd-manifest "$OUT/initrd-manifest.json" \
     --initrd "$(readlink -f "$WORK/image/initrd")" --builder-packages "$OUT/builder-packages.tsv" \
     --toolchain "$ARTIFACTS/toolchain.tsv" --config "$WORK/mkosi" --out "$OUT" \

@@ -43,6 +43,7 @@ import munvm as vm  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "os" / "builder"))
 import profiles as build_profiles  # noqa: E402
 import recipes as game_recipes  # noqa: E402
+import source_archives  # noqa: E402
 
 REPO_ROOT = vm.REPO_ROOT
 MUN_ROOT = REPO_ROOT / ".local" / "mun"
@@ -569,6 +570,7 @@ def cmd_build(args: argparse.Namespace) -> None:
     try:
         profile_format = build_profiles.image_format(PROFILES_ROOT / args.profile)
         build_profiles.pinned(PROFILES_ROOT / args.profile)
+        source_archives.declared(PROFILES_ROOT / args.profile)
     except (build_profiles.ProfileError, OSError) as exc:
         raise vm.LabError(str(exc)) from exc
     name = args.name or time.strftime("b%m%d-%H%M%S")
@@ -1005,7 +1007,8 @@ def cmd_bundle(args: argparse.Namespace) -> None:
 
 
 def cmd_sources(args: argparse.Namespace) -> None:
-    """The corresponding source of a build's Debian packages (vm/sources.py)."""
+    """The corresponding source of a build: its Debian packages'
+    (vm/sources.py) and the upstream archives it compiled."""
     build = BUILDS_ROOT / args.build
     if build not in builds():
         raise vm.LabError(f"no finished build {args.build} in {BUILDS_ROOT}")
@@ -1017,12 +1020,17 @@ def cmd_sources(args: argparse.Namespace) -> None:
                           "repositories BUILD-INFO names (pinned_packages)")
     out = Path(args.out) if args.out else SOURCES_ROOT / info["build_id"]
     try:
+        if not args.list:
+            # Under archives/, a name no Debian source directory has: those
+            # are NAME_VERSION.
+            source_archives.fetch(source_archives.recorded(info), out / "archives")
         manifest = package_sources.collect(info, out, fetch_files=not args.list, report=log)
-    except package_sources.SourcesError as exc:
+    except (package_sources.SourcesError, build_profiles.ProfileError) as exc:
         raise vm.LabError(f"{exc}; run the same command again to resume") from exc
     size = sum(int(f["size"]) for s in manifest["sources"] for f in s["files"])
     log(f"{'listed' if args.list else 'sources in'} {out}: {len(manifest['sources'])} source packages, "
-        f"{size / 1e6:.0f} MB; archive the directory and publish it beside the release (docs/releasing.md)")
+        f"{size / 1e6:.0f} MB, and {len(manifest['archives'])} upstream archives; archive the directory and publish it "
+        "beside the release (docs/releasing.md)")
 
 
 def install(source: str, name: Optional[str] = None) -> Path:

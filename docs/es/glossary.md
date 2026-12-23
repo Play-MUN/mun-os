@@ -22,7 +22,8 @@ Términos que usan la documentación y el código de MUN™.
 | Tarjeta activa | La única tarjeta que la consola usa a la vez, la primera que se insertó; una segunda espera |
 | Retirada segura | Liberar una tarjeta antes de sacarla: ninguna sesión la usa, las escrituras han terminado y se desmonta de forma estricta (en la consola, *Retirar con seguridad*) |
 | Sesión | Una ejecución de un juego desde una tarjeta, supervisada por el lanzador, con un resultado |
-| Perfil de ejecución | Lo que un juego puede usar y debe aportar: `linux-arm64-v0` (framebuffer) o `linux-arm64-gl-v0` (DRM, OpenGL, audio) ([runtime.md](../runtime.md), en inglés) |
+| Perfil de ejecución | Lo que un juego puede usar y debe aportar: `linux-arm64-v0` (framebuffer), `linux-arm64-gl-v0` (DRM, OpenGL, audio) o, en beta, `linux-arm64-wayland-v0` (Vulkan en una ventana de Wayland, audio) ([runtime.md](../runtime.md), en inglés) |
+| Compositor | Lo que pone en la pantalla la ventana de un juego de `linux-arm64-wayland-v0`; hay uno por sesión ([runtime.md](../runtime.md#compositor), en inglés) |
 | Envoltorio de la partida | El archivo JSON que la consola escribe en la tarjeta alrededor de la partida de un juego ([saves.md](../saves.md), en inglés) |
 | Partida de directorio | Una partida que la consola hace con los archivos que el propio juego escribe, declarados como unidades en el manifiesto |
 | Unidad de partida / punto de guardado | Una unidad es un archivo que la tarjeta declara completo por sí mismo, con una comprobación de que lo está; un punto de guardado es un instante que la consola puede verificar (el juego congelado, ninguna unidad abierta para escribir, todas completas), el único en que copia unidades a la tarjeta |

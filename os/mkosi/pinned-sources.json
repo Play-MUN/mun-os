@@ -1,0 +1,13 @@
+{
+  "format": "mun-pinned-sources/1",
+  "_comment": "Weston, the compositor of a game that draws on Wayland (services/mun-compositor). Its upstream release as Debian's snapshot of this image keeps it: Debian's own packages build it with displays, protocols and clients the console does not use.",
+  "sources": [
+    {
+      "name": "weston",
+      "version": "14.0.2",
+      "url": "https://snapshot.debian.org/archive/debian/20260926T000000Z/pool/main/w/weston/weston_14.0.2.orig.tar.xz",
+      "sha256": "b47216b3530da76d02a3a1acbf1846a9cd41d24caa86448f9c46f78f20b6e0ac",
+      "license": "MIT"
+    }
+  ]
+}

@@ -22,7 +22,8 @@ Terms used across the MUN™ documentation and code.
 | Active card | The one card the console uses at a time, the first inserted; a second one waits |
 | Safe removal | Releasing a card before it is pulled: no session uses it, writes are finished, it is unmounted strictly (Eject safely in the shell) |
 | Session | One run of a game from a card, supervised by the launcher, with one result |
-| Runtime profile | What a game may use and must provide: `linux-arm64-v0` (framebuffer) or `linux-arm64-gl-v0` (DRM, OpenGL, audio) ([runtime.md](runtime.md)) |
+| Runtime profile | What a game may use and must provide: `linux-arm64-v0` (framebuffer), `linux-arm64-gl-v0` (DRM, OpenGL, audio) or, in beta, `linux-arm64-wayland-v0` (Vulkan in a Wayland window, audio) ([runtime.md](runtime.md)) |
+| Compositor | What puts the window of a `linux-arm64-wayland-v0` game on the display; one for each session ([runtime.md](runtime.md#compositor)) |
 | Save envelope | The JSON file the console writes on the card around a game's save ([saves.md](saves.md)) |
 | Directory save | A save the console makes of files the game writes itself, declared as units in the manifest |
 | Save unit / save point | A unit is a file the card declares complete by itself, with a completeness check; a save point is an instant the console can verify (game frozen, no unit open for writing, every unit complete), the only moment it copies units to the card |

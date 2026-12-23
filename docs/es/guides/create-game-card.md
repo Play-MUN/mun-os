@@ -76,7 +76,9 @@ colores son opcionales; sin portada, la herramienta dibuja una.
 
 `--variant game` es un juego para el perfil de framebuffer, como MUN Collect;
 `game-gl` es para juegos hechos con SDL2, OpenGL y OpenAL, con `--content`
-para sus datos ([traer un juego a MUN™](port-a-game.md)). La tarjeta se
+para sus datos; `game-wayland`, en beta, es lo mismo para juegos que dibujan
+con Vulkan en una ventana de Wayland
+([traer un juego a MUN™](port-a-game.md)). La tarjeta se
 escribe en `.local/gamecards/mycollect.img` (del tamaño de su contenido, con
 sitio libre para sus partidas; `--size` fija otro tamaño), con
 unos pocos archivos de ejemplo de la herramienta junto al juego en

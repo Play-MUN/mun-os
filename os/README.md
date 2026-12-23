@@ -21,7 +21,8 @@ it builds). A published preview comes with the source of its Debian packages
 | `inputs.json` | Every pinned input: the MUN OS version, the dated Debian snapshot and its archives, the builder's base image (URL, SHA-512) and tools, and each input's distribution conditions |
 | `mkosi/mkosi.conf` | The composition every MUN OS image shares: Debian trixie arm64, the console's runtime packages, the build overlay's compilers, output format and manifest |
 | `mkosi/mkosi.profiles/qemu-dev/` | What makes the image a QEMU development image: Debian's arm64 kernel, systemd-boot with a unified kernel image, the quiet kernel command line, hostname `mun-qemu`, the development identity and the development access path (below) |
-| `mkosi/mkosi.profiles/q6a-dev/` | What makes the image a MUN Dev image for the Radxa Dragon Q6A: its kernel, its radio's driver and its own development identity (*Profiles*) |
+| `mkosi/mkosi.profiles/q6a-dev/` | What makes the image a MUN Dev image for the Radxa Dragon Q6A: its kernel, its radio's driver, its GPU's Vulkan driver and its own development identity (*Profiles*) |
+| `mkosi/pinned-sources.json` | The upstream archives every image compiles ([below](#pinned-sources)) |
 | `mkosi/mkosi.images/initrd/` | The initrd: mkosi's own `mkosi-initrd` configuration, declared as a subimage so its packages are recorded too |
 | `mkosi/mkosi.build.chroot` | Compiles and stages the components into the image with their `services/*/deploy/build.sh` and `stage.sh`, and builds the example games against the image's libraries (beside the image, never in it) |
 | `mkosi/mkosi.postinst.chroot` | Writes `/usr/lib/mun/release` and checks that the staged components can run on the image's packages |
@@ -29,7 +30,7 @@ it builds). A published preview comes with the source of its Debian packages
 | `mkosi/mkosi.repart/` | Partitions: a 512 MiB EFI system partition and a 6 GiB ext4 root |
 | `builder/provision.sh` | Prepares a fresh builder: APT pointed only at the snapshot, the builder brought to it, the image tools installed from it |
 | `builder/build.sh` | Fetches and verifies external sources and the profile's pinned packages, runs mkosi on a copy of `mkosi/`, writes the disk in the profile's format (qcow2, or raw compressed with xz) and writes `BUILD-INFO.json` and `SHA256SUMS` |
-| `builder/build_info.py`, `builder/inputs.py`, `builder/profiles.py` | BUILD-INFO generation, `inputs.json` access, and a profile's image format and pinned packages ([profiles](#profiles)), Python standard library only |
+| `builder/build_info.py`, `builder/inputs.py`, `builder/profiles.py`, `builder/source_archives.py` | BUILD-INFO generation, `inputs.json` access, a profile's image format and pinned packages ([profiles](#profiles)), and the pinned upstream archives, Python standard library only |
 
 ## How a build runs
 
@@ -47,7 +48,8 @@ it builds). A published preview comes with the source of its Debian packages
    list becomes part of BUILD-INFO.
 4. `build.sh` fetches the sources of each game recipe the host copied in
    (`--recipe`, [below](#game-recipes)) at their pinned commits and applies
-   their checked patches, and downloads and verifies the profile's pinned
+   their checked patches, and downloads and verifies the upstream archives the
+   image compiles ([pinned sources](#pinned-sources)) and the profile's pinned
    packages, if it has any ([profiles](#pinned-packages)), then runs mkosi
    25.3. APT inside mkosi resolves every other package from the same
    snapshot, with signatures checked against Debian's archive keyring.
@@ -156,6 +158,43 @@ packages only and refuses it, as the pinned packages' sources are the
 repositories they name. A profile without `pinned-packages.json` fetches
 nothing, and mkosi gets no package directory.
 
+### Pinned sources
+
+What the console needs and Debian does not have as the console needs it is
+compiled from its author's release, in the build step. Two declarations name
+the archives, and an image takes both: `mkosi/pinned-sources.json`, for every
+image (Weston, [the games' compositor](../services/mun-compositor/README.md)),
+and the profile's own, beside its `mkosi.conf` (in `q6a-dev`, Mesa, for the
+Vulkan driver of the board's GPU).
+
+```json
+{
+  "format": "mun-pinned-sources/1",
+  "sources": [
+    {
+      "name": "example",
+      "version": "1.0",
+      "url": "https://<host>/<path>/example-1.0.tar.xz",
+      "sha256": "<SHA-256 of the file>",
+      "license": "MIT"
+    }
+  ]
+}
+```
+
+They are untrusted input, held to the rules of the pinned packages: checked by
+the host before a builder starts, https alone, each file kept only if it
+matches its SHA-256. The build step, which has no network, reads them under
+`/work/src/sources` as `<name>.tar.xz`. `BUILD-INFO.json` records them
+(`pinned_sources`), and `./mun dev sources` puts them beside the Debian
+sources, in `archives/`.
+
+The Vulkan driver is each profile's. `q6a-dev` compiles Turnip alone out of
+Mesa (`mkosi.profiles/q6a-dev/mkosi.build.chroot`) and fails if the image has
+any other, so that a game finds the GPU or nothing; its OpenGL stays Debian's
+Mesa. `qemu-dev` installs Debian's `mesa-vulkan-drivers`, which draws on the
+processor, and has the compositor do the same.
+
 ## The start-up's sound
 
 MUN's start-up, the short intro the shell plays as the console turns on,
@@ -221,7 +260,9 @@ need none); the build overlay's toolchain; the builder's image, tools,
 package count and list hash; SHA-256 of `inputs.json` and of every file of
 the mkosi configuration; each pinned package (`pinned_packages`: URL,
 SHA-256, size, name, version, architecture, licence, source and whether the
-image installed it; empty for a profile without any); every image package
+image installed it; empty for a profile without any); each upstream archive the
+image compiled (`pinned_sources`: name, version, URL, SHA-256, size, licence);
+every image package
 and every initrd package with its exact version; the
 initrd's hash; each game with size and SHA-256 (a recipe's game also with
 its recipe: sources, commits, patches, licence and digest); the start-up's

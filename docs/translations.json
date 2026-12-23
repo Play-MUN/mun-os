@@ -48,22 +48,22 @@
       "translation": "docs/es/glossary.md",
       "source": "docs/glossary.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "d8c65375a98c7a990fe56b87f7e9f1035bd0b30bc3c9363068b366f786c96dee"
+      "reviewed": "2026-12-22",
+      "source_sha256": "2a1625121c7d07de56d307969fee1c111e0e4c5d5ca463ead19b281f8160dbe0"
     },
     {
       "translation": "docs/es/guides/create-game-card.md",
       "source": "docs/guides/create-game-card.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "08c5252ada855d5593f36169b84fb01937a3b183c8ef52bcb42ed5ebaf1e67ae"
+      "reviewed": "2026-12-22",
+      "source_sha256": "8d713016d27d37c66e931cbc94d97fa715cd7b6c3130369100474eea88a26c56"
     },
     {
       "translation": "docs/es/guides/port-a-game.md",
       "source": "docs/guides/port-a-game.md",
       "language": "es",
-      "reviewed": "2026-12-20",
-      "source_sha256": "76e3dc48948f7317d84666e417e05e0cb02c3bb45e89a89a8e2cddcebd2a377a"
+      "reviewed": "2026-12-22",
+      "source_sha256": "71fde6414aa594fcb2dde0585ad613682890f54c9ea9329e5cd837649b724c5e"
     },
     {
       "translation": "docs/es/guides/see-shape-in-action.md",
@@ -104,8 +104,8 @@
       "translation": "docs/es/contributor-map.md",
       "source": "docs/contributor-map.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "e30afacf9603ebb91439a158380bc8c26d5f2821d26612c0c4c2784093529212"
+      "reviewed": "2026-12-22",
+      "source_sha256": "0ae0bc0a038d2bb909db9781553fe8f5e83931ceeb44484647400aa5d05b0033"
     },
     {
       "translation": "examples/shape/reef-studio/README.es.md",

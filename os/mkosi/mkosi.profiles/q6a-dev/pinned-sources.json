@@ -1,0 +1,13 @@
+{
+  "format": "mun-pinned-sources/1",
+  "_comment": "Mesa, for Turnip alone: the Vulkan driver of the board's Adreno 643. It is the version the board has been tried with, newer than Debian 13's (25.0.7), which stays the image's OpenGL. Built by mkosi.build.chroot beside this file.",
+  "sources": [
+    {
+      "name": "mesa",
+      "version": "26.1.6",
+      "url": "https://archive.mesa3d.org/mesa-26.1.6.tar.xz",
+      "sha256": "5296b88a0f1e012e2cb9ada150a2bbadf728ca81e5a4fb2ab43c83a4d2158606",
+      "license": "MIT and others (docs/license.rst in the archive)"
+    }
+  ]
+}

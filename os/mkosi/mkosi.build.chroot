@@ -12,6 +12,11 @@ rm -rf "$ART"
 mkdir -p "$ART/games"
 
 echo "== components"
+# The compositor and its tests take seconds, the shell's behaviour most of the
+# build: what can fail soon goes first.
+sh "$MUN/services/mun-compositor/deploy/build.sh" "$MUN/services/mun-compositor" "$SRCDIR/sources/weston.tar.xz" \
+    "$BUILDDIR/mun-compositor"
+sh "$MUN/services/mun-compositor/deploy/stage.sh" "$MUN/services/mun-compositor" "$BUILDDIR/mun-compositor" "$DESTDIR"
 sh "$MUN/services/mun-shell/deploy/build.sh" "$MUN/services/mun-shell" "$BUILDDIR/mun-shell" "$MUN_BUILD_ID"
 # The console's executable carries the hardening its build asks for (stack
 # protector, fortified calls, BTI and PAC, full RELRO), or the build fails.

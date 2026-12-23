@@ -52,6 +52,7 @@ class RunningLauncher:
         self.silence = "fails"                  # or "hangs", or "says nothing" as if it had answered
         self.game = GAME_UNIT
         self.stopping = GAME_OVER               # what is said of a game from when it is asked to stop
+        self.serving = threading.Event()        # its first tick: what comes before the loop is done
         self.thread = threading.Thread(target=self._main, daemon=True)
         case.addCleanup(shutil.rmtree, self.folder, True)
 
@@ -99,8 +100,11 @@ class RunningLauncher:
             runner.root, runner.uid, runner.gid = root, os.getuid(), os.getgid()
 
         def manager(*args, **kwargs):
-            self.managers.append(real_manager(*args, **kwargs))
-            return self.managers[-1]
+            made = real_manager(*args, **kwargs)
+            tick = made.tick
+            made.tick = lambda: (self.serving.set(), tick())
+            self.managers.append(made)
+            return made
 
         real_manager, patch = launchd.SessionManager, unittest.mock.patch.object
         with patch(launchd, "LAUNCH_ROOT", self.root), patch(launchd, "RESULT_FILE", self.root / "last-result.json"), \
@@ -119,8 +123,8 @@ class RunningLauncher:
 
     def __enter__(self) -> "RunningLauncher":
         self.thread.start()
-        self.wait(lambda: signal.SIGTERM in self.handlers and self.managers and self.managers[0].gate_open,
-                  "the launcher never reached its event loop")
+        # Not before: the games an earlier launcher left are taken up, or ended, on the way there.
+        self.wait(self.serving.is_set, "the launcher never reached its event loop")
         return self
 
     def __exit__(self, *_) -> None:

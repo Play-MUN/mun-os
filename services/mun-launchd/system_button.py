@@ -20,6 +20,12 @@ moves while a game has the console. A device that cannot take the mask
 is not watched: reading everything it sends, at the launcher's pace, would
 lose events and say a button is held that was let go.
 
+An event device keeps nothing for a reader that is not there yet. watch() has
+therefore opened every device that is present when it returns, and the launcher
+calls it before it answers that a launch is accepted: a press made from then on
+is read, however long the launcher takes to look. What was already down is not
+a press of this game's: a hold counts only from a press this reader saw.
+
 Thread contract: one thread, the launcher's loop. Nothing here raises for a
 device that goes away or cannot be opened; it is dropped and looked for
 again at the next `held()`.
@@ -125,7 +131,9 @@ class SystemButton:
         self.last_press: Optional[float] = None
 
     def watch(self) -> None:
+        """Listen from now on: the devices there are, are open on return."""
         self.watching = True
+        self._look()
 
     def unwatch(self) -> None:
         self.watching = False
@@ -212,8 +220,8 @@ class SystemButton:
                         if since is not None and key not in self.told and at - since >= self.hold:
                             self.past.append(since + self.hold)
                         self.told.discard(key)
-                    elif key not in self.down:  # 1 down; 2 repeats a key already down
-                        self.down[key] = at
+                    elif value == 1:             # 2 repeats a key that is down: no press of its own
+                        self.down.setdefault(key, at)
 
     def _release(self, name: str) -> None:
         for key in [k for k in self.down if k[0] == name]:

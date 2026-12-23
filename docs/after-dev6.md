@@ -11,6 +11,7 @@ published image has them yet. An image built from this source does
 | On a Mac, the virtual console's intro often plays without its sound | It keeps its sound ([MUN Shell](../services/mun-shell/README.md)) |
 | A game that hangs in a virtual console cannot be left from the keyboard | Home, held for two seconds, leaves it ([the system button](runtime.md#on-a-virtual-console)) |
 | A game closed with the system button is not Home's last game | It is, and a cancelled launch does not take its place ([runtime](runtime.md#the-system-button)) |
+| The system button can go unheard when it is pressed right after Play | It is heard from the moment the launch is accepted ([the system button](runtime.md#the-system-button)) |
 | How a game the launcher ended went down is not recorded | The launch record has the stage `stopped`; it also says what held a game of the library (`storage`) ([launch record](runtime.md#launch-record)) |
 | Home says a game is not available when its storage is out | It asks for that storage |
 | With the console on, Home goes on asking for the last game's card after it is put in | It offers the game |

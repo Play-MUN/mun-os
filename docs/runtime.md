@@ -414,6 +414,11 @@ second. On a virtual console it is the Home key of the computer's keyboard
 1.5 s after the press. The hold is measured on the keys' own times, not on when
 they are read. A press shorter than that is the game's.
 
+It listens before it answers that the launch is accepted: a press made from
+then on counts, however busy the launcher is with the launch. A key that was
+already down is not a press of this launch: it has to be let go first. A
+controller that appears later is read from when it is found, at the next look.
+
 - While the game is being prepared or started, or its
   [first picture](#first-picture) is still waited for, the hold cancels the
   launch (`cancelled`). A launch cancelled before its copy ends never stops

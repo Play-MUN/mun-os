@@ -241,9 +241,10 @@ shell, with a small module of MUN OS's own).
   changes hands: the shell stays down, the clocks stay as the game had them
   and the session goes on. Each question has a limit, 5 s at most, and is
   asked again; no limit that runs out lets the shell in. A launcher that finds
-  a game it cannot take up, because the session's record is missing or cannot
-  be read, asks for its end and waits for it by the same rule, before the
-  compositor's and the shell's return. The journal says what is waited for. When systemd answers again the shell comes back, once, and
+  a game it cannot take up, because the session's record is missing, cannot be
+  read or does not say which game it is of, asks for its end and waits for it by
+  the same rule, before the compositor's and the shell's return. The journal says
+  what is waited for. When systemd answers again the shell comes back, once, and
   the next game can start.
 
 ## Display
@@ -470,7 +471,10 @@ controller that appears later is read from when it is found, at the next look.
 
 A game that has not ended 3 s after SIGTERM is killed. The player is told
 the same, that they closed the game; that it had to be killed is in the
-[launch record](#launch-record) (`stopped`).
+[launch record](#launch-record) (`stopped`). When systemd refuses the request to
+stop the game, or does not answer it, the request is made again every 5 s, unless
+the unit is stopping already. The shell comes back only when systemd says that
+the game is over.
 
 On Home, a game the player closed counts as one that ended by itself: it is
 the last game. A cancelled launch is not, and the last game stays as it was.

@@ -204,6 +204,12 @@ game's own read-only mount.
   also for a game adopted after a launcher restart (the grace starts at
   adoption). The service never assumes a card is still present without cardd
   saying so.
+- `systemctl stop --no-block` only asks for the end, here and with the system
+  button. Until systemd says that the unit is inactive or failed, with no job
+  waiting, the session keeps its directory, the clocks and the display, in the
+  state `stopping`. A request that systemd refused or did not answer is made
+  again every five seconds, unless the unit is stopping or has a job already.
+  The session is closed once, for the reason it was stopped.
 - Continuity on reconnection is proven by cardd's insertion token stored in
   the session, never by the slot (which restarts at `c1`). If the token
   differs because cardd itself restarted, the same serial, card id and content
@@ -290,10 +296,11 @@ game's own read-only mount.
   reported as an `interrupted` result, so a player who pressed Play just
   before the launcher died is told instead of silently getting the shell back;
   if nothing is running the shell is started.
-- A game that is still there and cannot be adopted, its record missing or
-  unreadable, is ended (`lost_games.py`). `systemctl stop --no-block` only asks
-  for it, so nothing is given back on the request: until systemd says that the
-  unit is inactive or failed, with no job waiting, its directory, the clocks,
+- A game that is still there and cannot be adopted, its record missing,
+  unreadable or with neither the `serial` nor the `card_id` of a game, is ended
+  (`lost_games.py`). `systemctl stop --no-block` only asks for it, so nothing
+  is given back on the request: until systemd says that the unit is inactive or
+  failed, with no job waiting, its directory, the clocks,
   its compositor and its place in the launch record stay as they were, the
   launcher's state is `stopping` and a `launch`, a `select` or a `release` is
   refused. The launcher serves its clients meanwhile and looks at every tick; a

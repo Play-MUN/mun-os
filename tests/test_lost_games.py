@@ -1,5 +1,5 @@
 """A launcher that starts while a game runs that it cannot take up: its record
-is missing or cut short. Asking systemd to stop it is not its end. Until systemd
+is missing, cut short, or does not say which game it is of. Asking systemd to stop it is not its end. Until systemd
 says that it is over nothing of it is given back, and nothing else starts; then
 it is closed, once, and the dashboard comes back.
 
@@ -119,7 +119,10 @@ class Front:
         return lambda *arguments, **named: None
 
 
-RECORDS = (("missing", None), ("cut short", json.dumps(WHOLE)[:40]), ("empty", ""))
+RECORDS = (("missing", None), ("cut short", json.dumps(WHOLE)[:40]), ("empty", ""),
+           # Whole, and not the record of any game.
+           ("null", "null"), ("a list", "[]"), ("nothing in it", "{}"),
+           ("no game named", json.dumps({**WHOLE, "serial": "", "card_id": None})))
 
 
 def for_each_record(test):
@@ -150,6 +153,7 @@ class LostGame(unittest.TestCase):
     def left(self, record, sid=SID):
         """What the launcher before leaves of its running game: `record` is
         the text of session.json, None when there is none."""
+        self.record = record
         LaunchRecord(self.record_file, boot="boot-1").stage(sid, "accepted", title="MUN Collect")
         (self.root / sid / "work").mkdir(parents=True)
         (self.root / sid / "work" / "slot.sav").write_bytes(b"kept until the end")
@@ -316,6 +320,32 @@ class LostGame(unittest.TestCase):
         self.ticks(h, LONG)
         self.assertEqual((self.adopted, h.m.state, h.m.session["id"], systemd.asked), (True, "running", SID, []))
         self.assertIn(SID, h.m.record.unfinished())
+
+    def test_a_record_that_names_its_game_in_one_way_is_enough(self):
+        # An earlier launcher's may have no serial.
+        for other in ("serial", "card_id"):
+            with self.subTest(without=other):
+                self.setUp()
+                self.left(json.dumps({key: value for key, value in WHOLE.items() if key != other}))
+                systemd = Systemd(**{GAME: "active"})
+                h = self.starts(systemd)
+                self.ticks(h, LONG)
+                self.assertEqual((self.adopted, h.m.state, h.m.session["id"], systemd.asked), (True, "running", SID, []))
+
+    @for_each_record
+    def test_one_that_ended_before_the_launcher_looked_is_closed_at_once(self, systemd):
+        # Its unit, kept for its result, then nothing but its directory.
+        for left in ({"ActiveState": "failed", "Job": "0", "Result": "signal"}, None):
+            if left is None:
+                self.setUp()
+                self.left(self.record)
+                systemd = Systemd()
+            else:
+                systemd.units[GAME] = left
+            h = self.starts(systemd)
+            self.assertFalse(self.adopted)
+            self.assertNotIn(STOP_GAME, systemd.asked)
+            self.closed_once(h, systemd)
 
     @for_each_record
     def test_what_was_confirmed_of_its_saves_stays(self, systemd):

@@ -40,7 +40,7 @@ from directory_saves import CARD_NOT_HELD, DIRECTORY_SAVE_SCHEMA, DirectorySync,
 from display_hold import DisplayHold
 from first_image import FirstImage
 from launch_record import LaunchRecord
-from lost_games import LostGames
+from lost_games import STOP_RETRY, LostGames
 import game_cache
 import game_end
 import preflight
@@ -260,6 +260,9 @@ class SessionManager:
         # another insertion is its edition (_continuity).
         self.edition_unproven = False
         self.deadline: Optional[float] = None
+        # While the game is being stopped: when to ask for its end again
+        # (_tick_stopping). Set with each request.
+        self.stop_again_at = float("inf")
         # Directory saves (docs/saves.md): the session's save directory, and the
         # result held back until its last capture has been answered.
         self.sync: Optional[DirectorySync] = None
@@ -753,10 +756,16 @@ class SessionManager:
                       f"first picture {late - self.image.since:.3f} s after its start" if late is not None and self.image else "")
 
     def _tick_stopping(self, sid: str, now: float) -> None:
+        """Until systemd says that the game is over its session keeps all it has,
+        however long that takes. The request to stop it may have been refused,
+        or lost: it is made again while the game is there and nothing is under
+        way for it."""
         status = self.runner.unit_status(sid)
-        if status["finished"] or not status["active"]:
+        if status["over"]:
             self._stopped(status)
             self._after_stop()
+        elif not status["changing"] and now >= self.stop_again_at:
+            self._request_stop(sid)
 
     def _tick_saving(self, sid: str, now: float) -> None:
         if not self.deadline or now <= self.deadline:
@@ -1158,7 +1167,11 @@ class SessionManager:
         """Ask the game's unit to stop; tick() completes the session once it is gone."""
         if self.session is not None:
             self._set_state("stopping")
-            self.runner.stop_unit(self.session["id"])
+            self._request_stop(self.session["id"])
+
+    def _request_stop(self, sid: str) -> None:
+        self.runner.stop_unit(sid)
+        self.stop_again_at = self.clock() + STOP_RETRY
 
     def _record(self, reason: str, message: str, code: Optional[int] = None, signal: Optional[int] = None, detail: str = "") -> None:
         if self.session is None:
@@ -1531,6 +1544,7 @@ def parse_unit_status(show: str) -> dict:
     made the launcher clean the session up under a unit about to start."""
     props = dict(line.split("=", 1) for line in show.splitlines() if "=" in line)
     active_state = props.get("ActiveState", "inactive")
+    job = props.get("Job", "") not in ("", "0")
     active = active_state in ("active", "activating", "deactivating") or props.get("SubState") == "running"
     never_ran = props.get("ExecMainStartTimestampMonotonic", "0") in ("", "0") and props.get("Result", "success") == "success"
     finished = props.get("LoadState") == "not-found" or (active_state in ("inactive", "failed") and not never_ran)
@@ -1553,7 +1567,10 @@ def parse_unit_status(show: str) -> dict:
             "active": active and not finished, "finished": finished, "result": props.get("Result"),
             # Nothing of it is left, nor asked for: a unit that is stopping is
             # still there, and an inactive one with a job is about to be.
-            "over": active_state in ("inactive", "failed") and props.get("Job", "") in ("", "0"),
+            "over": active_state in ("inactive", "failed") and not job,
+            # It is stopping, or systemd has something to do with it: a
+            # request to stop it now would be one more of the same.
+            "changing": active_state == "deactivating" or job,
             "exit_code": None if signal_number else code, "signal": signal_number, "started": started,
             "raw": props}
 
@@ -2008,6 +2025,17 @@ class Server:
 
 # ---------------------------------------------------------------- main loop
 
+def read_session(path: Path) -> dict:
+    """The session that a launcher, this one or an earlier one, wrote in `path`
+    (session.json). Raises OSError or ValueError when it cannot be read or does
+    not say which game it is of; an earlier launcher's may say so by its
+    `card_id` alone."""
+    session = json.loads(path.read_text())
+    if not isinstance(session, dict) or not any(isinstance(session.get(key), str) and session[key] for key in ("serial", "card_id")):
+        raise ValueError(f"{path.name} does not say which game it is of")
+    return session
+
+
 def record_interrupted(results: "ResultStore", sid: str, dest: Path, status: Optional[dict] = None,
                        platform: Optional[dict] = None) -> None:
     """Store the result of a session that ended while no launcher supervised it.
@@ -2019,7 +2047,7 @@ def record_interrupted(results: "ResultStore", sid: str, dest: Path, status: Opt
     card, which still holds its last written envelope."""
     session: dict = {}
     try:
-        session = json.loads((dest / "session.json").read_text())
+        session = read_session(dest / "session.json")
     except (OSError, ValueError):
         pass
     detail = ""
@@ -2088,7 +2116,7 @@ def reconcile_sessions(runner: "Runner", manager: SessionManager, root: Path,
         status = runner.unit_status(sid)
         if status["active"] and adopted is None and session_file.exists():
             try:
-                manager.adopt(sid, json.loads(session_file.read_text()))
+                manager.adopt(sid, read_session(session_file))
                 adopted = sid
                 continue
             except Exception:  # noqa: BLE001 - whatever keeps it from being supervised, it is ended

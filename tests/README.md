@@ -18,7 +18,7 @@ the four together are `make test`:
 | Target | Modules | Checks | About |
 | --- | --- | --- | --- |
 | `make check-card` | 14 | the card tool: manifests, images, editions, MUN Shape packages | 105 s |
-| `make check-services` | 44 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
+| `make check-services` | 45 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
 | `make check-shell` | 4, and the shell's host tests in C++ and JavaScript | what the shell's checks rest on, its display rules and its interface logic | 3 s, its C++ tests once built |
 | `make check-host` | 25, and the documentation check | the image composition, `./mun dev`, the laboratory tool, staging, this repository's own rules | 55 s |
 
@@ -50,6 +50,7 @@ by every image build.
 | `test_session_compositor.py` | A session's compositor as the launcher sees it: its two reports, read bounded and checked, its opening, its loss, its certain end |
 | `test_wayland_sessions.py` | Whole sessions of `linux-arm64-wayland-v0` with a compositor, a game and a shell that stand in for the real ones: the order of the steps, cancelling at each, what ends first, the return to the shell |
 | `test_game_end.py` | Why a session ended, from what systemd and the kernel say, and what is kept of a GPU's fault |
+| `test_game_stop.py` | A game that has to stop: the request that systemd refuses or does not answer, made again until the game is over, and the one close of its session |
 | `test_source_archives.py` | The upstream archives an image compiles: their declarations, their download, their record |
 | `test_preflight.py` | What refuses a launch before the dashboard stops: no display plugged in, a thermal zone at its limit; the limits read from the kernel's trip points |
 | `test_deploy.py` | The services' staging scripts, run into temporary roots |

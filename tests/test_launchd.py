@@ -46,7 +46,8 @@ class FakeRunner:
         if self.fail_start:
             raise RuntimeError("systemd-run failed: no such user")
         self.started.append(sid)
-        self.status[sid] = {"active": True, "finished": False, "over": False, "result": None, "exit_code": None, "signal": None}
+        self.status[sid] = {"active": True, "finished": False, "over": False, "changing": False,
+                            "result": None, "exit_code": None, "signal": None}
 
     def unit_status(self, sid):
         return self.status.get(sid, {"active": False, "finished": True, "over": True, "result": "success", "exit_code": 0, "signal": None})

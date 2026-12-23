@@ -369,8 +369,7 @@ class InTheLauncher(unittest.TestCase):
         h.advance(0.5)
         self.assertEqual((h.m.state, h.result()["reason"]), ("stopping", "closed_by_player"))
         self.assertEqual(h.runner.stopped, h.runner.started)
-        h.runner.status[h.runner.started[0]] = {"active": False, "finished": True, "result": "success",
-                                                "exit_code": None, "signal": 15}
+        h.runner.finish(h.runner.started[0], code=None, signal=15)
         h.advance(0.5)
         self.assertEqual((h.m.state, h.result()["reason"]), ("idle", "closed_by_player"),
                          "the signal that stopped it is not told as a crash")

@@ -1,6 +1,7 @@
 """A game's cache on the console (services/mun-launchd/game_cache.py, docs/runtime.md: Cache)."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -263,8 +264,8 @@ class Volume(unittest.TestCase):
 
     def ensure(self, **kw):
         with patch.object(game_cache.os, "statvfs", lambda path: self.fs):
-            return game_cache.ensure_volume(self.image, self.mount, total=4 * self.MIB, minimum=self.MIB,
-                                            run=self.run_tool, log=self.logged.append, **kw)
+            return game_cache.ensure_volume(self.image, self.mount, run=self.run_tool, log=self.logged.append,
+                                            **{"total": 4 * self.MIB, "minimum": self.MIB, **kw})
 
     def test_its_size_is_two_gib_or_a_quarter_of_the_file_system(self):
         gib = 1024 * self.MIB
@@ -314,6 +315,77 @@ class Volume(unittest.TestCase):
         self.fs = FakeFs(6144 * self.MIB, 4 * self.MIB + 1024 * self.MIB)
         self.assertTrue(self.ensure())
 
+    HOLED = 32 * MIB        # a shorter file has no holes on the Mac's file system
+
+    def holed(self):
+        """The image as a trim leaves it: of its size, sound, and only its first MiB with blocks."""
+        with open(self.image, "wb") as image:
+            image.truncate(self.HOLED)
+            image.write(b"kept" * (self.MIB // 4))
+        self.assertLess(self.image.stat().st_blocks * 512, self.HOLED, "the holes this test is about")
+        return self.image.stat()
+
+    def test_an_image_with_holes_gets_its_blocks_back_and_keeps_what_it_holds(self):
+        before = self.holed()
+        lacking = self.HOLED - before.st_blocks * 512
+        self.fs = FakeFs(6144 * self.MIB, 1024 * self.MIB + lacking)        # just enough: the reserve stays whole
+        self.assertTrue(self.ensure(total=self.HOLED))
+        self.assertGreaterEqual(self.image.stat().st_blocks * 512, self.HOLED)
+        self.assertEqual((self.calls, self.image.stat().st_ino), (["e2fsck"], before.st_ino), "the same file")
+        self.assertEqual(self.image.read_bytes(), b"kept" * (self.MIB // 4) + bytes(self.HOLED - self.MIB))
+        self.assertIn("allocated again", self.logged[-1])
+
+    def test_an_image_with_holes_goes_when_its_blocks_would_eat_the_reserve(self):
+        lacking = self.HOLED - self.holed().st_blocks * 512
+        self.fs = FakeFs(6144 * self.MIB, 1024 * self.MIB + lacking - 4096)     # one block short
+        self.assertFalse(self.ensure(total=self.HOLED))
+        self.assertFalse(self.image.exists())
+        self.assertIn("games run without caches", self.logged[-1])
+
+    def test_a_whole_image_is_kept_however_little_is_free(self):
+        self.ensure()
+        inode, self.fs = self.image.stat().st_ino, FakeFs(6144 * self.MIB, 0)
+        self.assertTrue(self.ensure())
+        self.assertEqual(self.image.stat().st_ino, inode)
+        self.fsck = 4                           # but a damaged one is not made again there
+        self.assertFalse(self.ensure())
+        self.assertFalse(self.image.exists())
+
+    def test_one_left_half_made_by_a_power_cut_goes_before_the_space_is_counted(self):
+        part = self.image.with_name("cache.img.part")
+        part.write_bytes(bytes(self.MIB))
+        counted = []
+
+        def statvfs(path):
+            counted.append(part.exists())
+            return FakeFs(6144 * self.MIB, 0)
+
+        with patch.object(game_cache.os, "statvfs", statvfs):
+            self.assertFalse(game_cache.ensure_volume(self.image, self.mount, total=4 * self.MIB, minimum=self.MIB,
+                                                      run=self.run_tool, log=self.logged.append))
+        self.assertEqual((counted, part.exists()), ([False], False))
+
+    def test_none_is_left_on_a_file_system_too_small_for_one(self):
+        self.ensure()
+        self.fs = FakeFs(2 * self.MIB, 2 * self.MIB)
+        self.assertFalse(self.ensure())
+        self.assertFalse(self.image.exists())
+
+    @unittest.skipUnless(hasattr(os, "posix_fallocate") and shutil.which("mkfs.ext4") and shutil.which("e2fsck"),
+                         "needs Linux with e2fsprogs")
+    def test_the_real_tools_leave_every_block_allocated(self):
+        # A stand-in for mkfs.ext4 cannot show this: the real one discards by default what was just allocated.
+        self.fs = FakeFs(256 * self.MIB, 4096 * self.MIB)
+
+        def ensure():
+            with patch.object(game_cache.os, "statvfs", lambda path: self.fs):
+                return game_cache.ensure_volume(self.image, self.mount, log=self.logged.append)
+
+        for _ in ("made", "checked at the next boot"):
+            self.assertTrue(ensure(), self.logged)
+            self.assertEqual(self.image.stat().st_size, 64 * self.MIB)
+            self.assertGreaterEqual(self.image.stat().st_blocks * 512, 64 * self.MIB)
+
     def test_a_failed_mkfs_leaves_no_image(self):
         self.run_tool = lambda cmd: subprocess.CompletedProcess(cmd, 1, "", "no space")
         self.assertFalse(self.ensure())
@@ -323,6 +395,45 @@ class Volume(unittest.TestCase):
         self.assertTrue(game_cache.ensure_volume(self.image, Path("/"), run=self.run_tool))
         self.assertEqual(self.calls, [])
         self.assertFalse(self.image.exists())
+
+
+class Hold(unittest.TestCase):
+    """The mounted volume's device takes no discard (hold_volume), told by the file behind it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.mount, self.logged = Path(self.tmp.name), []
+        number = os.stat(self.mount).st_dev
+        self.device = self.mount / "dev-block" / f"{os.major(number)}:{os.minor(number)}"
+        for name in ("loop", "queue"):
+            (self.device / name).mkdir(parents=True)
+        self.behind, self.discard = self.device / "loop" / "backing_file", self.device / "queue" / "discard_max_bytes"
+        self.behind.write_text("/var/lib/mun/cache.img\n")
+        self.discard.write_text("4294966784\n")
+
+    def hold(self):
+        return game_cache.hold_volume(mount=self.mount, devices=self.device.parent, log=self.logged.append)
+
+    def test_the_device_of_the_mounted_image_takes_no_discard(self):
+        self.assertTrue(self.hold())
+        self.assertEqual((self.discard.read_text(), self.logged), ("0", []))
+
+    def test_a_device_with_another_file_behind_is_left_alone(self):
+        self.behind.write_text("/var/lib/mun/other.img\n")
+        self.assertFalse(self.hold())
+        self.assertEqual(self.discard.read_text(), "4294966784\n")
+
+    def test_what_is_not_a_loop_device_is_left_alone(self):
+        self.behind.unlink()
+        self.assertFalse(self.hold())
+        self.assertEqual(self.discard.read_text(), "4294966784\n")
+
+    def test_a_setting_that_does_not_take_is_a_failure(self):
+        self.discard.unlink()
+        self.discard.symlink_to(os.devnull)
+        self.assertFalse(self.hold())
+        self.assertIn("did not take 0", self.logged[-1])
 
 
 if __name__ == "__main__":

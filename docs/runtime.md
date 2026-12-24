@@ -164,14 +164,20 @@ there by itself). Games of the other profiles have none.
 - **Only its own.** The caches live under `/var/lib/mun/cache`, which only
   root can open; a session sees its game's directory and no other.
 - **On a volume of their own.** That directory is a file system of fixed
-  size, `/var/lib/mun/cache.img`, with every block allocated when it is
-  made: 2 GiB, or a quarter of the file system it is made on when that is
-  less (1.5 GiB on the console's 6 GiB root), and only when 1 GiB stays free
-  beside it. What a game writes into its cache while it runs can fill that
-  volume, never the console's storage: there a write fails (`ENOSPC`), the
-  engine or driver goes on without caching, and the system, the library and
-  the saves keep their room. An image found damaged or of another size at
-  boot is made again, empty.
+  size, `/var/lib/mun/cache.img`, with every block allocated: 2 GiB, or a
+  quarter of the file system it is made on when that is less (1.5 GiB on the
+  console's 6 GiB root), and only when 1 GiB stays free beside it. What a
+  game writes into its cache while it runs can fill that volume, never the
+  console's storage: there a write fails (`ENOSPC`), the engine or driver
+  goes on without caching, and the system, the library and the saves keep
+  their room. An image found damaged or of another size at boot is made
+  again, empty.
+- **Its blocks stay its own.** While it is mounted its device takes no
+  discard, so the periodic trim of the console's file systems leaves it as
+  it is. An image that lacks blocks at boot, as one from an earlier build
+  can, gets them back and keeps what it holds, if 1 GiB still stays free
+  then; if not, it is removed and games run without caches until there is
+  room.
 - **Regenerable, never a save.** Nothing in it is backed up, copied with a
   game or kept by a reset. A game must start, more slowly, with it empty.
 - **Bounded at each launch.** A game's cache past 512 MiB is emptied at its

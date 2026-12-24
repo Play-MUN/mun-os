@@ -6,6 +6,8 @@
 Description=MUN games' cache volume
 Requires=mun-cache-volume.service
 After=mun-cache-volume.service
+# At every mount: its device takes no discard, so no trim gives its blocks back.
+Wants=mun-cache-hold.service
 ConditionPathExists=/var/lib/mun/cache.img
 
 [Mount]

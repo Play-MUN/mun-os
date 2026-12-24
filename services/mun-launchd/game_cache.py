@@ -12,14 +12,22 @@ edition gets one directory that outlives its sessions:
                                       session sees, bound at <session>/cache
 
 The caches live on a file system of their own, an ext4 image of fixed size
-whose blocks are all allocated when it is made (`ensure_volume`, run before
-the launcher by mun-cache-volume.service; var-lib-mun-cache.mount mounts it). A
+whose blocks are all allocated (`ensure_volume`, run before the launcher by
+mun-cache-volume.service; var-lib-mun-cache.mount mounts it). A
 game writes into its cache while it runs, and only the kernel can bound that
 growth: when the volume is full, a write into a cache fails (engines and
 drivers then go on without caching) and the console's own storage, with
 the system, the library and the saves on it, is untouched. A cache is
 granted only when that volume is mounted (`volume_ready`); without it the
 game starts without one.
+
+Its blocks stay allocated only while nothing gives them back. A discard on the
+loop device punches a hole in the image, and the volume would then take those
+blocks a second time, from the space for saves. Three things keep them:
+mkfs.ext4 is told not to discard what was just allocated; at each mount the
+device is told to take no discard (`hold_volume`, mun-cache-hold.service), so
+that the periodic trim of the console's file systems (fstrim.service) passes it
+by; and at each boot an image with holes gets its blocks back, or goes.
 
 A cache is an optimisation and is never a save. It is dropped whole when the
 OS build changes (a new image may carry another graphics driver; Mesa tells
@@ -57,6 +65,8 @@ TOTAL = 2048 * MIB
 # The volume: its image and where it is mounted (var-lib-mun-cache.mount).
 VOLUME_IMAGE = Path("/var/lib/mun/cache.img")
 VOLUME_MOUNT = Path("/var/lib/mun/cache")
+# The kernel's block devices, each under its MAJOR:MINOR.
+BLOCK_DEVICES = Path("/sys/dev/block")
 # The volume takes at most a quarter of the file system it is made on (the
 # console's root is 6 GiB, so 1.5 GiB there), and is made only when RESERVE
 # stays free beside it for the system's journal, the library and the saves.
@@ -213,7 +223,7 @@ class Preparer:
             done(found)
 
 
-# --- the volume (mun-cache-volume.service, before its mount and the launcher) -------
+# --- the volume (mun-cache-volume.service before its mount, mun-cache-hold.service after) ---
 
 def volume_size(fs_bytes: int, total: int = TOTAL) -> int:
     """The volume's size on a file system of `fs_bytes`: TOTAL or a quarter of it, in whole MiB."""
@@ -232,70 +242,102 @@ def ensure_volume(image: Path = VOLUME_IMAGE, mount: Path = VOLUME_MOUNT, total:
                   log: Callable[[str], None] = print) -> bool:
     """Leave `image` an ext4 file system of its planned size with every block allocated, or no image at all.
 
-    A sound image of the right size is checked (e2fsck -p) and kept. Any other one
-    (damaged, of another size, a link) is replaced by an empty one: a cache is
-    regenerable. An image already mounted is in use and left alone. True when a
-    usable image is there for the mount."""
+    A sound image of the right size is kept with what it holds, and the blocks
+    it lacks are allocated in place. Any other one (damaged, of another size, a
+    link) is replaced by an empty one: a cache is regenerable. Neither takes
+    blocks that would leave less than `reserve` free: the image then goes, and
+    what it held is free for the console. One with every block is kept however
+    little is free, since it takes none. An image already mounted is in use and
+    left alone. True when a usable image is there for the mount."""
     if os.path.ismount(mount):
         return True
+    part = image.with_name(image.name + ".part")
+    _remove(part)           # one that a power cut left half made: its blocks count as free again
     st = os.statvfs(image.parent)
     size = volume_size(st.f_blocks * st.f_frsize, total)
-    held = 0
-    if image.is_symlink() or (image.exists() and not image.is_file()):
-        log(f"cache volume: {image} is not a plain file; replaced")
-        _remove(image)
-    elif image.is_file():
-        if image.stat().st_size == size:
-            check = run(["e2fsck", "-p", str(image)])
-            # e2fsck: 0 clean, 1 errors corrected, 2 corrected with a reboot asked for (meant for a mounted root).
-            if check.returncode in (0, 1, 2):
-                return True
-            log(f"cache volume: e2fsck exit {check.returncode}; made again empty")
-        else:
-            log(f"cache volume: {image.stat().st_size // MIB} MiB where {size // MIB} MiB is planned; made again")
-        held = image.stat().st_blocks * 512
-        _remove(image)
+    free = st.f_bavail * st.f_frsize
+    held = image.stat().st_blocks * 512 if image.is_file() and not image.is_symlink() else 0
     if size < minimum:
         log(f"cache volume: the file system is too small for one ({size // MIB} MiB); games run without caches")
+        _remove(image)
         return False
-    free = st.f_bavail * st.f_frsize + held
-    if free - size < reserve:
-        log(f"cache volume: {free // MIB} MiB free, and {size // MIB} MiB for the volume would leave less than "
-            f"{reserve // MIB} MiB; games run without caches")
+    kept = _sound(image, size, run, log)
+    if not kept:
+        _remove(image)
+    lacking = size - held
+    if (lacking > 0 or not kept) and free - lacking < reserve:
+        log(f"cache volume: {(free + held) // MIB} MiB free without it, and its {size // MIB} MiB would leave less "
+            f"than {reserve // MIB} MiB; games run without caches")
+        _remove(image)
         return False
-    part = image.with_name(image.name + ".part")
-    _remove(part)
     try:
-        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            _allocate(fd, size)
-        finally:
-            os.close(fd)
-        made = run(["mkfs.ext4", "-q", "-F", "-m", "0", "-L", "mun-cache", str(part)])
-        if made.returncode != 0:
-            log(f"cache volume: mkfs.ext4 failed: {(made.stderr or made.stdout).strip()}")
-            _remove(part)
-            return False
-        os.replace(part, image)
+        if not kept:
+            return _make(part, image, size, run, log)
+        _reallocate(image, size)
     except OSError as exc:
         log(f"cache volume: {exc}; games run without caches")
-        _remove(part)
+        _remove(image)
         return False
+    if lacking > 0:
+        log(f"cache volume: {lacking // MIB} MiB of {image} had no block of their own; allocated again")
+    return True
+
+
+def _sound(image: Path, size: int, run: Run, log: Callable[[str], None]) -> bool:
+    """Whether `image` is a file system of `size` bytes that can be kept; says why one that is there is not."""
+    if image.is_symlink() or (image.exists() and not image.is_file()):
+        log(f"cache volume: {image} is not a plain file; replaced")
+        return False
+    if not image.exists():
+        return False
+    if image.stat().st_size != size:
+        log(f"cache volume: {image.stat().st_size // MIB} MiB where {size // MIB} MiB is planned; made again")
+        return False
+    check = run(["e2fsck", "-p", str(image)])
+    # e2fsck: 0 clean, 1 errors corrected, 2 corrected with a reboot asked for (meant for a mounted root).
+    if check.returncode not in (0, 1, 2):
+        log(f"cache volume: e2fsck exit {check.returncode}; made again empty")
+        return False
+    return True
+
+
+def _make(part: Path, image: Path, size: int, run: Run, log: Callable[[str], None]) -> bool:
+    """An empty file system of `size` bytes, made at `part` and at `image` only once it is whole."""
+    try:
+        os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        _reallocate(part, size)
+        # nodiscard: by default it first discards the whole image, which gives back every block just allocated.
+        made = run(["mkfs.ext4", "-q", "-F", "-m", "0", "-E", "nodiscard", "-L", "mun-cache", str(part)])
+        if made.returncode != 0:
+            log(f"cache volume: mkfs.ext4 failed: {(made.stderr or made.stdout).strip()}")
+            return False
+        os.replace(part, image)
+    finally:
+        _remove(part)
     log(f"cache volume: {image} made, {size // MIB} MiB")
     return True
+
+
+def _reallocate(image: Path, size: int) -> None:
+    """Allocate the blocks that `image` lacks up to `size`; what it holds stays."""
+    fd = os.open(image, os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        _allocate(fd, size)
+    finally:
+        os.close(fd)
 
 
 def _allocate(fd: int, size: int) -> None:
     """Every block of the image now, so that a full volume can never become a full system later.
     The console's Linux has posix_fallocate; a host without it (macOS, where the tests also run)
-    writes the zeros instead, which allocates the same blocks."""
+    writes back what is there instead, zeros in a hole, which allocates the same blocks."""
     if hasattr(os, "posix_fallocate"):
         os.posix_fallocate(fd, 0, size)
         return
-    chunk = bytes(MIB)
-    written = 0
-    while written < size:
-        written += os.write(fd, chunk[:min(MIB, size - written)])
+    done = 0
+    while done < size:
+        chunk = min(MIB, size - done)
+        done += os.pwrite(fd, os.pread(fd, chunk, done).ljust(chunk, b"\0"), done)
 
 
 def _remove(path: Path) -> None:
@@ -305,9 +347,38 @@ def _remove(path: Path) -> None:
         pass
 
 
+def hold_volume(image: Path = VOLUME_IMAGE, mount: Path = VOLUME_MOUNT, devices: Path = BLOCK_DEVICES,
+                log: Callable[[str], None] = print) -> bool:
+    """Have the loop device mounted at `mount` take no discard, so that no trim gives back the image's blocks.
+
+    The setting is the device's, and a mount takes any free one: it is made at
+    every mount. The device is known by the file behind it, never by its number:
+    one with something else behind is left alone.
+    True once the device says that it takes none."""
+    try:
+        number = os.stat(mount).st_dev
+        device = devices / f"{os.major(number)}:{os.minor(number)}"
+        behind = (device / "loop" / "backing_file").read_text(encoding="utf-8").rstrip("\n")
+        if behind != str(image):
+            log(f"cache volume: what is mounted at {mount} is kept in {behind}, not in {image}; left as it is")
+            return False
+        discard = device / "queue" / "discard_max_bytes"
+        discard.write_text("0", encoding="ascii")
+        if discard.read_text(encoding="ascii").strip() != "0":
+            log(f"cache volume: {discard} did not take 0; a trim can give the volume's blocks back")
+            return False
+    except (OSError, UnicodeError) as exc:
+        log(f"cache volume: {exc}; a trim can give the volume's blocks back")
+        return False
+    return True
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] != ["volume"]:
-        sys.exit("usage: game_cache.py volume")
-    # A missing volume is not a failure of the console: the unit succeeds, and the
-    # mount, which needs the image, is simply not there.
-    ensure_volume()
+    if sys.argv[1:] == ["volume"]:
+        # A missing volume is not a failure of the console: the unit succeeds, and the
+        # mount, which needs the image, is simply not there.
+        ensure_volume()
+    elif sys.argv[1:] == ["hold"]:
+        sys.exit(0 if hold_volume() else 1)
+    else:
+        sys.exit("usage: game_cache.py volume | hold")

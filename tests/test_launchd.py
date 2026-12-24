@@ -1846,6 +1846,23 @@ class LauncherUnitTests(unittest.TestCase):
         self.assertIn(("Before", "var-lib-mun-cache.mount shutdown.target"), check["Unit"])
         self.assertIn("game_cache.py volume", dict(check["Service"])["ExecStart"])
 
+    def test_every_mount_of_the_cache_volume_is_held_before_a_trim(self):
+        # The setting is the loop device's, and a mount takes any free one, so each mount brings the unit
+        # in and each unmount ends it; the condition keeps it quiet on a console without the volume.
+        self.assertIn(("Wants", "mun-cache-hold.service"), unit_file("var-lib-mun-cache.mount")["Unit"])
+        hold = unit_file("mun-cache-hold.service")
+        for needed in (
+            ("BindsTo", "var-lib-mun-cache.mount"),
+            ("After", "var-lib-mun-cache.mount"),
+            ("Before", "fstrim.service shutdown.target"),
+            ("ConditionPathIsMountPoint", str(launchd.game_cache.VOLUME_MOUNT)),
+        ):
+            self.assertIn(needed, hold["Unit"])
+        self.assertIn(("RemainAfterExit", "yes"), hold["Service"])
+        self.assertIn("game_cache.py hold", dict(hold["Service"])["ExecStart"])
+        stage = (Path(launchd.__file__).parent / "deploy" / "stage.sh").read_text(encoding="utf-8")
+        self.assertIn("mun-cache-hold.service", stage, "the image has it")
+
     def test_no_unit_of_the_image_is_named_as_a_games_session(self):
         # The launcher ends every unit of that name when it starts, and the cleanup waits for them.
         root = Path(__file__).resolve().parents[1]

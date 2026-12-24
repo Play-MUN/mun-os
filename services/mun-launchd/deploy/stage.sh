@@ -27,7 +27,7 @@ install -m 0644 "$SRC/README.md" "$DESTDIR$PREFIX/README.md"
 install -m 0755 "$SRC/deploy/mun-launch-cleanup" "$DESTDIR/usr/local/libexec/mun-launch-cleanup"
 ln -sf "$PREFIX/performance.py" "$DESTDIR/usr/local/libexec/mun-performance"
 for unit in run-mun-launch.mount mun-shell-restore.service mun-launch-cleanup@.service mun-launchd.service \
-            mun-performance.service mun-cache-volume.service var-lib-mun-cache.mount; do
+            mun-performance.service mun-cache-volume.service var-lib-mun-cache.mount mun-cache-hold.service; do
     install -m 0644 "$SRC/deploy/$unit" "$DESTDIR/etc/systemd/system/$unit"
 done
 install -m 0644 "$SRC/deploy/sysusers.conf" "$DESTDIR/usr/lib/sysusers.d/mun-launchd.conf"

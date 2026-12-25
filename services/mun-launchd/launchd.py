@@ -40,6 +40,7 @@ from directory_saves import CARD_NOT_HELD, DIRECTORY_SAVE_SCHEMA, DirectorySync,
 from display_hold import DisplayHold
 from first_image import FirstImage
 from launch_record import LaunchRecord
+from play_time import PlayTime
 from lost_games import STOP_RETRY, LostGames
 import game_cache
 import game_end
@@ -63,6 +64,8 @@ RESULT_FILE = LAUNCH_ROOT / "last-result.json"
 # The stages of every launch, on permanent storage (launch_record.py): what
 # is under LAUNCH_ROOT does not survive a loss of power.
 RECORD_FILE = Path(os.environ.get("MUN_LAUNCH_RECORD", "/var/lib/mun/launchd/launches.jsonl"))
+# How long each game has been played (play_time.py).
+PLAY_TIME_FILE = Path(os.environ.get("MUN_PLAY_TIME", "/var/lib/mun/launchd/play-time.json"))
 GAME_USER = "mun-game"
 FRONT_DISPLAY_API = "mun-display/1"
 PERFORMANCE_UNIT = "mun-performance.service"
@@ -248,6 +251,7 @@ class SessionManager:
         self.results = results or ResultStore(None)
         # Each stage a launch reaches, kept where a loss of power leaves it.
         self.record = record or LaunchRecord(None)
+        self.play_time = PlayTime(None)      # set by serve()
         self.state = "idle"
         self.session: Optional[dict] = None
         self.reader_lost_at: Optional[float] = None
@@ -691,6 +695,7 @@ class SessionManager:
         self.clear_display()
         if self.returning is not None and self.returning.arrived():
             self._shell_is_back()
+        self.play_time.follow(self.session if self.state == "running" else None, now)
         if self.session is None:
             return
         if self.closing:
@@ -2287,6 +2292,8 @@ def serve(socket_path: Path, resources: ExitStack) -> int:
     events = SessionEvents(publish=lambda message: server.broadcast(message), schedule=schedule)
     manager = SessionManager(CardAccess(cards, stage_via_cardd), runner, ShellControl(), events,
                              results=ResultStore(RESULT_FILE), record=LaunchRecord(RECORD_FILE, log=log))
+    manager.play_time = PlayTime(PLAY_TIME_FILE, log=log)
+    resources.callback(lambda: manager.play_time.follow(None, manager.clock()))
     manager.display = DisplayHold(log=log)
     manager.performance = PerformanceHold()
     manager.button = SystemButton()

@@ -103,7 +103,7 @@ step does is in a module of its own, which does not know the session's states:
 | `shell_control.py` | stopping the shell, starting it and knowing that it is back |
 | `game_cache.py` | the game's cache for this launch, and the volume of all of them |
 | `card_link.py`, `save_gate.py`, `directory_saves.py`, `save_units.py`, `launch_frames.py` | the card service, a game's saves and the messages' bounds |
-| `preflight.py`, `system_button.py`, `launch_record.py`, `front_display.py`, `performance.py` | what refuses a launch, the button that leaves a game, the record of launches, the front display, the processors' and the GPU's speed |
+| `preflight.py`, `system_button.py`, `launch_record.py`, `play_time.py`, `front_display.py`, `performance.py` | what refuses a launch, the button that leaves a game, the record of launches, how long each game has been played, the front display, the processors' and the GPU's speed |
 
 From the moment a launch is accepted until the shell is back, the launcher
 reads the system button (`system_button.py`): held for a second, it cancels
@@ -117,6 +117,8 @@ Each of these steps leaves a line in the launch record
 (`launch_record.py`, `/var/lib/mun/launchd/launches.jsonl`), synced to
 permanent storage before the next step: after a loss of power it is the only
 trace of how far a launch got ([runtime](../../docs/runtime.md#launch-record)).
+Beside it, `play-time.json` holds how long each game has been played
+([runtime](../../docs/runtime.md#time-played)).
 The unit's `StateDirectory=` is the one place outside `/run/mun` the
 launcher may write.
 

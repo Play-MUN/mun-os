@@ -154,6 +154,7 @@ hardware. Their defaults are the product's layout:
 | `MUN_CARDD_SAVE_STORE`, `MUN_CARDD_CATALOGUE` | `/var/lib/mun/saves`, `/usr/lib/mun/catalogue.json` |
 | `MUN_LAUNCH_ROOT`, `MUN_CONTENT_MOUNT`, `MUN_SHAPE_ROOT` | `/run/mun/launch`, `/run/mun/card`, `/run/mun/shape` |
 | `MUN_LAUNCH_RECORD` | `/var/lib/mun/launchd/launches.jsonl` |
+| `MUN_PLAY_TIME` | `/var/lib/mun/launchd/play-time.json` |
 | `MUN_GAME_CACHE`, `MUN_RELEASE_FILE` (the image's identity, whose build drops a game's cache) | `/var/lib/mun/cache`, `/usr/lib/mun/release` |
 | `MUN_COMPOSITOR_PREFIX`, `MUN_COMPOSITOR_RUN` (where the compositor is installed and where each session's writes) | `/usr/lib/mun/weston`, `/run/mun-compositor` |
 | `MUN_COMPOSITOR_BUILT` (where `services/mun-compositor/deploy/stage.sh` takes the built one from) | `/usr/lib/mun/weston` |

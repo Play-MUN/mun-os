@@ -80,7 +80,7 @@ else is common.
 | Groups | `video`, `input` | `video`, `render`, `audio`, `input` | `render`, `audio`, `input` |
 | Memory / tasks | 512 MiB / 32 | 2 GiB / 64 | 2 GiB / 128 |
 | Cache between sessions | no | no | [yes](#cache) |
-| Environment | — | `SDL_VIDEODRIVER=kmsdrm`, `SDL_AUDIODRIVER=alsa`, `ALSOFT_DRIVERS=alsa` | `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `SDL_VIDEODRIVER=wayland`, `SDL_AUDIODRIVER=alsa`, `ALSOFT_DRIVERS=alsa` |
+| Environment | — | `SDL_VIDEODRIVER=kmsdrm`, `SDL_AUDIODRIVER=alsa`, `ALSOFT_DRIVERS=alsa` | `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `SDL_VIDEODRIVER=wayland`, `SDL_AUDIODRIVER=alsa`, `ALSOFT_DRIVERS=alsa`, `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1` |
 
 The game has the groups of its profile and no other. Input devices can be
 read and grabbed, never written: a game gets no force feedback and cannot
@@ -114,8 +114,11 @@ never the display's card. Exactly one Vulkan device is there to be found: the
 console's GPU, or, in the QEMU development image, Mesa's driver that draws on
 the processor (llvmpipe), which that image alone carries. OpenGL is not
 promised to this profile. Gamepads are read from their devices, as in the
-others; a keyboard and a mouse also arrive through Wayland. The libraries the
-image promises, by package
+others; a keyboard and a mouse also arrive through Wayland. A console with
+no keyboard gives no window the keyboard focus, and SDL ignores gamepads
+without it unless `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS` is `1`, so the
+console sets it; a game that reads gamepads another way must not wait for
+that focus. The libraries the image promises, by package
 ([the list](../services/mun-launchd/deploy/runtime-linux-arm64-wayland-v0.packages)):
 the C and C++ runtimes (`libc6`, `libgcc-s1`, `libstdc++6`), the Vulkan
 loader (`libvulkan1`), Wayland's client and cursor libraries
@@ -579,6 +582,25 @@ closed only once. A record that cannot be written is logged once, never
 stops a launch and never changes how one is refused. *Reset console*
 deletes both files, with the rest of the system's history
 ([mun-reset](../services/mun-reset/README.md)).
+
+## Time played
+
+The launcher counts how long each game has been played, for the player:
+`/var/lib/mun/launchd/play-time.json`, one entry per game by its `card.id`,
+so an update of a game goes on with its time.
+
+| Field | Holds |
+|---|---|
+| `seconds` | the time the game has run, from its start to its end: neither its preparation nor the way back to the menus |
+| `sessions` | the times it was started |
+| `last` | when it was last seen running, in calendar time; a console without a battery-backed clock may have it wrong |
+
+It is written when a game ends and every five minutes while one runs, so a
+loss of power takes at most the last five. It holds the 1,000 games played
+most recently. A file that cannot be written never stops a game; one that
+cannot be read is put aside (`play-time.damaged`) and the count begins again.
+The file stays on the console: nothing sends it anywhere and no game is given
+it. *Reset console* deletes it. The interface does not show it yet.
 
 ## Bounds and their reasons
 

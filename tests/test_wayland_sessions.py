@@ -647,9 +647,11 @@ class TheUnit(unittest.TestCase):
     def test_its_environment(self):
         _, environment = self.made()
         self.assertEqual({name: environment.get(name) for name in (
-            "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "MUN_DISPLAY_MODE", "MUN_RUNTIME_PROFILE", "SDL_VIDEODRIVER", "SDL_AUDIODRIVER")},
+            "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "MUN_DISPLAY_MODE", "MUN_RUNTIME_PROFILE", "SDL_VIDEODRIVER", "SDL_AUDIODRIVER",
+            "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS")},
             {"WAYLAND_DISPLAY": "/run/mun-compositor/s1/wayland-0", "XDG_RUNTIME_DIR": "/run/mun/launch/s1/work",
-             "MUN_DISPLAY_MODE": "1280x720", "MUN_RUNTIME_PROFILE": WAYLAND, "SDL_VIDEODRIVER": "wayland", "SDL_AUDIODRIVER": "alsa"})
+             "MUN_DISPLAY_MODE": "1280x720", "MUN_RUNTIME_PROFILE": WAYLAND, "SDL_VIDEODRIVER": "wayland", "SDL_AUDIODRIVER": "alsa",
+             "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"})
 
     def test_its_cache_or_none_and_then_mesa_keeps_nothing_in_memory(self):
         properties, environment = self.made(cache=Path("/var/lib/mun/cache/k/data"))

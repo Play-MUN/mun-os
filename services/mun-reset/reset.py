@@ -78,6 +78,11 @@ PLAN: Tuple[Tuple[str, str], ...] = (
     # it rotated out (services/mun-launchd): the system's history too.
     ("var/lib/mun/launchd/launches.jsonl", "file"),
     ("var/lib/mun/launchd/launches.jsonl.1", "file"),
+    # How long each game was played (services/mun-launchd/play_time.py), one
+    # being written and one that could not be read.
+    ("var/lib/mun/launchd/play-time.json", "file"),
+    ("var/lib/mun/launchd/play-time.tmp", "file"),
+    ("var/lib/mun/launchd/play-time.damaged", "file"),
     # What the kernel said of the GPU when it failed under a game: it names it.
     ("var/lib/mun/launchd/gpu-faults", "contents"),
     # Games' caches (services/mun-launchd/game_cache.py): regenerable, and

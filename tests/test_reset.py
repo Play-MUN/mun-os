@@ -41,6 +41,9 @@ def console(root: Path) -> None:
         "var/lib/mun/display/preferences.json.part": "{\"v\": 1",
         "var/lib/mun/launchd/launches.jsonl": "{\"stage\": \"accepted\"}\n",
         "var/lib/mun/launchd/launches.jsonl.1": "{\"event\": \"refused\"}\n",
+        "var/lib/mun/launchd/play-time.json": "{\"v\": 1, \"games\": {}}",
+        "var/lib/mun/launchd/play-time.tmp": "{\"v\"",
+        "var/lib/mun/launchd/play-time.damaged": "?",
         # Kept:
         "var/lib/mun/library/mycollect.mun": "a game package",
         "var/lib/mun/saves/0123abcd/save.json": "{\"collected\": 5}",
@@ -76,6 +79,7 @@ EXPECTED_GONE = {
     "var/lib/mun/display/language", "var/lib/mun/display/language.part", "var/lib/mun/display/preferences.json",
     "var/lib/mun/display/preferences.json.part",
     "var/lib/mun/launchd/launches.jsonl", "var/lib/mun/launchd/launches.jsonl.1",
+    "var/lib/mun/launchd/play-time.json", "var/lib/mun/launchd/play-time.tmp", "var/lib/mun/launchd/play-time.damaged",
 }
 EXPECTED_EMPTIED = {"var/log/wtmp", "var/log/btmp", "var/log/lastlog"}
 

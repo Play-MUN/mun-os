@@ -103,7 +103,10 @@ PROFILES: Dict[str, RuntimeProfile] = {
         # driver's scale with the processor's cores.
         "memory_max": "2G", "tasks_max": "128", "shm_max": "512M",
         "display": "compositor", "cache": True,
-        "environment": {"SDL_VIDEODRIVER": "wayland", "SDL_AUDIODRIVER": "alsa", "ALSOFT_DRIVERS": "alsa"},
+        # SDL drops what a gamepad says while its window has no keyboard focus,
+        # and on a console with no keyboard no window ever has it.
+        "environment": {"SDL_VIDEODRIVER": "wayland", "SDL_AUDIODRIVER": "alsa", "ALSOFT_DRIVERS": "alsa",
+                        "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"},
     },
 }
 

@@ -21,6 +21,12 @@
 //   image://stage/cover/card/<tag>      the same from the cover of the medium
 //                                       in the reader (setCardCover); the tag
 //                                       only tells one medium's from the next
+//   image://stage/room/<rrggbb>/<cover/...>
+//                                       the whole screen for a game without
+//                                       a world of its own: its cover, dim
+//                                       and far out of focus, behind the
+//                                       grounds and the glow of that colour,
+//                                       darker where the words are; opaque
 //   image://stage/universe/<name>/<r>   one of Universe's pictures (images/
 //                                       stage/universe), square, its corners
 //                                       rounded to r pixels
@@ -88,7 +94,14 @@ private:
                         const QRect &where, const std::vector<float> &anchor, double press, double strength);
     QImage icon(const QString &name, QRgb colour, const QSize &requestedSize) const;
     QImage moon(double phase, const QSize &requestedSize) const;
-    QImage cover(class QIODevice *device, const QSize &requestedSize) const;
+    // The cover that `id` names ("cover/file/..." or "cover/card/..."),
+    // decoded to fill `want`, or null (above, "A cover is untrusted");
+    // without a size, its own.
+    QImage cover(const QString &id, const QSize &want);
+    static QImage decoded(class QIODevice *device, const QSize &want);
+    // A cover as a tile: cut to the size, with round corners.
+    static QImage tile(const QImage &picture, const QSize &requestedSize);
+    QImage room(QRgb glow, const QImage &cover, const QSize &requestedSize) const;
     static QImage universe(const QString &name, int radius, const QSize &requestedSize);
     static QImage scene(const QString &name, const QSize &requestedSize);
     static QImage tint(QRgb colour, double at, const QSize &requestedSize);

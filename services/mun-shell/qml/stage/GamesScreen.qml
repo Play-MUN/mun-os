@@ -39,7 +39,7 @@ Item {
     readonly property var filters: [
         { key: "all", label: I18n.t("All", "Todos") },
         { key: "console", label: I18n.t("Console", "Consola") },
-        { key: "removable", label: I18n.t("Removable", "Extraíble") }
+        { key: "removable", label: "microSD" }
     ]
 
     // A copy's place, as a filter's key. The library names the console, and
@@ -59,7 +59,7 @@ Item {
         return place(a) - place(b) || named(a) - named(b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
     }
     function placeLabel(place) {
-        return place === "console" ? I18n.t("Console", "Consola") : I18n.t("Removable", "Extraíble")
+        return place === "console" ? I18n.t("Console", "Consola") : "microSD"
     }
 
     readonly property string cardMode: !CardClient.readerAvailable ? "offline"
@@ -71,7 +71,7 @@ Item {
         const rows = [], byEdition = {}
         // A medium that is itself a game, in the reader.
         if (cardMode === "valid" && !fromLibrary && CardClient.info.kind === "game")
-            rows.push({ card: true, key: "card:" + CardClient.card.serial, title: CardClient.info.title || I18n.t("Game", "Juego"),
+            rows.push({ card: true, key: "card:" + CardClient.card.serial, id: CardClient.info.id || "", title: CardClient.info.title || I18n.t("Game", "Juego"),
                         version: CardClient.info.version || "", edition: CardClient.card.edition || "",
                         places: ["removable"], cover: CardClient.coverUrl !== ""
                             ? "image://stage/cover/card/" + encodeURIComponent(CardClient.arrival + CardClient.card.serial) : "" })
@@ -83,7 +83,7 @@ Item {
                 continue
             let row = byEdition[p.edition]
             if (!row) {
-                row = byEdition[p.edition] = { card: false, title: p.title, version: p.version, copies: [] }
+                row = byEdition[p.edition] = { card: false, id: p.id || "", title: p.title, version: p.version, copies: [] }
                 games.push(row)
             }
             row.copies.push(p)

@@ -24,7 +24,8 @@ Rectangle {
     id: root
     // Set by the stage: nothing can drive the console, and it is on.
     property bool wanted: false
-    // In both languages: none has been chosen yet (the welcome, Welcome.qml).
+    // In both languages, over the welcome's landscape: none has been chosen
+    // yet (Welcome.qml).
     property bool bilingual: false
 
     // "idle", "looking", "pairing", "checking" (a controller came: is it one
@@ -46,13 +47,15 @@ Rectangle {
     property int tries: 0
 
     readonly property bool shown: wanted || phase === "pairing" || phase === "confirming"
+    // The player is asked for a controller: none has come yet.
+    readonly property bool asking: phase !== "confirming" && phase !== "pairing"
     signal sound(string name)
 
     objectName: "stagePairing"
     visible: shown
-    color: Tokens.withAlpha("#04080E", 0.94)
+    color: bilingual ? "transparent" : Tokens.withAlpha("#04080E", 0.94)
 
-    function both(en, es) { return bilingual ? [es, en] : [I18n.t(en, es)] }
+    function both(en, es) { return bilingual ? [en, es] : [I18n.t(en, es)] }
 
     onWantedChanged: {
         if (wanted && phase === "idle")
@@ -246,59 +249,61 @@ Rectangle {
         hold.stop()
     }
 
-    // What it says.
-    component Lines: Column {
-        id: lines
-        property var texts: []
-        property real size: 24
-        property int weight: Tokens.regular
-        property color color: Tokens.ivory
-        spacing: Tokens.px(6)
-        Repeater {
-            model: lines.texts
-            Label {
-                required property string modelData
-                required property int index
-                width: lines.width
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                text: modelData
-                size: index === 0 ? lines.size : lines.size * 0.8
-                weight: index === 0 ? lines.weight : Tokens.regular
-                color: index === 0 ? lines.color : Tokens.muted
-            }
-        }
-    }
-
     Column {
-        anchors.centerIn: parent
-        width: Tokens.px(1100)
-        spacing: Tokens.px(30)
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Tokens.px(230)
+        width: Tokens.px(1600)
 
-        Lines {
+        LayerTitle {
             width: parent.width
-            size: 44
-            weight: Tokens.semibold
             texts: root.phase === "confirming" ? root.both("Press A and B together", "Pulsa A y B a la vez")
                  : root.phase === "pairing" ? root.both("Connecting…", "Conectando…")
                  : root.both("Connect a controller", "Conecta un mando")
         }
+        Item { width: 1; height: Tokens.px(root.asking ? 84 : 36) }
+
+        // The two ways: by cable, and by Bluetooth where there is one.
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.asking
+            spacing: Tokens.px(80)
+            Repeater {
+                model: [{ icon: "usb", texts: root.both("Plug it in with a USB cable", "Enchúfalo con un cable USB") }].concat(root.noBluetooth ? []
+                     : [{ icon: "bluetooth", texts: root.both("Or hold down its pairing button", "O mantén pulsado su botón de emparejar") }])
+                Column {
+                    id: way
+                    required property var modelData
+                    objectName: "stagePairing-" + modelData.icon
+                    width: Tokens.px(560)
+                    spacing: Tokens.px(8)
+                    Icon {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        name: way.modelData.icon
+                        size: 84
+                    }
+                    Lines {
+                        width: parent.width
+                        size: 30
+                        texts: way.modelData.texts
+                    }
+                }
+            }
+        }
         Lines {
             width: parent.width
+            visible: !root.asking
+            size: 30
             color: Tokens.muted
             texts: root.phase === "confirming"
                    ? (root.known ? root.both("on the controller " + root.name + ", to use it.",
                                              "en el mando " + root.name + ", para usarlo.")
                                  : root.both("on the new controller, " + root.name + ", to keep it.",
                                              "en el mando nuevo, " + root.name + ", para quedártelo."))
-                   : root.phase === "pairing" ? root.both("Pairing " + root.name + ".", "Emparejando " + root.name + ".")
-                   : root.noBluetooth ? root.both("Plug a controller or a keyboard in by USB.",
-                                                  "Conecta un mando o un teclado por cable USB.")
-                   : root.both("Put your controller in pairing mode: usually by holding its pairing button until its light flashes quickly. Or plug it in by USB.",
-                               "Pon tu mando en modo emparejamiento: normalmente, manteniendo pulsado su botón de emparejar hasta que la luz parpadee deprisa. O conéctalo por cable USB.")
+                   : root.both("Pairing " + root.name + ".", "Emparejando " + root.name + ".")
         }
 
         // A and B, and the seconds left.
+        Item { width: 1; height: Tokens.px(48); visible: root.phase === "confirming" }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             visible: root.phase === "confirming"
@@ -326,10 +331,33 @@ Rectangle {
         Label {
             objectName: "stagePairingLeft"
             anchors.horizontalCenter: parent.horizontalCenter
+            topPadding: Tokens.px(30)
             visible: root.phase === "confirming"
             text: String(root.secondsLeft)
             size: 30
             color: Tokens.muted
+        }
+    }
+
+    // A line, and under it the same in the other language when there is one.
+    component Lines: Column {
+        id: lines
+        property var texts: []
+        property real size: 24
+        property color color: Tokens.ivory
+        spacing: Tokens.px(4)
+        Repeater {
+            model: lines.texts
+            Label {
+                required property string modelData
+                required property int index
+                width: lines.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: modelData
+                size: index === 0 ? lines.size : lines.size * 0.77
+                color: index === 0 ? lines.color : Tokens.muted
+            }
         }
     }
 }

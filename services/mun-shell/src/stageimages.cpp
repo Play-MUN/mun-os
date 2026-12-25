@@ -68,6 +68,13 @@ constexpr QRgb kSkyTop = 0xff0a1630;
 constexpr QRgb kSkyLow = 0xff16305c;
 constexpr double kCloudRelief = 0.22;  // how far the picture's light and shade move the navy, either way
 
+// The cover behind Home for a game without a world of its own: where it is
+// painted, a little beyond the screen and down to the ground, and the part of
+// that size at which it is blurred.
+constexpr QRect kRoomOver(-120, -40, 2160, 976);
+constexpr int kRoomScale = 8;
+constexpr QSize kRoomPart(kRoomOver.width() / kRoomScale, kRoomOver.height() / kRoomScale);
+
 struct Light { float r, g, b; };
 
 // The sky already drawn in `image` (the whole of it), mapped to the navy
@@ -212,20 +219,10 @@ QImage StageImages::requestImage(const QString &id, QSize *size, const QSize &re
         image = backdrop(colour, requestedSize, true);
     } else if (parts.size() == 3 && parts[0] == QLatin1String("icon") && colourOf(parts[2], &colour)) {
         image = icon(parts[1], colour, requestedSize);
-    } else if (parts.size() >= 3 && parts[0] == QLatin1String("cover") && parts[1] == QLatin1String("file")) {
-        // The path is one percent-encoded segment: its own slashes are not the id's.
-        QFile file(QUrl::fromPercentEncoding(id.mid(int(qstrlen("cover/file/"))).toUtf8()));
-        if (file.open(QIODevice::ReadOnly))
-            image = cover(&file, requestedSize);
-    } else if (parts.size() >= 2 && parts[0] == QLatin1String("cover") && parts[1] == QLatin1String("card")) {
-        QByteArray encoded;
-        {
-            QMutexLocker lock(&m_cardCoverLock);
-            encoded = m_cardCover;
-        }
-        QBuffer buffer(&encoded);
-        if (!encoded.isEmpty() && buffer.open(QIODevice::ReadOnly))
-            image = cover(&buffer, requestedSize);
+    } else if (parts[0] == QLatin1String("cover")) {
+        image = tile(cover(id, requestedSize), requestedSize);
+    } else if (parts.size() >= 4 && parts[0] == QLatin1String("room") && colourOf(parts[1], &colour)) {
+        image = room(colour, cover(id.section(QLatin1Char('/'), 2), kRoomPart), requestedSize);
     } else if (parts.size() == 2 && parts[0] == QLatin1String("moon")) {
         bool ok = false;
         const int thousandths = parts[1].toInt(&ok);
@@ -453,7 +450,26 @@ void StageImages::setCardCover(const QByteArray &encoded)
     m_cardCover = encoded;
 }
 
-QImage StageImages::cover(QIODevice *device, const QSize &requestedSize) const
+QImage StageImages::cover(const QString &id, const QSize &want)
+{
+    static const QString kFile = QStringLiteral("cover/file/");
+    if (id.startsWith(kFile)) {
+        // The path is one percent-encoded segment: its own slashes are not the id's.
+        QFile file(QUrl::fromPercentEncoding(id.mid(kFile.size()).toUtf8()));
+        return file.open(QIODevice::ReadOnly) ? decoded(&file, want) : QImage();
+    }
+    if (!id.startsWith(QLatin1String("cover/card/")))
+        return {};
+    QByteArray encoded;
+    {
+        QMutexLocker lock(&m_cardCoverLock);
+        encoded = m_cardCover;
+    }
+    QBuffer device(&encoded);
+    return !encoded.isEmpty() && device.open(QIODevice::ReadOnly) ? decoded(&device, want) : QImage();
+}
+
+QImage StageImages::decoded(QIODevice *device, const QSize &want)
 {
     // A cover comes from a game's medium: examined before any decoder sees
     // it, then read as PNG and nothing else, within a cover's sides.
@@ -463,14 +479,18 @@ QImage StageImages::cover(QIODevice *device, const QSize &requestedSize) const
     const QSize full = reader.size();
     if (!full.isValid() || full.width() > kCoverMaxSide || full.height() > kCoverMaxSide)
         return {};
-    const QSize want = requestedSize.isValid() && !requestedSize.isEmpty() ? requestedSize : full;
     // Decoded at the size that fills the tile, never at its own: a grid of
     // large covers holds thumbnails.
-    const QSize filling = full.scaled(want, Qt::KeepAspectRatioByExpanding);
-    reader.setScaledSize(filling);
-    const QImage picture = reader.read();
+    if (!want.isEmpty())
+        reader.setScaledSize(full.scaled(want, Qt::KeepAspectRatioByExpanding));
+    return reader.read();
+}
+
+QImage StageImages::tile(const QImage &picture, const QSize &requestedSize)
+{
     if (picture.isNull())
         return {};
+    const QSize want = requestedSize.isEmpty() ? picture.size() : requestedSize;
     QImage out(want, QImage::Format_ARGB32_Premultiplied);
     out.fill(Qt::transparent);
     QPainter painter(&out);
@@ -479,7 +499,74 @@ QImage StageImages::cover(QIODevice *device, const QSize &requestedSize) const
     const qreal radius = want.height() * 14.0 / 258.0;
     shape.addRoundedRect(QRectF(QPointF(0, 0), QSizeF(want)), radius, radius);
     painter.setClipPath(shape);
-    painter.drawImage(QPoint((want.width() - filling.width()) / 2, (want.height() - filling.height()) / 2), picture);
+    painter.drawImage(QPoint((want.width() - picture.width()) / 2, (want.height() - picture.height()) / 2), picture);
+    return out;
+}
+
+QImage StageImages::room(QRgb glow, const QImage &picture, const QSize &requestedSize) const
+{
+    // The cover, a little larger than the screen down to the ground, blurred
+    // by 46 of the design's pixels: worked out at an eighth of its size,
+    // where that is as smooth, and enlarged with fractions and an ordered
+    // dither, so that so slow a change shows no bands.
+    constexpr double kBlur = 46.0 / kRoomScale, kBright = 0.5, kSaturation = 1.1;
+    const QSize small = kRoomPart;
+    if (picture.isNull())
+        return {};
+    const QSize size = requestedSize.isEmpty() ? QSize(kWidth, kHeight) : requestedSize;
+    std::vector<float> channel[3];
+    {
+        QImage filled(small, QImage::Format_RGB32);
+        filled.fill(QColor(kNight));
+        QPainter painter(&filled);
+        painter.drawImage(QPoint((small.width() - picture.width()) / 2, (small.height() - picture.height()) / 2), picture);
+        painter.end();
+        for (int c = 0; c < 3; ++c) {
+            QImage one(small, QImage::Format_Grayscale8);
+            for (int y = 0; y < small.height(); ++y) {
+                const QRgb *in = reinterpret_cast<const QRgb *>(filled.constScanLine(y));
+                uchar *line = one.scanLine(y);
+                for (int x = 0; x < small.width(); ++x)
+                    line[x] = uchar(in[x] >> (16 - 8 * c));
+            }
+            channel[c] = smoothed(one, kBlur);
+        }
+    }
+    QImage out(size, QImage::Format_RGB32);
+    const double sx = double(kWidth) / size.width(), sy = double(kHeight) / size.height();
+    for (int y = 0; y < size.height(); ++y) {
+        const double v = qBound(0.0, ((y + 0.5) * sy - kRoomOver.y()) / kRoomScale - 0.5, small.height() - 1.001);
+        const int row = int(v);
+        const float down = float(v - row);
+        QRgb *line = reinterpret_cast<QRgb *>(out.scanLine(y));
+        for (int x = 0; x < size.width(); ++x) {
+            static constexpr int kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+            const double u = qBound(0.0, ((x + 0.5) * sx - kRoomOver.x()) / kRoomScale - 0.5, small.width() - 1.001);
+            const int column = int(u);
+            const float across = float(u - column);
+            double rgb[3];
+            for (int c = 0; c < 3; ++c) {
+                const float *at = channel[c].data() + size_t(row) * small.width() + column, *under = at + small.width();
+                rgb[c] = (at[0] * (1 - across) + at[1] * across) * (1 - down) + (under[0] * (1 - across) + under[1] * across) * down;
+            }
+            const double grey = 0.213 * rgb[0] + 0.715 * rgb[1] + 0.072 * rgb[2];
+            const double dither = (kBayer[y & 3][x & 3] + 0.5) / 16.0;
+            const auto level = [&](double value) {
+                return qBound(0, int(std::floor((grey + (value - grey) * kSaturation) * kBright + dither)), 255);
+            };
+            line[x] = qRgb(level(rgb[0]), level(rgb[1]), level(rgb[2]));
+        }
+    }
+    // The words are read at the left; the grounds and their light over it.
+    QPainter painter(&out);
+    QColor night(kNight);
+    QLinearGradient shade(0, 0, size.width(), 0);
+    for (const auto &[at, strength] : {std::pair{0.0, 0.88}, std::pair{0.26, 0.69}, std::pair{0.52, 0.0}}) {
+        night.setAlphaF(float(strength));
+        shade.setColorAt(at, night);
+    }
+    painter.fillRect(out.rect(), shade);
+    painter.drawImage(0, 0, backdrop(glow, size, true));
     return out;
 }
 

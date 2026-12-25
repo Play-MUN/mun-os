@@ -118,13 +118,20 @@ Stage {
                                pictures: u.parts.map(p => p.key)
                                    .filter(key => stage.find(stage.contentItem, "stageScene-" + key).opacity > 0) }))(
                 stage.find(stage.contentItem, "stageUniverse")),
+            notice: (n => n.shown ? { text: stage.find(n, "stageNoticeText").text, detail: stage.find(n, "stageNoticeDetail").text,
+                                      icon: n.notice.icon } : null)(stage.find(stage.contentItem, "stageNotices")),
             badge: (h => h.visible ? h.badge : "")(stage.find(stage.contentItem, "stageHeader")),
             hints: stage.find(stage.contentItem, "stageHints") ? stage.find(stage.contentItem, "stageHints").hints.map(h => h.button) : [],
             starting: stage.starting,
             home: (() => {
-                const home = stage.find(stage.contentItem, "stageHome"), panel = stage.find(stage.contentItem, "stageHomePanel")
-                return { shown: home.visible, chosen: home.chosen, mode: home.mode, title: panel.title, origin: panel.origin,
-                         note: home.note, action: home.action, last: ShellSettings.lastGame }
+                const home = stage.find(stage.contentItem, "stageHome")
+                const words = name => (label => label.visible ? label.text : "")(stage.find(home, "stageHome" + name))
+                const drawn = image => image.visible && image.opacity > 0 && image.status === Image.Ready
+                return { shown: home.visible, chosen: home.chosen, active: home.active, mode: home.mode, eyebrow: words("Eyebrow"),
+                         title: words("Title"), place: words("Place"), when: words("When"), note: words("Note"),
+                         actions: home.actions.map(a => a.label), action: home.action, focused: home.focused,
+                         cover: drawn(stage.find(home, "stageHomeCover")), fan: stage.find(home, "stageHomeFan").visible,
+                         room: drawn(stage.find(stage.contentItem, "stageRoom")), last: ShellSettings.lastGame }
             })(),
             world: (() => {
                 const panel = stage.find(stage.contentItem, "stageWorldPanel")
@@ -220,6 +227,9 @@ Stage {
             if (step.controllers)
                 for (const name in step.controllers)
                     Controllers[name] = step.controllers[name]
+            // Whether the console is connected, as the notices see it.
+            if (step.online !== undefined)
+                stage.find(stage.contentItem, "stageNotices").online = step.online
             if (step.load !== undefined)
                 load.busy = step.load
             if (step.probe)

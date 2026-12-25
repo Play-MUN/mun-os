@@ -443,8 +443,10 @@ over it at the first start of a boot, as over Home.
 **The welcome** (`qml/stage/Welcome.qml`) comes after the start-up at the
 console's first start and after a console reset, which removes the
 settings file it is noted in (`interface/welcomed`; Settings' own reset
-keeps it): with nothing to drive the console a controller is paired first,
-in both languages, then the language is chosen (left and right, A), then
+keeps it), over the stage's own landscape, with nothing else on it: with
+nothing to drive the console a controller is connected first, by cable or
+by Bluetooth, in both languages, then the language is chosen (left and
+right, A; the languages are the list in `qml/I18n.qml`), then
 whether the console may go online, Yes or No, No in focus first since MUN
 needs no connection to play (B goes back to the language). Nothing
 connects, cable or Wi-Fi, until the answer is Yes (*The network*).
@@ -472,17 +474,32 @@ Settings (`Panels`): the stage draws it and runs it, with
 its own dialogs (`StageDialog`). Storage and Privacy are listed and say
 "Not available yet". The on-screen keyboard is still Home's.
 
-Home (`HomeScreen`) shows the last game that got to start, and one thing
-to do: A on the arc, with Home chosen. With that game at hand it is Play,
-which starts it again, through its world. With the card it was played from
-out, Home names the game, asks for that card and offers Games; any other
-game not at hand (a game of the library, or one whose edition or place is
-not known) it names, says is not available and offers Games. With no game
-played yet it offers Games, and with no game on the console at all,
-Discover games, which opens Universe. It says Play and not Continue, since starting the game again
-is all it does. Play is for that game alone: if the way to it ends (it has
-changed and the player cancels, it cannot be opened), nothing is played
-when another game is entered next.
+Home (`HomeScreen`) shows one game and its first action, which A on the arc
+does with Home chosen: the last game that got to start, when it is at hand;
+if not, the one played last among those at hand, by the launcher's count
+([docs/runtime.md](../../docs/runtime.md), "Time played"); if none of them
+was ever played, a new one, one on a microSD before the console's own. A
+game at hand twice (two editions, or in the library and on a card) is two
+saves, and Home never chooses between them: only the last game itself is
+shown then. Under the title are where the game is, when it was played last
+and for how long in all. The action is Continue when a save of the game was
+ever kept, and Play when none was; either starts the game, through its
+world. A new game has a second one, all the games at hand: up from the arc
+goes to the two, left and right between them. When the last game is not at
+hand a line at the foot says so and, when that is certain, that it is on a
+microSD that is not inserted. With no game at all Home says that the
+console is ready to play and what to do about it, with Universe's covers
+and the way into it. Until the console's services have answered and the
+packages of a medium have been read (or 1.2 s, for a service that does not
+answer), Home says nothing.
+
+The game's cover stands at the right and, blurred over the sky and dimmed,
+behind everything (`image://stage/room/...`, `src/stageimages.cpp`), under
+the horizon's light and the ground. A game without a cover has the sky.
+
+Play is for that game alone: if the way to it ends (it has changed and the
+player cancels, it cannot be opened), nothing is played when another game
+is entered next.
 
 The game is kept once a session ended by the game itself (exited, crashed,
 failed) or by the player with the system button (`closed_by_player`), which
@@ -501,11 +518,10 @@ edition, and only where it saves: a game of the library on the console,
 from whichever place its file is in and under whichever name; a whole card
 on itself. The same edition the other way is another save, chosen in
 Games. A game of the same title is another game, and one remembered
-without an edition or a place is asked for, never guessed. With that game
-not at hand, Home names what to put in only when that is certain: its card
-for a whole card; for a game of the library, the removable storage it was
-opened from (`last-storage`), while the reader holds no storage of the
-library. Otherwise it says that the game is not available. Back from a
+without an edition or a place is never guessed. That game not at hand is
+said to be on a microSD only when that is certain: a whole card; a game of
+the library opened from one (`last-storage`), while the reader holds none.
+Otherwise it is said not to be available. Back from a
 session of a whole card, the stage opens that card's world only when the
 result names the card it holds, by its edition. What is read back from the
 file is one line of bounded length or nothing.
@@ -524,15 +540,13 @@ Games (`GamesScreen`) shows every game at hand as a grid of covers, three to
 a row and two rows at a time: the library's valid packages, one for each
 edition with the console's copy first, and before them the medium in the
 reader when it is itself a game. Above the grid are a search by title and a
-filter by place (All, Console, Removable: the library names a medium by
-its slot, which does not say whether it is a microSD or a USB one, so the
-two are not told apart). A on a cover enters that game's world: its title, where it is kept, and
+filter by place (All, Console, microSD: every medium of the library but
+the console's own storage). A on a cover enters that game's world: its title, where it is kept, and
 Play. A game of the library is selected at the launcher for it, which makes
 it the card the console holds; the medium in the reader, when it is itself
 a game, is held already, and its world also offers Eject safely. Play
 starts the game. When its session is over the player is back in its world
-(the game is still held, and how the session ended is said in a dialog, as
-on Home), and B returns to the grid, on the same cover, the game given
+(the game is still held), and B returns to the grid, on the same cover, the game given
 back to the library. After the last game the grid always has one more
 tile, More games, where the next game would be: A on it opens Universe.
 With no game at all it is the grid's only tile, and nothing says the
@@ -555,8 +569,8 @@ transition, and leaves as the world is left (`GameWorld`): a medium in the
 reader does not dress the stage by itself. The game's world is drawn over
 the sky; the stage's horizon, its ground and the arc stay where they are,
 over it (`image://stage/ground/...`), and the words stand on a plate of
-the night's colour. A game without an identity shows its cover on the
-landscape instead. The game's motion is told what happens there, as on
+the night's colour. A game without an identity shows its cover instead,
+and behind it the same cover blurred, as on Home. The game's motion is told what happens there, as on
 Home: its coming in after an insertion or after a game, Play in focus and
 out of it, a launch, a launch refused or over before the game started, and
 its leaving. Its menu sounds play there too, MUN's under a dialog.
@@ -569,6 +583,27 @@ text needs it to keep 4.5:1 over any world (`Shape.wordsOpacity`,
 [docs/shape.md](../../docs/shape.md), "Contrast"). Nothing is measured on
 screen, so nothing changes while the world moves. A name too long for its
 room beside the time ends in an ellipsis.
+
+What needs no answer is said in a notice (`Notices.qml`): a plate that
+comes down from the top, stays 4.2 s and goes, with the controller left
+where it is. There are four:
+
+- a session that ended as the player meant, by the game itself or with the
+  system button: that its save was kept, when it was, and for how long it
+  was played. With neither to say nothing is shown. The launcher is told
+  that it was seen once the notice has gone. A session that ended in any
+  other way, or with anything else to say of its saves, is told in a dialog;
+- a microSD put in, once its packages have been read, with how many games
+  it brings. One that was in as the shell started is not news, and one
+  that brings none is not announced;
+- the connection lost, when it is still lost 5 s later and it was not the
+  player who turned it off or was changing it;
+- a controller at 15 % of its battery or less, by its number, once until
+  it is charged.
+
+Nothing is said over the start-up, the welcome or a starting game. The
+newest notice takes the place of the one shown, but for a controller's,
+which waits for it to go.
 
 A launch the launcher refuses, and an ejection or a giving back it
 refuses, are said in a dialog with the reason; the world stays as it was,
@@ -590,8 +625,7 @@ refused keeps its own explanation in Games.
 Under a place's filter a game kept in several places is that place's copy,
 the one shown and the one played. When the games themselves change under
 the player (a medium comes in or goes), the focus stays on the game it was
-on, not on its position. How a session ended is said in a dialog, as on
-Home. Only the tiles on screen exist; each cover is decoded off the
+on, not on its position. Only the tiles on screen exist; each cover is decoded off the
 interface's thread at the size of its tile, with its corners rounded
 (`image://stage/cover/...`). A cover is examined as every image of a
 package is before a decoder sees it, read as PNG and nothing else, and not
@@ -1229,7 +1263,8 @@ forgets it and looks again. A controller disconnected by hand is let back
 here, since nothing else can drive the console: when it comes back it is
 asked for A and B in the same way, and without them it is disconnected
 again, not forgotten. A controller or keyboard on a cable makes the
-layer go at once. Without Bluetooth, the layer says to plug one in. The
+layer go at once. The layer shows the two ways, the cable and the
+controller's pairing button; without Bluetooth, only the cable. The
 interface before the stage (`MUN_SHELL_DESIGN=orbital`) has only
 Settings › Controllers.
 

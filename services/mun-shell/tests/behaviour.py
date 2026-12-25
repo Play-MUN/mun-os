@@ -3724,16 +3724,17 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         return p[0] > 150 and p[1] > 90 and p[2] < 110
 
     order = ["games", "universe", "home", "settings", "power", "restart"]
-    steps = [{"wait": 1500, "probe": "settled"}, {"wait": 2000, "probe": "rest"}, {"wait": 50, "grab": "home"},
+    # Without its services Home says what there is only after a moment.
+    steps = [{"wait": 2600, "probe": "settled"}, {"wait": 2000, "probe": "rest"}, {"wait": 50, "grab": "home"},
              {"wait": 300, "move": 1}, {"wait": 600, "probe": "settings"}, {"wait": 50, "grab": "settings"},
              {"wait": 300, "key": "right"}, {"wait": 400, "probe": "power"}, {"wait": 50, "key": "right"},
              {"wait": 50, "key": "right"}, {"wait": 400, "probe": "restart"},
-             {"wait": 50, "move": -5}, {"wait": 400, "probe": "games"}]
+             {"wait": 50, "move": -5}, {"wait": 700, "probe": "games"}, {"wait": 50, "grab": "plain"}]
     name = "stage-1080"
     probes, grabs, output = run(name, 1920, 1080, steps)
-    checks.expect(name, "the stage comes up and answers every step", len(probes) == 6 and len(grabs) == 2
+    checks.expect(name, "the stage comes up and answers every step", len(probes) == 6 and len(grabs) == 3
                   and "(timed out)" not in output and "(exit status" not in output, output[-600:])
-    if len(probes) == 6 and len(grabs) == 2:
+    if len(probes) == 6 and len(grabs) == 3:
         first, rest = probes["settled"], probes["rest"]
         checks.expect(name, "it starts on Home, with its pictures loaded",
                       first["destination"] == "home" and first["backdrop"] and first["moon"] and first["header"] == "",
@@ -3761,7 +3762,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and probes["restart"]["destination"] == "settings" and probes["restart"]["header"] == "Settings"
                       and probes["games"]["destination"] == "games" and probes["games"]["header"] == "Games",
                       {k: (probes[k]["arc"], probes[k]["destination"]) for k in ("power", "restart", "games")})
-        home, settings = grabs["home"], grabs["settings"]
+        home, settings, plain = grabs["home"], grabs["settings"], grabs["plain"]
         # The sky is the picture drawn in navy (src/stageimages.cpp, navy()):
         # a ramp from kSkyTop (#0A1630) at the top to kSkyLow (#16305C) at
         # the bottom, t = (y / 1079) ** 1.4, the clouds moving it by at most
@@ -3773,7 +3774,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         # under 15, allowing for the navy it is added to); fading upwards
         # (35 pixels up, under half of the ridge's red); the sky's navy
         # higher and towards the middle (sampled beside the arc's line,
-        # which passes there). At x 100 the far ground's edge is at y 907, so
+        # which passes there); all on a console with no game, in Games, as
+        # Home then has a light of its own. At x 100 the far ground's edge is at y 907, so
         # the ridge is sampled 5 pixels above it, "above" 17 and "gone" 35.
         def hue(p):
             top, low = max(p), min(p)
@@ -3788,8 +3790,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         def navy(p):
             return p[2] > p[0] + 20 and p[0] < 45
 
-        sky, ridge, above, gone, high, middle = (pixel(home, 960, 620), pixel(home, 100, 902), pixel(home, 100, 890),
-                                                 pixel(home, 100, 872), pixel(home, 100, 740), pixel(home, 840, 885))
+        sky, ridge, above, gone, high, middle = (pixel(plain, 960, 620), pixel(plain, 100, 902), pixel(plain, 100, 890),
+                                                 pixel(plain, 100, 872), pixel(plain, 100, 740), pixel(plain, 840, 885))
         expected = (15.5, 34.0, 68.2)
         checks.expect(name, "the night sky in navy, the ramp's colour at its row within the clouds' relief",
                       all(abs(sky[i] - want) <= want * 0.22 + 4 for i, want in enumerate(expected)), sky)
@@ -3810,7 +3812,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     # The laboratory's timings on the stage (MUN_SHELL_TIMING, src/framewatch.h):
     # with a log, each key's time to its frame is written; the stage goes
     # where it goes without one, and still draws nothing at rest.
-    steps = [{"wait": 1500, "probe": "settled"}, {"wait": 2000, "probe": "rest"}, {"wait": 300, "key": "right"},
+    steps = [{"wait": 2600, "probe": "settled"}, {"wait": 2000, "probe": "rest"}, {"wait": 300, "key": "right"},
              {"wait": 700, "key": "right"}, {"wait": 700, "key": "left"}, {"wait": 700, "probe": "moved"}]
     plain, _, _ = run("stage-timing-off", 1920, 1080, steps)
     log = shell.work / "stage-timing.log"
@@ -3968,7 +3970,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       probes["grid"]["zone"] == "content" and at["area"] == "grid" and at["focus"] == "Ember Vale", at)
         checks.expect(name, "two rows of three on screen, each with its cover drawn and its place under its title",
                       [c["title"] for c in at["covers"]] == titles[:6] and all(c["drawn"] for c in at["covers"])
-                      and [c["origin"] for c in at["covers"]] == ["Removable", "Console", "Console", "Removable", "Removable", "Removable"]
+                      and [c["origin"] for c in at["covers"]] == ["microSD", "Console", "Console", "microSD", "microSD", "microSD"]
                       and [c["selected"] for c in at["covers"]] == [True] + [False] * 5, at["covers"])
         checks.expect(name, "right and down move by one game and by one row",
                       probes["moved"]["games"]["focus"] == "Salt Circuit", probes["moved"]["games"]["focus"])
@@ -3987,7 +3989,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         checks.expect(name, "up from the first row reaches the filters; a filter applies as the focus reaches it",
                       at["area"] == "top" and at["filter"] == "console"
                       and at["titles"] == ["Northline", "Paper Orchard", "Zenith"], at)
-        checks.expect(name, "Removable lists the games on every medium, whatever its slot",
+        checks.expect(name, "microSD lists the games on every medium, whatever its slot",
                       probes["removable"]["games"]["filter"] == "removable"
                       and probes["removable"]["games"]["titles"] == ["Ember Vale", "Relay Ghost", "Salt Circuit", "Stillwater", "Zenith"],
                       probes["removable"]["games"])
@@ -4025,7 +4027,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     probes = {p["label"]: p for p in lines(output, "PROBE")}
     asked = [m for m in launchd.received if m.get("type") == "select"]
     at = probes.get("focus", {}).get("games", {})
-    checks.expect(name, "under Removable, a game also on the console is the medium's copy: shown and asked for",
+    checks.expect(name, "under microSD, a game also on the console is the medium's copy: shown and asked for",
                   at.get("filter") == "removable" and at.get("focus") == "Zenith" and at.get("focusKey") == "c1/zenith.mun"
                   and len(asked) == 1 and asked[0].get("key") == "c1/zenith.mun", (at, launchd.received))
 
@@ -4244,23 +4246,30 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       sorted(at["world"]["dashboard"]) == ["stageArc", "stageBar", "stageHints"], at["world"])
 
     # Back from a session: the game is still held, and the stage starts in
-    # its world, under what the session came to; B then returns to its cover.
+    # its world, a notice saying it was saved and how long it was played,
+    # with nothing to answer; B then returns to its cover. The launcher is
+    # told that it was seen once the notice has gone.
     name = "stage-world-return"
     probes, received, output = world_run(
-        name, [{"wait": 1800, "probe": "start"}] + keys("a") + [{"wait": 400, "probe": "seen"}] + keys("b") + [{"wait": 900, "probe": "back"}],
+        name, [{"wait": 1800, "probe": "start"}, {"wait": 5200, "probe": "seen"}] + keys("b") + [{"wait": 900, "probe": "back"}],
         first=opened, launcher={"type": "snapshot", "state": "idle",
                                 "last_result": {"session": "s1", "reason": "exited", "title": "Northline", "version": "1.0.0",
                                                 "card_id": "studio.north", "where": "console", "storage": "console",
-                                                "edition": "ed-northline"}})
+                                                "edition": "ed-northline", "played": 2539.6,
+                                                "saves": {"ok": True, "where": "console", "synced_at": 1796598457.6,
+                                                          "notes": [{"code": "saved", "saved_at": 1796598457.6}]}}})
     ok = len(probes) == 3
     checks.expect(name, "the stage answers every step after a session", ok, output[-900:])
     if ok:
         at = probes["start"]
         checks.expect(name, "after a session the stage is in the game's world, saying how the session ended",
                       at["world"]["open"] and at["world"]["title"] == "Northline" and at["destination"] == "games"
-                      and at["zone"] == "content" and at["dialog"] is not None
-                      and probes["seen"]["dialog"] is None and probes["seen"]["world"]["open"]
-                      and not any(m.get("type") == "release" for m in received[:1]), (at["world"], at["dialog"]))
+                      and at["zone"] == "content" and at["dialog"] is None
+                      and at["notice"] == {"icon": "row-play", "text": "Northline · Game saved", "detail": "42 min played"}
+                      and probes["seen"]["notice"] is None and probes["seen"]["world"]["open"]
+                      and not any(m.get("type") == "release" for m in received[:1]), (at["world"], at["dialog"], at["notice"]))
+        checks.expect(name, "the launcher is told once that it was seen",
+                      [m.get("type") for m in received].count("ack") == 1, received)
         kept = (shell.work / name / "state" / "settings.ini").read_text(encoding="utf-8")
         checks.expect(name, "the game that ran is kept as the last one, with where it saves and what held it, in the player's file",
                       probes["seen"]["home"]["last"] == {"title": "Northline", "version": "1.0.0", "edition": "ed-northline",
@@ -4273,6 +4282,18 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       not at["world"]["open"] and at["games"]["focus"] == "Northline" and at["games"]["area"] == "grid"
                       and [m.get("type") for m in received].count("release") == 1, (at["world"], at["games"]["focus"], received))
 
+    # A session that ended well and of which there is nothing to say but the
+    # game's name: nothing is shown, and it is not left waiting to be seen.
+    name = "stage-result-nothing"
+    probes, received, output = world_run(name, [{"wait": 1800, "probe": "start"}], first=opened,
+                                         launcher={"type": "snapshot", "state": "idle",
+                                                   "last_result": {"session": "s1", "reason": "closed_by_player", "title": "Northline",
+                                                                   "version": "1.0.0", "played": 40, "saves": {"ok": True, "notes": []}}})
+    at = probes.get("start") or {}
+    checks.expect(name, "a session with nothing to tell shows nothing, and the launcher is told so",
+                  at.get("dialog", 0) is None and at.get("notice", 0) is None
+                  and [m.get("type") for m in received].count("ack") == 1, (at, received, output[-300:]))
+
     # What the result says of the saves and of a failure, on the shell's
     # executable: the launcher's notes worded with their time, the place
     # they name, and nothing of the launcher's own sentences or detail.
@@ -4280,10 +4301,6 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     clock_time = time.strftime("%H:%M", time.localtime(saved_at))
     ended = {"session": "s1", "title": "Northline", "version": "1.0.0", "card_id": "studio.north", "message": words}
     for name, result, text, facts in (
-            ("stage-result-saved",
-             dict(ended, reason="exited", saves={"ok": True, "where": "console", "message": words, "synced_at": saved_at,
-                                                 "notes": [{"code": "saved", "saved_at": saved_at}]}),
-             "Northline · The game ended.", [f"Progress saved on this console ({clock_time})."]),
             ("stage-result-lost",
              dict(ended, reason="card_removed", detail="detalle del lanzador",
                   saves={"ok": False, "where": "card", "message": words,
@@ -4303,11 +4320,16 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         checks.expect(name, "the result is worded from its reason and its notes, with nothing of the launcher's sentences",
                       dialog.get("text") == text and dialog.get("facts") == facts, (dialog, output[-300:]))
 
-    # Home: the last game that got to start. At hand, Play starts it again
-    # (its world entered on the way); its medium out, Home asks for it and
-    # offers Games; nothing played, it offers Games. A game that did not
+    # Home: the last game that got to start. At hand, its first action
+    # starts it again (its world entered on the way): Continue when the
+    # launcher knows a save of it, Play when not. Not at hand, Home says so
+    # at its foot and stands on another: the one played last among those
+    # here, or one not played yet; with none, Universe. A game that did not
     # get to start is not kept.
     last = "[home]\nlast-title=Northline\nlast-version=1.0.0\nlast-edition={}\nlast-where=console\n"
+
+    def said_of(at, *names):
+        return {key: at.get(key) for key in names or ("mode", "title", "place", "note", "actions")}
     name = "stage-home-play"
     probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}, {"wait": 50, "grab": "home"}] + keys("a")
                                          + [{"wait": 1800, "probe": "played"}], settings=last.format("ed-northline"))
@@ -4315,56 +4337,99 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     checks.expect(name, "Home comes up with the last game", ok, output[-900:])
     if ok:
         at = probes["home"]["home"]
-        checks.expect(name, "the last game is at hand: its title, where it is, and Play",
-                      at["shown"] and at["chosen"] and at["mode"] == "play" and at["title"] == "Northline"
-                      and at["origin"] == "Console" and at["action"] == "Play" and probes["home"]["zone"] == "arc", at)
+        checks.expect(name, "the last game is at hand: its title, where it is, its cover and Play",
+                      at["shown"] and at["chosen"] and at["cover"] and at["room"] and at["when"] == ""
+                      and said_of(at) == {"mode": "resume", "title": "Northline", "place": "Console", "note": "", "actions": ["Play"]}
+                      and at["action"] == "Play" and probes["home"]["zone"] == "arc", at)
         kinds = [m.get("type") for m in received]
         checks.expect(name, "A plays it: chosen, its world entered, launched once",
                       kinds.count("select") == 1 and kinds.count("launch") == 1 and kinds.index("select") < kinds.index("launch")
                       and next(m for m in received if m.get("type") == "select").get("key") == "console/northline.mun"
                       and probes["played"]["world"]["open"] and probes["played"]["destination"] == "games", received)
 
+    # What the launcher counts of each game (services/mun-launchd/play_time.py).
+    # Yesterday at noon, and a game with a save: in both languages.
+    noon = time.mktime(time.localtime()[:3] + (12, 0, 0, 0, 0, -1)) - 24 * 3600
+
+    def with_ids(rows):
+        return [dict(row, id="studio." + row["edition"][3:]) for row in rows]
+    counted = {"locations": ["console", "c1", "usb1"], "packages": with_ids(packages_list)}
+    count = {"id": "studio.northline", "title": "Northline", "seconds": 12300.4, "last": noon, "saved": True}
+    for language, when, action in (("en", " · Last played yesterday · 3 h 25 min in all", "Continue"),
+                                   ("es", " · Última vez, ayer · 3 h 25 min en total", "Continuar")):
+        name = f"stage-home-continue-{language}"
+        probes, _, output = world_run(name, [{"wait": 1500, "probe": "home"}], shelves=counted,
+                                      settings=last.format("ed-northline") + f"[interface]\nlanguage={language}\n",
+                                      launcher={"type": "snapshot", "state": "idle", "played": [count]})
+        at = (probes.get("home") or {}).get("home") or {}
+        checks.expect(name, "a game with a save: when it was played last, for how long in all, and Continue",
+                      at.get("when") == when and at.get("actions") == [action], (at, output[-600:]))
+
     name = "stage-home-insert"
-    probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}] + keys("a") + [{"wait": 500, "probe": "games"}],
+    probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}] + keys("up", "right") + [{"wait": 200, "probe": "second"}]
+                                         + keys("a") + [{"wait": 500, "probe": "games"}],
                                          settings=last.format("ed-not-here"))
-    ok = len(probes) == 2
+    ok = len(probes) == 3
     checks.expect(name, "Home comes up with a last game that is not at hand", ok, output[-900:])
     if ok:
         at = probes["home"]["home"]
-        checks.expect(name, "a game of the library not at hand: Home names it, says it is not available and offers Games",
-                      at["mode"] == "unavailable" and at["title"] == "Northline" and at["action"] == "Open Games"
-                      and at["note"] == "This game is not available.", at)
-        checks.expect(name, "A goes to Games, in its grid, and asks the launcher for nothing",
+        checks.expect(name, "the last game not at hand and no other played: a new one, and what became of the last",
+                      said_of(at, "mode", "eyebrow", "title", "place", "when", "note", "actions")
+                      == {"mode": "new", "eyebrow": "New on your MUN", "title": "Ember Vale", "place": "microSD",
+                          "when": " · Not played yet", "note": "Northline, your last game, is not available.",
+                          "actions": ["Play", "See your 7 games"]}, at)
+        at = probes["second"]
+        checks.expect(name, "up goes to its actions and right to the second, offered as A",
+                      at["zone"] == "content" and at["home"]["active"] and at["home"]["focused"] == 1
+                      and at["home"]["action"] == "See your 7 games" and at["hints"] == ["A", "B"], (at["zone"], at["home"]))
+        checks.expect(name, "A on it goes to Games, in its grid, and asks the launcher for nothing",
                       probes["games"]["destination"] == "games" and probes["games"]["zone"] == "content"
                       and probes["games"]["games"]["area"] == "grid" and not probes["games"]["world"]["open"]
                       and not any(m.get("type") in ("select", "launch") for m in received), received)
 
-    # Played from removable storage: that storage is asked for while the
-    # reader holds none; with one in, it may be that one, the game no longer
-    # on it, and nothing is asked for. Opened from the console, or by a
-    # console that did not keep what held it: the same.
+    # The last game away and another played before it here: that one, though
+    # there are new ones. One here twice is two saves, and is not chosen.
+    name = "stage-home-recent"
+    before = time.localtime(noon - 60 * 24 * 3600)
+    day = time.strftime("%B ", before) + str(before.tm_mday) + ("" if before.tm_year == time.localtime().tm_year else f", {before.tm_year}")
+    counts = [dict(count, id=f"studio.{slug}", title=title, saved=saved, last=noon - 60 * 24 * 3600)
+              for slug, title, saved in (("away", "Away", True), ("zenith", "Zenith", True), ("salt-circuit", "Salt Circuit", False))]
+    probes, _, output = world_run(name, [{"wait": 1500, "probe": "home"}], settings=last.format("ed-not-here"),
+                                  shelves=dict(counted, packages=with_ids(packages_list) + [
+                                      dict(with_ids(packages_list)[6], key="c1/zenith-2.mun", edition="ed-zenith-2", location="c1")]),
+                                  launcher={"type": "snapshot", "state": "idle", "played": counts})
+    at = (probes.get("home") or {}).get("home") or {}
+    checks.expect(name, "the one played last among those here, with Play when it has no save",
+                  at.get("when") == f" · Last played {day} · 3 h 25 min in all"
+                  and said_of(at) == {"mode": "resume", "title": "Salt Circuit", "place": "microSD",
+                                  "note": "Northline, your last game, is not available.", "actions": ["Play"]}, (at, output[-600:]))
+
+    # Played from a microSD: it is said to be on one while the reader holds
+    # none; with one in, it may be that one, the game no longer on it, and
+    # that is not said. Opened from the console, or by a console that did
+    # not keep what held it: the same.
     removable = last.format("ed-not-here") + "last-storage=removable\n"
     alone = {"locations": ["console"], "packages": []}
-    asks = "Insert the storage this game is on to play it."
-    for name, settings, shelf, mode, note in (
-            ("stage-home-storage-out", removable, alone, "insert", asks),
-            ("stage-home-storage-in", removable, dict(alone, locations=["console", "c1"]), "unavailable", "This game is not available."),
-            ("stage-home-console-gone", removable.replace("removable", "console"), alone, "unavailable", "This game is not available."),
-            ("stage-home-storage-unknown", last.format("ed-not-here"), alone, "unavailable", "This game is not available.")):
+    away, gone_from = ("Northline, your last game, is on a microSD that is not inserted.",
+                       "Northline, your last game, is not available.")
+    for name, settings, shelf, note in (
+            ("stage-home-storage-out", removable, alone, away),
+            ("stage-home-storage-in", removable, dict(alone, locations=["console", "c1"]), gone_from),
+            ("stage-home-console-gone", removable.replace("removable", "console"), alone, gone_from),
+            ("stage-home-storage-unknown", last.format("ed-not-here"), alone, gone_from)):
         probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}], settings=settings, shelves=shelf)
         at = (probes.get("home") or {}).get("home") or {}
-        checks.expect(name, "Home asks for the storage only when it is certain that it is out",
-                      (at.get("mode"), at.get("note"), at.get("action")) == (mode, note, "Open Games"), (at, output[-600:]))
+        checks.expect(name, "Home says the last game is on a microSD only when it is certain that it is out",
+                      said_of(at, "mode", "note", "actions") == {"mode": "empty", "note": note, "actions": ["Enter Universe"]},
+                      (at, output[-600:]))
 
-    # Played from a whole card that is not in the reader: that card is
-    # asked for, and Games offered.
+    # Played from a whole card that is not in the reader.
     name = "stage-home-card-out"
     probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}],
                                          settings=last.format("ed-not-here").replace("last-where=console", "last-where=card"))
     at = (probes.get("home") or {}).get("home") or {}
-    checks.expect(name, "a whole card not in the reader: Home names the game, asks for its card and offers Games",
-                  at.get("mode") == "insert" and at.get("title") == "Northline" and at.get("action") == "Open Games"
-                  and at.get("note") == "Insert the card this game is on to play it.", (at, output[-600:]))
+    checks.expect(name, "a whole card not in the reader: Home says where its game is and stands on another",
+                  at.get("mode") == "new" and at.get("note") == away, (at, output[-600:]))
 
     # That card put in while Home is shown: the card service says it is valid
     # first and its edition later, in a message of its own ({"type":
@@ -4382,13 +4447,12 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     ok = len(probes) == 4
     checks.expect(name, "the stage answers every step as a card comes in", ok, output[-900:])
     if ok:
-        checks.expect(name, "Home asks for the card until its own edition is told",
-                      probes["out"]["home"]["mode"] == "insert" and probes["other"]["home"]["mode"] == "insert",
+        checks.expect(name, "Home says that its game is away until its own edition is told",
+                      probes["out"]["home"]["note"] == away and probes["other"]["home"]["note"] == away,
                       (probes["out"]["home"], probes["other"]["home"]))
         at = probes["in"]["home"]
         checks.expect(name, "with its edition told, Home has the game at hand: where it is, and Play",
-                      at["mode"] == "play" and at["title"] == "Northline" and at["origin"] == "Removable"
-                      and at["action"] == "Play", at)
+                      said_of(at) == {"mode": "resume", "title": "Northline", "place": "microSD", "note": "", "actions": ["Play"]}, at)
         checks.expect(name, "A plays it from the card, once",
                       [m.get("serial") for m in received if m.get("type") == "launch"] == ["NPT-north"]
                       and not any(m.get("type") == "select" for m in received), received)
@@ -4403,12 +4467,81 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     ok = len(probes) == 2
     checks.expect(name, "Home comes up on a console with no game", ok, output[-900:])
     if ok:
-        at = probes["games"]["home"]
-        checks.expect(name, "no game played and none here: Home offers Universe; a game that did not start is not kept",
-                      probes["home"]["home"]["mode"] == "discover" and at["action"] == "Discover games" and at["title"] == ""
-                      and at["note"] == "Discover what is coming to MUN." and at["last"] == {}
-                      and probes["games"]["destination"] == "universe" and probes["games"]["zone"] == "content",
-                      (probes["home"]["home"], at, probes["games"]["destination"]))
+        at = probes["home"]["home"]
+        checks.expect(name, "no game played and none here: ready to play, Universe's covers and the way into it",
+                      said_of(at) == {"mode": "empty", "title": "Your MUN is ready to play", "place": "", "note": "",
+                                      "actions": ["Enter Universe"]}
+                      and at["fan"] and not at["room"] and not at["cover"], at)
+        checks.expect(name, "a game that did not start is not kept, and A enters Universe",
+                      probes["games"]["home"]["last"] == {} and probes["games"]["destination"] == "universe"
+                      and probes["games"]["zone"] == "content", (probes["games"]["home"], probes["games"]["destination"]))
+
+    # Until the packages of a medium have been read, or the services have
+    # answered, Home says nothing of what there is.
+    name = "stage-home-wait"
+    reading = {"locations": ["console", "c1"], "packages": [dict(packages_list[1], state="reading")]}
+    probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}, {"wait": 2000, "probe": "read"}], shelves=reading,
+                                         then=[(2.4, {"type": "library", "library": dict(reading, packages=[packages_list[1]])})])
+    ok = len(probes) == 2
+    checks.expect(name, "Home comes up while a medium is read", ok, output[-900:])
+    if ok:
+        at = probes["home"]["home"]
+        checks.expect(name, "nothing is said until the packages have been read, and then of the game they bring",
+                      said_of(at) == {"mode": "wait", "title": "", "place": "", "note": "", "actions": []} and not at["fan"]
+                      and said_of(probes["read"]["home"], "mode", "title", "actions")
+                      == {"mode": "new", "title": "Stillwater", "actions": ["Play"]}, (at, probes["read"]["home"]))
+
+    # What the console says by itself (Notices.qml): a microSD put in, once
+    # its packages have been read and with how many games it brings; the
+    # connection lost, and still lost a moment later; a controller running
+    # low, once.
+    name = "stage-notice-medium"
+    shelf = {"locations": ["console"], "packages": [packages_list[0]]}
+    with_medium = dict(shelf, locations=["console", "c1"])
+    probes, received, output = world_run(
+        name, [{"wait": 1500, "probe": "before"}, {"wait": 2300, "probe": "reading"}, {"wait": 3200, "probe": "read"},
+               {"wait": 4200, "probe": "after"}], shelves=shelf,
+        then=[(2.4, {"type": "library", "library": dict(with_medium, packages=[packages_list[0], dict(packages_list[1], state="reading"),
+                                                                              dict(packages_list[3], state="reading")])}),
+              (5.4, {"type": "library", "library": dict(with_medium, packages=[packages_list[0], packages_list[1], packages_list[3]])})])
+    ok = len(probes) == 4
+    checks.expect(name, "the stage answers every step as a microSD comes in", ok, output[-900:])
+    if ok:
+        checks.expect(name, "a microSD put in is told once read, with its games, and the notice goes by itself",
+                      probes["before"]["notice"] is None and probes["reading"]["notice"] is None
+                      and probes["read"]["notice"] == {"icon": "microsd", "text": "microSD ready", "detail": "2 games"}
+                      and probes["after"]["notice"] is None and all(p["zone"] == "arc" for p in probes.values()),
+                      {label: p["notice"] for label, p in probes.items()})
+    name = "stage-notice-medium-in"
+    probes, received, output = world_run(name, [{"wait": 2600, "probe": "start"}], shelves=dict(with_medium, packages=packages_list[:2]))
+    checks.expect(name, "a microSD that was in as the shell started is not news",
+                  "start" in probes and probes["start"]["notice"] is None, (probes, output[-600:]))
+
+    name = "stage-notice-connection"
+    probes, received, output = world_run(name, [{"wait": 1500, "online": True}, {"wait": 200, "online": False}, {"wait": 2000, "online": True},
+                                                {"wait": 5600, "probe": "back"}, {"wait": 50, "online": False}, {"wait": 5600, "probe": "lost"}])
+    ok = len(probes) == 2
+    checks.expect(name, "the stage answers every step as the connection goes", ok, output[-900:])
+    if ok:
+        checks.expect(name, "a connection lost is told when it is still lost a moment later, and not when it came back",
+                      probes["back"]["notice"] is None and probes["lost"]["notice"]
+                      == {"icon": "set-network", "text": "Connection lost", "detail": "You can keep playing"},
+                      {label: p["notice"] for label, p in probes.items()})
+
+    name = "stage-notice-battery"
+
+    def pads(*levels):
+        return {"controllers": {"list": [{"name": f"Pad {n}", "address": f"00:0{n}", "battery": level, "charging": False}
+                                         for n, level in enumerate(levels)]}}
+    probes, received, output = world_run(name, [{"wait": 1500, **pads(60, 16)}, {"wait": 300, "probe": "well"}, {"wait": 50, **pads(60, 15)},
+                                                {"wait": 300, "probe": "low"}, {"wait": 4600, **pads(60, 14)}, {"wait": 300, "probe": "lower"}])
+    ok = len(probes) == 3
+    checks.expect(name, "the stage answers every step as a controller runs low", ok, output[-900:])
+    if ok:
+        checks.expect(name, "a controller running low is told by its number, once",
+                      probes["well"]["notice"] is None and probes["lower"]["notice"] is None and probes["low"]["notice"]
+                      == {"icon": "set-controllers", "text": "Controller 2", "detail": "15 % battery"},
+                      {label: p["notice"] for label, p in probes.items()})
     library = {"locations": ["console", "c1", "usb1"], "packages": packages_list}
 
     # The medium in the reader, a game with a MUN Shape identity (the reef
@@ -4574,20 +4707,20 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     name = "stage-world-reef-return"
     library = {"locations": ["console"], "packages": []}
     probes, received, output = world_run(
-        name, [{"wait": 2600, "probe": "start"}] + keys("a") + [{"wait": 400, "probe": "seen"}] + keys("b") + [{"wait": 2500, "probe": "back"}],
+        name, [{"wait": 2600, "probe": "start"}] + keys("b") + [{"wait": 2500, "probe": "back"}],
         first=dict(reef, edition="ed-reef"), late=0.6,
         launcher={"type": "snapshot", "state": "idle",
                   "last_result": {"session": "s3", "reason": "exited", "title": "Reef", "version": "1.0.0",
-                                  "card_id": "mun.test", "where": "card", "edition": "ed-reef"}})
+                                  "card_id": "mun.test", "where": "card", "edition": "ed-reef", "played": 7265}})
     library = {"locations": ["console", "c1", "usb1"], "packages": packages_list}
-    ok = len(probes) == 3
+    ok = len(probes) == 2
     checks.expect(name, "the stage answers every step after a session of the medium", ok, output[-900:])
     if ok:
         at = probes["start"]
         checks.expect(name, "after a session of the medium in the reader the stage is in its world, not on Home",
                       at["world"]["open"] and at["world"]["title"] == "Reef" and at["destination"] == "games"
-                      and at["dialog"] is not None and probes["seen"]["world"]["open"] and probes["seen"]["dialog"] is None
-                      and probes["seen"]["home"]["last"].get("title") == "Reef", (at["world"], at["destination"], at["dialog"]))
+                      and at["dialog"] is None and at["notice"] == {"icon": "row-play", "text": "Reef", "detail": "2 h 1 min played"}
+                      and at["home"]["last"].get("title") == "Reef", (at["world"], at["destination"], at["dialog"], at["notice"]))
         at = probes["back"]
         checks.expect(name, "B from there returns to the grid, the medium still in the reader and nothing asked of the launcher",
                       not at["world"]["open"] and at["games"]["titles"] == ["Reef"] and at["games"]["focus"] == "Reef"
@@ -4810,11 +4943,11 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     told = {"session": "s1", "reason": "exited", "title": "Northline", "version": "1.0.0", "card_id": "studio.north"}
     earlier = "[home]\nlast-title=Northline\nlast-version=1.0.0\nlast-edition=ed-northline\nlast-key=console/northline.mun\n"
     for name, settings, result, edition, mode in (
-            ("stage-home-restart", last.format("ed-northline") + "last-session=s1\n", told, "ed-northline", "play"),
-            ("stage-home-unheld", last.format("ed-northline") + "last-session=s0\n", told, "", "unavailable"),
+            ("stage-home-restart", last.format("ed-northline") + "last-session=s1\n", told, "ed-northline", "resume"),
+            ("stage-home-unheld", last.format("ed-northline") + "last-session=s0\n", told, "", "new"),
             ("stage-home-told", last.format("ed-other") + "last-session=s0\n",
-             dict(told, where="console", edition="ed-northline"), "ed-northline", "play"),
-            ("stage-home-earlier-file", earlier + "last-session=s1\n", told, "ed-northline", "play")):
+             dict(told, where="console", edition="ed-northline"), "ed-northline", "resume"),
+            ("stage-home-earlier-file", earlier + "last-session=s1\n", told, "ed-northline", "resume")):
         probes, received, output = world_run(name, [{"wait": 1800, "probe": "home"}], settings=settings,
                                              launcher={"type": "snapshot", "state": "idle", "last_result": result})
         kept = (shell.work / name / "state" / "settings.ini").read_text(encoding="utf-8")
@@ -4829,8 +4962,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}], settings=last.format("ed-another-northline"))
     at = (probes.get("home") or {}).get("home") or {}
     checks.expect(name, "a game of the same title and version but another edition is not the last game",
-                  at.get("mode") == "unavailable" and at.get("title") == "Northline" and at.get("action") == "Open Games"
-                  and at.get("note") == "This game is not available.", at)
+                  at.get("mode") == "new" and at.get("note") == gone_from, at)
 
     # A launch that ended before the game started (its medium taken out
     # while it was prepared) is not the last game played; and a launch or
@@ -5179,7 +5311,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     name = "stage-welcome"
     asked = internet_fake(shell.work / name / "network")
     steps = [{"wait": 600, "controllers": {"known": True, "pads": 1, "keyboards": 0}}, {"wait": 300, "probe": "welcome"},
-             {"wait": 50, "key": "left"}, {"wait": 100, "key": "a"}, {"wait": 500, "probe": "asked"},
+             {"wait": 50, "key": "right"}, {"wait": 100, "key": "a"}, {"wait": 500, "probe": "asked"},
              {"wait": 50, "key": "b"}, {"wait": 300, "probe": "back"}, {"wait": 50, "key": "a"},
              {"wait": 300, "key": "left"}, {"wait": 100, "key": "a"}, {"wait": 1500, "probe": "done"},
              {"wait": 300, "key": "right"}, {"wait": 500, "probe": "after"}]

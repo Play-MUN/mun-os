@@ -12,6 +12,10 @@ import MUN.Shell
 // own words only when it has nothing better.
 QtObject {
     readonly property bool spanish: ShellSettings.language === "es"
+    // The languages offered, in this order, each by its own name; the
+    // settings file takes no other (src/shellsettings.cpp, kLanguages).
+    readonly property var languages: [{ key: "en", name: "English" }, { key: "es", name: "Español" }]
+    readonly property int languageIndex: Math.max(0, languages.findIndex(language => language.key === ShellSettings.language))
 
     function t(en, es) { return spanish ? es : en }
 
@@ -256,6 +260,45 @@ QtObject {
                         ? t("The game could not be prepared", "No se pudo preparar el juego")
                         : t("Session finished", "Sesión finalizada")
         }
+    }
+
+    // A session that ended as the player meant it to, with nothing to tell
+    // of it but the game and its save: it needs no answer.
+    function endedWell(result) {
+        const saves = result.saves, notes = saves && saves.notes && typeof saves.notes.length === "number" ? saves.notes : []
+        for (let n = 0; n < notes.length; ++n)
+            if (notes[n].code !== "saved" && notes[n].code !== "no_save_asked")
+                return false
+        return (result.reason === "closed_by_player" || result.reason === "exited" && !result.code)
+            && !!result.title && (!saves || saves.ok === true) && platformText(result.platform) === ""
+    }
+    // ... and that says of a save that was kept.
+    function saveKept(saves) {
+        const notes = saves && saves.notes && typeof saves.notes.length === "number" ? saves.notes : []
+        for (let n = 0; n < notes.length; ++n)
+            if (notes[n].code === "saved")
+                return true
+        return !!saves && !!saves.synced_at
+    }
+    // When something was, in seconds since 1970, as said on `now`: "today,
+    // 18:40", "yesterday", or the day. "" for a day to come: a console
+    // without a battery-backed clock may have had it wrong, or has it now.
+    function dayAndTime(seconds, now) {
+        const at = new Date(seconds * 1000), midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+        if (!(seconds > 0) || at > now)
+            return ""
+        if (at >= midnight)
+            return t("today, ", "hoy a las ") + clock(at, ShellSettings.clockFormat)
+        midnight.setDate(midnight.getDate() - 1)
+        if (at >= midnight)
+            return t("yesterday", "ayer")
+        const day = at.toLocaleDateString(locale, t("MMMM d", "d 'de' MMMM"))
+        return at.getFullYear() === now.getFullYear() ? day : day + t(", ", " de ") + at.getFullYear()
+    }
+    // "42 min", "3 h 25 min"; "" under a minute.
+    function duration(seconds) {
+        const minutes = Math.floor((seconds || 0) / 60), hours = Math.floor(minutes / 60), rest = minutes % 60
+        return minutes === 0 ? "" : hours === 0 ? minutes + " min" : hours + " h" + (rest ? " " + rest + " min" : "")
     }
 
     // What happened, by the launcher's reason; its own sentence stays in

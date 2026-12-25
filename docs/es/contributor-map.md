@@ -42,7 +42,7 @@ Para preparar tu primer paquete, sigue [el ejemplo de MUN Collect](../library.md
 (en inglés). Si copias el juego a `MUN/` en una microSD exFAT, la partida
 se guarda en la consola. Una tarjeta que ocupa todo el medio conserva
 su propia partida. Si tienes la misma edición en la biblioteca de la
-consola y en la microSD, elige **Extraíble** para probar la copia de la
+consola y en la microSD, elige **microSD** para probar la copia de la
 microSD.
 
 En Juegos, elige la segunda carátula. A abre el mundo del juego y Jugar

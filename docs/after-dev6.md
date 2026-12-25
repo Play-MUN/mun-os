@@ -13,7 +13,7 @@ published image has them yet. An image built from this source does
 | A game closed with the system button is not Home's last game | It is, and a cancelled launch does not take its place ([runtime](runtime.md#the-system-button)) |
 | The system button can go unheard when it is pressed right after Play | It is heard from the moment the launch is accepted ([the system button](runtime.md#the-system-button)) |
 | How a game the launcher ended went down is not recorded | The launch record has the stage `stopped`; it also says what held a game of the library (`storage`) ([launch record](runtime.md#launch-record)) |
-| Home says a game is not available when its storage is out | It asks for that storage |
+| Home says a game is not available when its storage is out | It says that the game is on a microSD that is not inserted |
 | With the console on, Home goes on asking for the last game's card after it is put in | It offers the game |
 | A medium the console cannot read, such as one not formatted, can use up the card service's memory | It is refused at once, as not being ext4 |
 | On a light world the time, the game's name and MUN's mark can hardly be read | They stand on the game's own plate colour, and the row's words keep their contrast with every palette ([MUN Shape](shape.md#contrast)) |

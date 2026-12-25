@@ -68,7 +68,7 @@ Item {
                                             : beside && !chosen ? Tokens.withAlpha(Tokens.line, 0.69) : Tokens.ivory
             // Where this destination's name ends, for the one beside it.
             readonly property real nameEnd: x + name.x + name.width
-            readonly property Item before: beside ? nodes.itemAt(index - 1) : null
+            readonly property var before: beside ? nodes.itemAt(index - 1) : null
             readonly property real centre: root.width * modelData.at
             objectName: "stageNav-" + modelData.key
 

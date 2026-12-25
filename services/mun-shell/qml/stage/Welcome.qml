@@ -4,7 +4,7 @@ import MUN.Shell
 
 // The welcome: at the console's first start and after a console reset
 // (ShellSettings.welcomed, which a reset removes with the settings file).
-// With nothing to drive the console, a controller is paired first
+// With nothing to drive the console, a controller is connected first
 // (Pairing.qml, over this layer, in both languages); then the language is
 // chosen here, left and right, A to take it; then whether the console may
 // go online at all (services/mun-network: until it is allowed nothing
@@ -13,28 +13,28 @@ import MUN.Shell
 // welcome; Settings → Network changes it later.
 //
 // Every key goes here while it is shown (Stage.key()).
-Rectangle {
+Item {
     id: root
-    // Set by the stage: not welcomed yet, and the console on.
+    // Set by the stage: not welcomed yet, and the console on; and a layer
+    // over this one, which has the screen (Pairing.qml).
     property bool wanted: false
+    property bool covered: false
     readonly property bool shown: wanted
-    readonly property var languages: [{ key: "es", name: "Español" }, { key: "en", name: "English" }]
     // "language", then "internet".
     property string step: "language"
-    property int choice: ShellSettings.language === "es" ? 0 : 1
+    property int choice: I18n.languageIndex
     // Yes is 0, No is 1.
     property int internetChoice: 1
     signal sound(string name)
 
     objectName: "stageWelcome"
-    visible: shown
+    visible: veil.opacity > 0
     onShownChanged: {
         if (shown) {
             step = "language"
             internetChoice = 1
         }
     }
-    color: Tokens.withAlpha(Tokens.night, 0.97)
 
     function key(code, repeated) {
         const move = code === Qt.Key_Left || code === Qt.Key_Up ? -1 : code === Qt.Key_Right || code === Qt.Key_Down ? 1 : 0
@@ -42,16 +42,16 @@ Rectangle {
         const back = !repeated && [Qt.Key_Escape, Qt.Key_Back, Qt.Key_Backspace, Qt.Key_B].indexOf(code) >= 0
         if (root.step === "language") {
             if (move !== 0) {
-                const next = Math.max(0, Math.min(languages.length - 1, choice + move))
+                const next = Math.max(0, Math.min(I18n.languages.length - 1, choice + move))
                 if (next !== choice) {
                     choice = next
                     sound("move")
                 }
             } else if (accept) {
                 sound("enter")
-                ShellSettings.language = languages[choice].key
+                ShellSettings.language = I18n.languages[choice].key
                 root.step = "internet"
-                console.info("mun-shell: welcome: language " + languages[choice].key)
+                console.info("mun-shell: welcome: language " + ShellSettings.language)
             }
         } else if (move !== 0) {
             const next = Math.max(0, Math.min(1, internetChoice + move))
@@ -72,116 +72,119 @@ Rectangle {
         return true
     }
 
-    Column {
-        anchors.centerIn: parent
-        spacing: Tokens.px(26)
-        visible: root.step === "language"
+    // The stage's landscape, darker where the words are.
+    Rectangle {
+        id: veil
+        anchors.fill: parent
+        opacity: root.shown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: ShellSettings.reduceMotion ? 0 : 400 } }
+        gradient: Gradient {
+            GradientStop { position: 0; color: Tokens.withAlpha(Tokens.night, 0.72) }
+            GradientStop { position: 0.6; color: Tokens.withAlpha(Tokens.night, 0.45) }
+            GradientStop { position: 0.82; color: Tokens.withAlpha(Tokens.night, 0) }
+        }
+    }
 
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Te damos la bienvenida"
-            size: 48
-            weight: Tokens.semibold
-        }
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Welcome"
-            size: 34
-            color: Tokens.muted
-        }
-        Item { width: 1; height: Tokens.px(20) }
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Elige tu idioma · Choose your language"
-            size: 26
-            color: Tokens.muted
-        }
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Tokens.px(30)
-            Repeater {
-                model: root.languages
-                Rectangle {
-                    id: option
-                    required property var modelData
-                    required property int index
-                    readonly property bool chosen: index === root.choice
-                    objectName: "stageWelcome-" + modelData.key
-                    width: Tokens.px(300)
-                    height: Tokens.px(96)
-                    radius: Tokens.px(18)
-                    color: chosen ? Tokens.withAlpha(Tokens.accent, 0.16) : "transparent"
-                    border.width: Math.max(1, Tokens.px(chosen ? 3 : 1.5))
-                    border.color: chosen ? Tokens.accent : Tokens.withAlpha(Tokens.line, 0.5)
-                    Label {
-                        anchors.centerIn: parent
-                        text: option.modelData.name
-                        size: 32
-                        weight: option.chosen ? Tokens.semibold : Tokens.regular
-                        color: option.chosen ? Tokens.accent : Tokens.ivory
-                    }
+    // What there is to choose from, side by side and in as many rows as it
+    // takes, each as wide as its name needs.
+    component Options: Flow {
+        id: options
+        property var names: []           // { key, name }
+        property int chosen: 0
+        property string prefix: ""       // of each one's object name
+        readonly property real most: Tokens.px(1370)
+        width: Math.min(most, row.implicitWidth)
+        spacing: Tokens.px(30)
+        Repeater {
+            id: row
+            readonly property real implicitWidth: {
+                let whole = 0
+                for (let n = 0; n < count; ++n)
+                    whole += (itemAt(n) ? itemAt(n).width : 0) + (n > 0 ? options.spacing : 0)
+                return Math.ceil(whole)
+            }
+            model: options.names
+            Rectangle {
+                id: option
+                required property var modelData
+                required property int index
+                readonly property bool chosen: index === options.chosen
+                objectName: options.prefix + modelData.key
+                width: Math.max(Tokens.px(320), name.implicitWidth + Tokens.px(80))
+                height: Tokens.px(100)
+                radius: Tokens.px(18)
+                color: chosen ? Tokens.withAlpha(Tokens.accent, 0.16) : Tokens.withAlpha(Tokens.night, 0.5)
+                border.width: Math.max(1, Tokens.px(chosen ? 3 : 1.5))
+                border.color: chosen ? Tokens.accent : Tokens.withAlpha(Tokens.line, 0.5)
+                Label {
+                    id: name
+                    anchors.centerIn: parent
+                    text: option.modelData.name
+                    size: 34
+                    weight: option.chosen ? Tokens.semibold : Tokens.regular
+                    color: option.chosen ? Tokens.accent : Tokens.ivory
                 }
             }
         }
     }
 
     Column {
-        anchors.centerIn: parent
-        spacing: Tokens.px(26)
-        visible: root.step === "internet"
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Tokens.px(230)
+        width: Tokens.px(1600)
+        visible: root.shown && !root.covered && root.step === "language"
+        spacing: Tokens.px(64)
+        LayerTitle {
+            width: parent.width
+            texts: ["Choose your language", "Elige tu idioma"]
+        }
+        Options {
+            anchors.horizontalCenter: parent.horizontalCenter
+            names: I18n.languages
+            chosen: root.choice
+            prefix: "stageWelcome-"
+        }
+    }
 
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: I18n.t("Do you want an internet connection?", "¿Quieres conexión a internet?")
-            size: 44
-            weight: Tokens.semibold
-        }
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(root.width - Tokens.px(160), Tokens.px(1100))
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: I18n.t("MUN needs no connection to play. With it, the console can use a network cable or Wi-Fi. You can change it in Settings, Network.",
-                         "MUN no necesita conexión para jugar. Con ella, la consola puede usar un cable de red o el Wi-Fi. Puedes cambiarlo en Configuración, Red.")
-            size: 26
-            color: Tokens.muted
-        }
-        Item { width: 1; height: Tokens.px(20) }
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Tokens.px(30)
-            Repeater {
-                model: [{ key: "yes", name: I18n.t("Yes", "Sí") }, { key: "no", name: "No" }]
-                Rectangle {
-                    id: answer
-                    required property var modelData
-                    required property int index
-                    readonly property bool chosen: index === root.internetChoice
-                    objectName: "stageWelcome-internet-" + modelData.key
-                    width: Tokens.px(300)
-                    height: Tokens.px(96)
-                    radius: Tokens.px(18)
-                    color: chosen ? Tokens.withAlpha(Tokens.accent, 0.16) : "transparent"
-                    border.width: Math.max(1, Tokens.px(chosen ? 3 : 1.5))
-                    border.color: chosen ? Tokens.accent : Tokens.withAlpha(Tokens.line, 0.5)
-                    Label {
-                        anchors.centerIn: parent
-                        text: answer.modelData.name
-                        size: 32
-                        weight: answer.chosen ? Tokens.semibold : Tokens.regular
-                        color: answer.chosen ? Tokens.accent : Tokens.ivory
-                    }
-                }
+    Column {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Tokens.px(230)
+        width: Tokens.px(1600)
+        visible: root.shown && !root.covered && root.step === "internet"
+        spacing: Tokens.px(64)
+        Column {
+            width: parent.width
+            spacing: Tokens.px(22)
+            LayerTitle {
+                width: parent.width
+                texts: [I18n.t("Do you want an internet connection?", "¿Quieres conexión a internet?")]
             }
+            Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Tokens.px(1060)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: I18n.t("MUN needs no connection to play. With it, the console can use a network cable or Wi-Fi. You can change it in Settings, Network.",
+                             "MUN no necesita conexión para jugar. Con ella, la consola puede usar un cable de red o el Wi-Fi. Puedes cambiarlo en Configuración, Red.")
+                size: 28
+                color: Tokens.muted
+            }
+        }
+        Options {
+            anchors.horizontalCenter: parent.horizontalCenter
+            names: [{ key: "yes", name: I18n.t("Yes", "Sí") }, { key: "no", name: "No" }]
+            chosen: root.internetChoice
+            prefix: "stageWelcome-internet-"
         }
     }
 
     Hints {
+        visible: root.shown && !root.covered
         anchors.right: parent.right
         anchors.rightMargin: Tokens.px(44)
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Tokens.px(40)
-        hints: root.step === "language" ? [{ button: "A", text: "Elegir · Select" }]
+        hints: root.step === "language" ? [{ button: "A", text: "Select · Elegir" }]
              : [{ button: "B", text: I18n.t("Back", "Atrás") }, { button: "A", text: I18n.t("Select", "Elegir") }]
     }
 }

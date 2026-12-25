@@ -150,11 +150,13 @@ set(MUN_QML_FILES
     qml/BootLayer.qml
     qml/stage/Tokens.qml
     qml/stage/Label.qml
+    qml/stage/LayerTitle.qml
     qml/stage/Icon.qml
     qml/stage/TopBar.qml
     qml/stage/Welcome.qml
     qml/stage/NavArc.qml
     qml/stage/Hints.qml
+    qml/stage/Notices.qml
     qml/stage/ScreenHeader.qml
     qml/stage/SettingRow.qml
     qml/stage/StageDialog.qml

@@ -444,8 +444,8 @@ QtObject {
                 })
             }
         const options = [
-            choice(t("Language", "Idioma"), ["English", "Español"], I18n.spanish ? 1 : 0,
-                   i => ShellSettings.language = i === 1 ? "es" : "en"),
+            choice(t("Language", "Idioma"), I18n.languages.map(language => language.name), I18n.languageIndex,
+                   i => ShellSettings.language = I18n.languages[i].key),
             choice(t("Time format", "Formato de hora"), [t("24-hour", "24 horas"), t("12-hour", "12 horas")],
                    ShellSettings.clockFormat === "12h" ? 1 : 0, i => ShellSettings.clockFormat = i === 1 ? "12h" : "24h"),
             head(t("CLOCK", "RELOJ"))

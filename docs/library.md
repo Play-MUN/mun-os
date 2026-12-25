@@ -47,7 +47,7 @@ Then start the console with it in:
 ./mun play --card microsd
 ```
 
-**Games** lists MUN Collect as *Removable*, and its saves stay on the
+**Games** lists MUN Collect as *microSD*, and its saves stay on the
 console. The interface has no way yet to copy a game to the console's own
 library.
 
@@ -159,9 +159,9 @@ and drops it from the list when it disappears.
 **Games** replaces **Card** when the library is enabled. The stage, the
 interface the shell starts ([contributor map](contributor-map.md#experimental-interface)),
 shows a grid of covers in Games; the interface before it
-(`MUN_SHELL_DESIGN=orbital`) lists the available editions. Use **All**, **Console** or **Removable**
+(`MUN_SHELL_DESIGN=orbital`) lists the available editions. Use **All**, **Console** or **microSD**
 to choose where to look. When the same edition is in both places, **All**
-prefers the console copy. **Removable** opens the copy on the medium.
+prefers the console copy. **microSD** opens the copy on the medium.
 
 Select a game to open its pre-screen. A game whose MUN Shape brings a world
 has the screen: its world, the time and its title at the top and its row of

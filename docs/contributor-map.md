@@ -39,7 +39,7 @@ services to check the full journey.
 For a first package, follow [Try MUN Collect](library.md#try-mun-collect).
 A copy in `MUN/` on an exFAT microSD saves progress on the console.
 A whole card keeps its own save. If the same edition is in the
-console library and on the microSD, choose **Removable** to test the
+console library and on the microSD, choose **microSD** to test the
 microSD copy.
 
 In Games, select the second cover. A opens the game's world and Play starts

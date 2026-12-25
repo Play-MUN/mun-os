@@ -229,7 +229,10 @@ player is told. Directory-save games get neither `MUN_SAVE_FILE` nor
 ### What the player is told
 
 The session result carries the outcome as notes, each a stable code, and
-the shell words them under the result line in the console's language:
+the shell words them under the result line in the console's language. A
+session that ended as the player meant, with no note but `saved` or
+`no_save_asked`, needs no answer: a notice says "Game saved" when it was,
+and how long the game was played. Any other is told in a dialog:
 
 | Note | When | In English |
 | --- | --- | --- |

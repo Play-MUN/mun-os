@@ -309,9 +309,10 @@ function awakeChecks() {
 // I18n.qml's own functions, in one of the interface's two languages.
 function i18n(spanish) {
     const source = qml("I18n.qml");
-    const object = { spanish: spanish, notAvailable: spanish ? "No disponible todavía" : "Not available yet" };
+    const object = { spanish: spanish, notAvailable: spanish ? "No disponible todavía" : "Not available yet",
+                     ShellSettings: { clockFormat: "24h" } };
     for (const name of ["t", "clock", "errorTexts", "errorText", "cardError", "packageError", "launchError", "busyTexts", "releaseError",
-                        "sessionTitle", "sessionText", "saveNote", "savesText", "platformText"])
+                        "sessionTitle", "sessionText", "saveNote", "savesText", "platformText", "endedWell", "saveKept", "duration", "dayAndTime"])
         object[name] = bind(object, functionText(source, name, 4));
     return object;
 }
@@ -967,7 +968,7 @@ function homeChecks() {
     const renamed = { key: "removable/TOWER.mun", edition: edition, title: "Tower", places: ["removable"] };
     const another = { key: "console/fir.mun", edition: "f".repeat(64), title: "Tower", places: ["console"] };
     const pick = (last, all) => bind({ last: last, remembered: !!last.title, library: { all: all } },
-                                     handlerText(source, "readonly property var game", 4))();
+                                     handlerText(source, "readonly property var lastHere", 4))();
     const fromLibrary = { title: "Tower", edition: edition, where: "console" };
     const fromCard = { title: "Tower", edition: edition, where: "card" };
     for (const all of [[card, packaged], [packaged, card]]) {
@@ -985,8 +986,48 @@ function homeChecks() {
     check("Home: a game remembered without its edition is asked for", pick({ title: "Tower", edition: "", where: "console" }, [card, packaged]) === null);
     check("Home: a game remembered without its place is asked for", pick({ title: "Tower", edition: edition, where: "" }, [card, packaged]) === null);
     check("Home: nothing remembered, nothing taken", pick({}, [card, packaged]) === null);
+    // Without it, the one played last among those here, as the launcher
+    // orders them; not one that is here twice, which is two saves.
+    const tower = { id: "studio.tower", key: "a" }, fir = { id: "studio.fir", key: "b" }, twice = { id: "studio.fir", key: "c" };
+    const recent = (played, all) => bind({ LaunchClient: { played: played.map((id) => ({ id: id })) }, library: { all: all } },
+                                         handlerText(source, "readonly property var recent", 4))();
+    check("Home: the one played last among those here", recent(["studio.away", "studio.fir", "studio.tower"], [tower, fir]) === fir);
+    check("Home: a game here twice is not chosen for the player", recent(["studio.fir", "studio.tower"], [fir, tower, twice]) === tower);
+    check("Home: a game without an identifier is not taken for one that was played",
+          recent(["", "studio.away"], [{ id: "", key: "d" }]) === null);
 }
 homeChecks();
+
+// What is said of a game played (I18n.qml): on Home, and as it is left.
+function playedChecks() {
+    const now = new Date(2026, 11, 25, 9, 30, 0), at = (...when) => new Date(...when).getTime() / 1000;
+    for (const [spanish, today, yesterday] of [[false, "today, 08:05", "yesterday"], [true, "hoy a las 08:05", "ayer"]]) {
+        const language = spanish ? "Spanish" : "English", say = i18n(spanish);
+        check(language + ": how long: hours and minutes, and nothing under one minute",
+              [0, 59, 60, 2539.6, 3600, 12300, undefined].map((s) => say.duration(s)).join("|")
+              === "||1 min|42 min|1 h|3 h 25 min|", [0, 59, 60, 2539.6, 3600, 12300].map((s) => say.duration(s)).join("|"));
+        check(language + ": today with its time, from midnight on", say.dayAndTime(at(2026, 11, 25, 8, 5), now) === today
+              && say.dayAndTime(at(2026, 11, 25, 0, 0), now) !== yesterday, say.dayAndTime(at(2026, 11, 25, 8, 5), now));
+        check(language + ": the day before is yesterday", say.dayAndTime(at(2026, 11, 24, 23, 59), now) === yesterday
+              && say.dayAndTime(at(2026, 11, 24, 0, 0), now) === yesterday);
+        check(language + ": a time to come, or none, is not said",
+              say.dayAndTime(at(2026, 11, 25, 9, 31), now) === "" && say.dayAndTime(0, now) === "" && say.dayAndTime(undefined, now) === "");
+    }
+    // Which sessions need no answer: a notice, and no question.
+    const say = i18n(false), ok = { title: "Tower", reason: "exited", code: 0 };
+    const well = (more) => say.endedWell(Object.assign({}, ok, more));
+    check("a session that ended as the player meant needs no answer",
+          well({}) && well({ reason: "closed_by_player", code: 143 })
+          && well({ saves: { ok: true, notes: [{ code: "saved" }, { code: "no_save_asked" }] } }));
+    for (const more of [{ code: 1 }, { reason: "card_removed" }, { reason: "a_reason_of_tomorrow" }, { title: "" },
+                        { saves: { ok: false, notes: [] } }, { saves: { ok: true, notes: [{ code: "save_unconfirmed" }] } },
+                        { saves: { ok: true, notes: [{ code: "a_note_of_tomorrow" }] } }, { platform: { ok: false, code: "timeout", message: "words" } }])
+        check("a session with something to tell is asked about: " + JSON.stringify(more), !well(more));
+    check("a save is said to be kept only when a note, or its time, says so",
+          say.saveKept({ ok: true, notes: [{ code: "saved" }] }) && say.saveKept({ ok: true, synced_at: 1797214000 })
+          && !say.saveKept({ ok: true, notes: [{ code: "no_save_asked" }] }) && !say.saveKept({ ok: true, notes: [] }) && !say.saveKept(undefined));
+}
+playedChecks();
 
 // What a session leaves for Home and for the return to a world
 // (stage/GamesScreen.qml): the place and the edition the launcher says of

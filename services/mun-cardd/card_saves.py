@@ -462,8 +462,13 @@ def _write_save(mounter: Remounts, card: SavedCard, info: dict, data: bytes, gen
         # files, written the same way, under the console's save store. The
         # package is never written to, so nothing is remounted.
         store = Path(card.store)
-        store.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return _write_save_files(store, info, data, generation, current_generation, lambda: None, lambda: None)
+        try:
+            # A game's first save makes its directory: a full disk may refuse
+            # it here, before there is a file to write.
+            store.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return _write_save_files(store, info, data, generation, current_generation, lambda: None, lambda: None)
+        except OSError as exc:
+            raise _not_written(exc, on_console=True) from exc
     # Read once: the manager's thread clears it when the card is pulled. The
     # path is this insertion's alone (a slot is never reused), so a card put
     # in meanwhile is not behind it; the remount below refuses a card that
@@ -492,14 +497,29 @@ def _write_save(mounter: Remounts, card: SavedCard, info: dict, data: bytes, gen
         except CardError as exc:
             log(f"could not remount {card.slot} read-only after a failed save: {exc.detail or exc.message}")
 
-    return _write_save_files(mount, info, data, generation, current_generation, read_only_again, back_to_read_only)
+    try:
+        return _write_save_files(mount, info, data, generation, current_generation, read_only_again, back_to_read_only)
+    except OSError as exc:
+        raise _not_written(exc, on_console=False) from exc
+
+
+def _not_written(exc: OSError, *, on_console: bool) -> CardError:
+    """What the system refused while a save was being written, as the reason
+    the game and the interface are told, naming where that save is kept."""
+    if exc.errno == errno.ENOSPC:
+        return CardError("no_space", f"No hay espacio en la {'consola' if on_console else 'tarjeta'} para guardar la partida",
+                         str(exc))
+    if exc.errno == errno.EIO:
+        return CardError("sync_failed", f"La {'consola' if on_console else 'tarjeta'} devolvió un error al escribir", str(exc))
+    return CardError("write_failed", "No se pudo escribir la partida", str(exc))
 
 
 def _write_save_files(mount: Path, info: dict, data: bytes, generation: int, current_generation: Callable[[], int],
                       read_only_again: Callable[[], None], back_to_read_only: Callable[[], None]) -> dict:
     """The files of one save under `mount`, a card's mount or a directory of
     the console's save store; the two callables end the card's write window
-    and do nothing for the store."""
+    and do nothing for the store. What the system refuses is raised as it is
+    (OSError), once nothing is left half done; the caller says it."""
     target = save_path(mount, info)
     dir_fd = -1
     try:
@@ -545,19 +565,13 @@ def _write_save_files(mount: Path, info: dict, data: bytes, generation: int, cur
                 os.replace("save.json", keep_as, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         os.replace("save.json.tmp", "save.json", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         os.fsync(dir_fd)
-    except Exception as exc:
+    except Exception:
         # Whatever failed, foreseen or not: no temporary is left behind and
         # the card does not stay writable.
         if dir_fd >= 0:
             _unlink_quiet(dir_fd, "save.json.tmp")
         back_to_read_only()
-        if not isinstance(exc, OSError):
-            raise
-        if exc.errno == errno.ENOSPC:
-            raise CardError("no_space", "No hay espacio en la tarjeta para guardar la partida", str(exc))
-        if exc.errno == errno.EIO:
-            raise CardError("sync_failed", "La tarjeta devolvió un error al escribir", str(exc))
-        raise CardError("write_failed", "No se pudo escribir la partida", str(exc))
+        raise
     finally:
         if dir_fd >= 0:
             os.close(dir_fd)

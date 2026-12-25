@@ -343,7 +343,12 @@ QtObject {
                                              "No se pudo confirmar un guardado anterior de esta sesión.")
         // The game asked for no save: there is nothing to say of one.
         case "no_save_asked": return ""
-        case "not_saved": return t("The latest progress was not saved" + on + ".", "La última partida no se guardó" + on + ".")
+        case "not_saved":
+            // The one reason the player can do something about.
+            return note.error === "no_space"
+                 ? t("The latest progress was not saved: there is no space left" + on + ".",
+                     "La última partida no se guardó: no queda espacio" + on + ".")
+                 : t("The latest progress was not saved" + on + ".", "La última partida no se guardó" + on + ".")
         case "unchecked": return t("The console could not check whether the latest progress " + reached + ".",
                                    "No se pudo comprobar si la última partida " + reached + ".")
         case "save_unverified": return t("The console could not check whether the game was writing its saves, and did not copy them during play.",

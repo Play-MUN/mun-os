@@ -782,8 +782,12 @@ function savesChecks() {
         // the one is not saved, the other is not known. Two lines.
         const both = say.savesText({ ok: false, where: "card", notes: [{ code: "not_saved", error: "no_space" }, { code: "earlier_unconfirmed" }] });
         check(language + ": the last save refused and an earlier one unanswered are said apart",
-              both === (spanish ? "La última partida no se guardó en la tarjeta.\nNo se pudo confirmar un guardado anterior de esta sesión."
-                                : "The latest progress was not saved on the card.\nThe console could not confirm an earlier save of this session."), both);
+              both === (spanish ? "La última partida no se guardó: no queda espacio en la tarjeta.\nNo se pudo confirmar un guardado anterior de esta sesión."
+                                : "The latest progress was not saved: there is no space left on the card.\nThe console could not confirm an earlier save of this session."), both);
+        const full = say.savesText({ ok: false, where: "console", notes: [{ code: "not_saved", error: "no_space" }] });
+        check(language + ": a console with no space left is said as such, never as the card's",
+              full === (spanish ? "La última partida no se guardó: no queda espacio en la consola."
+                                : "The latest progress was not saved: there is no space left on this console."), full);
         // A result recorded by a launcher that sent no notes.
         check(language + ": no notes, saved: the plain line",
               say.savesText({ ok: true, message: words, synced_at: held }) === (spanish ? "Partida guardada." : "Progress saved."));

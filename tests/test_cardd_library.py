@@ -2,6 +2,7 @@
 and read, a package chosen as the active card, its saves in the console's
 save store, and what leaves when a package or its medium does."""
 
+import errno
 import io
 import json
 import os
@@ -406,6 +407,25 @@ class SelectTests(LibraryHarness):
         out = card_saves._copy_save_out(Path(self.card().store), self.card().info, target, log=cardd.log)
         self.assertEqual((out["present"], out["copied"]), (True, True), out)
         self.assertEqual(json.loads(target.read_text())["payload"], {"n": 1})
+
+    def test_a_full_console_says_so_at_the_first_save_and_at_the_next(self):
+        # The first save makes the game's directory, so a full disk refuses
+        # it there; the next one finds the directory and is refused at the
+        # file. The game is told the same, and nothing is left half written.
+        full = OSError(errno.ENOSPC, "No space left on device")
+        self.select("console/hello.mundisk")
+        store = Path(self.card().store)
+        self.assertFalse(store.exists())
+        with patch.object(os, "mkdir", side_effect=full):
+            first = self.save()
+        self.assertEqual((first["ok"], first["error"]["code"]), (False, "no_space"))
+        self.assertIn("en la consola", first["error"]["message"])
+        self.assertTrue(self.save(payload={"n": 1})["ok"])
+        with patch.object(os, "write", side_effect=full):
+            later = self.save(payload={"n": 2})
+        self.assertEqual((later["ok"], later["error"]["code"]), (False, "no_space"))
+        kept = [path for path in store.rglob("*") if path.is_file()]
+        self.assertEqual([json.loads(path.read_text())["payload"] for path in kept], [{"n": 1}])
 
     def test_a_directory_save_is_kept_the_same_way(self):
         info = game_info(**DIRECTORY)

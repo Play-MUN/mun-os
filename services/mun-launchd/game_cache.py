@@ -18,8 +18,8 @@ game writes into its cache while it runs, and only the kernel can bound that
 growth: when the volume is full, a write into a cache fails (engines and
 drivers then go on without caching) and the console's own storage, with
 the system, the library and the saves on it, is untouched. A cache is
-granted only when that volume is mounted (`volume_ready`); without it the
-game starts without one.
+granted only on that volume, mounted and with every block its own
+(`volume_fault`, asked at every launch); otherwise the game starts without one.
 
 Its blocks stay allocated only while nothing gives them back. A discard on the
 loop device punches a hole in the image, and the volume would then take those
@@ -27,7 +27,9 @@ blocks a second time, from the space for saves. Three things keep them:
 mkfs.ext4 is told not to discard what was just allocated; at each mount the
 device is told to take no discard (`hold_volume`, mun-cache-hold.service), so
 that the periodic trim of the console's file systems (fstrim.service) passes it
-by; and at each boot an image with holes gets its blocks back, or goes.
+by; and at each boot an image with holes gets its blocks back, or goes. Any of
+them can fail on a console that goes on running, so a launch trusts none and
+looks at the device and at the image themselves.
 
 A cache is an optimisation and is never a save. It is dropped whole when the
 OS build changes (a new image may carry another graphics driver; Mesa tells
@@ -46,10 +48,12 @@ on screen, and waits for it no longer than it chooses.
 Everything under data/ was written by a game and is untrusted: sizes are read
 without following links, and removal never follows them either.
 """
+import fcntl
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -128,9 +132,75 @@ def tree_size(path: Path) -> int:
     return total
 
 
-def volume_ready(root: Path) -> bool:
-    """Whether the caches' own file system is mounted at `root`: the only place a cache is granted."""
-    return os.path.ismount(root)
+# linux/fiemap.h: FS_IOC_FIEMAP, struct fiemap (start, length, flags, extents given, room for them),
+# struct fiemap_extent (logical, physical, length, flags) and the flags read here.
+_FIEMAP = 0xC020660B
+_FIEMAP_HEAD = struct.Struct("=QQLLL4x")
+_FIEMAP_EXTENT = struct.Struct("=QQQ16xL12x")
+_EXTENT_LAST, _EXTENT_UNKNOWN = 0x1, 0x2
+_EXTENTS_AT_ONCE = 256
+
+
+def unallocated(image: Path) -> int:
+    """Bytes of `image` with no block of their own; OSError where the file system cannot tell.
+
+    By the file's block map. Neither shorter way answers it: st_blocks counts
+    the map's own blocks too, which can make up for a hole, and SEEK_HOLE takes
+    a block allocated and not yet written for one."""
+    fd = os.open(image, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        size = os.fstat(fd).st_size
+        done = held = 0
+        while done < size:
+            answer = bytearray(_FIEMAP_HEAD.size + _EXTENTS_AT_ONCE * _FIEMAP_EXTENT.size)
+            _FIEMAP_HEAD.pack_into(answer, 0, done, size - done, 0, 0, _EXTENTS_AT_ONCE)
+            fcntl.ioctl(fd, _FIEMAP, answer)
+            given, flags = _FIEMAP_HEAD.unpack_from(answer)[3], _EXTENT_LAST
+            for at in range(given):
+                start, _, length, flags = _FIEMAP_EXTENT.unpack_from(
+                    answer, _FIEMAP_HEAD.size + at * _FIEMAP_EXTENT.size)
+                if not flags & _EXTENT_UNKNOWN:         # unknown: promised to a write, not allocated yet
+                    held += min(start + length, size) - max(start, done)
+                done = start + length
+            if flags & _EXTENT_LAST:
+                break
+        return size - held
+    finally:
+        os.close(fd)
+
+
+def _device(mount: Path, image: Path, devices: Path) -> Path:
+    """The loop device mounted at `mount`, known by the file behind it, never by its number: a mount
+    takes any free one. OSError when it is not a loop device or has something else than `image` behind."""
+    number = os.stat(mount).st_dev
+    device = devices / f"{os.major(number)}:{os.minor(number)}"
+    behind = (device / "loop" / "backing_file").read_text(encoding="utf-8").rstrip("\n")
+    if behind != str(image):
+        raise OSError(f"what is mounted at {mount} is kept in {behind}, not in {image}")
+    return device
+
+
+def _takes_discard(device: Path) -> bool:
+    return (device / "queue" / "discard_max_bytes").read_text(encoding="ascii").strip() != "0"
+
+
+def volume_fault(root: Path) -> Optional[str]:
+    """Why no cache can be granted at `root`, or None when what games write there is bounded.
+
+    Mounted is not enough. Where the hold failed (mun-cache-hold.service), a
+    trim may have given blocks of the image back, and a hold that comes later
+    does not return them: a cache would grow into the space for saves. No unit's
+    state is asked for or waited for: a volume not held yet has no caches yet."""
+    if not os.path.ismount(root):
+        return f"no cache volume at {root}"
+    try:
+        # In this order: a device that takes no discard cannot lose a block after they are counted.
+        if _takes_discard(_device(root, VOLUME_IMAGE, BLOCK_DEVICES)):
+            return f"the device at {root} takes discards, and a trim could give the volume's blocks back"
+        missing = unallocated(VOLUME_IMAGE)
+    except (OSError, UnicodeError) as exc:
+        return f"the cache volume cannot be checked: {exc}"
+    return f"{missing // 1024} KiB of {VOLUME_IMAGE} have no block of their own" if missing else None
 
 
 def pressed(root: Path) -> bool:
@@ -174,9 +244,10 @@ def prepare(root: Path, key: Optional[str], build: Optional[str], uid: int, gid:
     """The data directory to bind into a session for the game `key`, or None (no cache this time)."""
     if key is None or build is None:
         return None
-    if not volume_ready(root):
-        # Never on the console's own storage: there nothing would bound a game's writes.
-        log(f"game cache: no cache volume at {root}; this session has none")
+    fault = volume_fault(root)
+    if fault is not None:
+        # Never where a game's writes could take the console's own storage.
+        log(f"game cache: {fault}; this session has none")
         return None
     try:
         os.chmod(root, 0o700)
@@ -352,25 +423,17 @@ def hold_volume(image: Path = VOLUME_IMAGE, mount: Path = VOLUME_MOUNT, devices:
     """Have the loop device mounted at `mount` take no discard, so that no trim gives back the image's blocks.
 
     The setting is the device's, and a mount takes any free one: it is made at
-    every mount. The device is known by the file behind it, never by its number:
-    one with something else behind is left alone.
+    every mount. A device with something else than `image` behind is left alone.
     True once the device says that it takes none."""
     try:
-        number = os.stat(mount).st_dev
-        device = devices / f"{os.major(number)}:{os.minor(number)}"
-        behind = (device / "loop" / "backing_file").read_text(encoding="utf-8").rstrip("\n")
-        if behind != str(image):
-            log(f"cache volume: what is mounted at {mount} is kept in {behind}, not in {image}; left as it is")
-            return False
-        discard = device / "queue" / "discard_max_bytes"
-        discard.write_text("0", encoding="ascii")
-        if discard.read_text(encoding="ascii").strip() != "0":
-            log(f"cache volume: {discard} did not take 0; a trim can give the volume's blocks back")
-            return False
+        device = _device(mount, image, devices)
+        (device / "queue" / "discard_max_bytes").write_text("0", encoding="ascii")
+        if not _takes_discard(device):
+            return True
+        log(f"cache volume: {device} did not take 0 for its discards; games run without caches")
     except (OSError, UnicodeError) as exc:
-        log(f"cache volume: {exc}; a trim can give the volume's blocks back")
-        return False
-    return True
+        log(f"cache volume: {exc}; games run without caches")
+    return False
 
 
 if __name__ == "__main__":

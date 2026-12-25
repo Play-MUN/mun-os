@@ -178,6 +178,11 @@ there by itself). Games of the other profiles have none.
   can, gets them back and keeps what it holds, if 1 GiB still stays free
   then; if not, it is removed and games run without caches until there is
   room.
+- **Granted only when that holds.** At every launch the launcher asks the
+  kernel whether the mounted device is this volume's, takes no discard and has
+  every block of its image allocated. If any of it fails or cannot be read, the
+  game starts without a cache and the launcher's log says why. Blocks lost
+  while the console runs come back at its next start.
 - **Regenerable, never a save.** Nothing in it is backed up, copied with a
   game or kept by a reset. A game must start, more slowly, with it empty.
 - **Bounded at each launch.** A game's cache past 512 MiB is emptied at its
@@ -192,8 +197,8 @@ there by itself). Games of the other profiles have none.
   (another image may carry another graphics driver) is emptied.
 - **Not always there.** A game whose edition the console has not read yet,
   or a console without the volume (no room for it, or it could not be
-  mounted), starts without one: no `XDG_CACHE_HOME`, the driver told to keep
-  nothing (`MESA_SHADER_CACHE_DISABLE`), and the launch goes on.
+  mounted or checked), starts without one: no `XDG_CACHE_HOME`, the driver
+  told to keep nothing (`MESA_SHADER_CACHE_DISABLE`), and the launch goes on.
 
 ## Compositor
 

@@ -1,7 +1,9 @@
 """A game's cache on the console (services/mun-launchd/game_cache.py, docs/runtime.md: Cache)."""
+import errno
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -49,7 +51,8 @@ class Prepare(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "cache"
         self.root.mkdir()
-        mounted = patch.object(game_cache, "volume_ready", lambda root: root == self.root)
+        mounted = patch.object(game_cache, "volume_fault",
+                               lambda root: None if root == self.root else f"no cache volume at {root}")
         mounted.start()
         self.addCleanup(mounted.stop)
         # Empty unless a test says otherwise: how full this computer's own disk is decides nothing here.
@@ -168,7 +171,7 @@ class Prepare(unittest.TestCase):
     def test_without_a_place_for_it_the_game_starts_without_one(self):
         blocked = Path(self.tmp.name) / "file"
         blocked.write_text("")
-        with patch.object(game_cache, "volume_ready", lambda root: True):
+        with patch.object(game_cache, "volume_fault", lambda root: None):
             self.assertIsNone(game_cache.prepare(blocked / "cache", "game@" + EDITION, "b1", os.getuid(),
                                                  os.getgid(), log=self.logged.append))
         self.assertIn("this session has none", self.logged[-1])
@@ -397,8 +400,8 @@ class Volume(unittest.TestCase):
         self.assertFalse(self.image.exists())
 
 
-class Hold(unittest.TestCase):
-    """The mounted volume's device takes no discard (hold_volume), told by the file behind it."""
+class Mounted(unittest.TestCase):
+    """A volume mounted at `self.mount`, its device as /sys/dev/block shows it: as a fresh mount leaves it, not held."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -411,6 +414,10 @@ class Hold(unittest.TestCase):
         self.behind, self.discard = self.device / "loop" / "backing_file", self.device / "queue" / "discard_max_bytes"
         self.behind.write_text("/var/lib/mun/cache.img\n")
         self.discard.write_text("4294966784\n")
+
+
+class Hold(Mounted):
+    """The mounted volume's device takes no discard (hold_volume), told by the file behind it."""
 
     def hold(self):
         return game_cache.hold_volume(mount=self.mount, devices=self.device.parent, log=self.logged.append)
@@ -434,6 +441,111 @@ class Hold(unittest.TestCase):
         self.discard.symlink_to(os.devnull)
         self.assertFalse(self.hold())
         self.assertIn("did not take 0", self.logged[-1])
+
+
+class Granted(Mounted):
+    """A launch gets a cache only on a volume whose blocks are its own, whatever became of the units that see to it."""
+    SIZE = 1024 * KIB
+    WRITTEN, UNWRITTEN, PROMISED = 0, 0x800, 0x2 | 0x4      # fiemap.h: UNWRITTEN; UNKNOWN with DELALLOC
+
+    def setUp(self):
+        super().setUp()
+        self.image = self.mount / "cache.img"
+        self.image.write_bytes(b"\0" * self.SIZE)
+        self.behind.write_text(f"{self.image}\n")
+        self.discard.write_text("0\n")
+        self.extents = [(0, self.SIZE, self.UNWRITTEN)]
+        for patched in (patch.object(game_cache, "VOLUME_IMAGE", self.image),
+                        patch.object(game_cache, "BLOCK_DEVICES", self.device.parent),
+                        patch.object(game_cache.os.path, "ismount", lambda path: path == self.mount),
+                        patch("fcntl.ioctl", self.fiemap)):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def fiemap(self, fd, request, answer):
+        """FS_IOC_FIEMAP over `self.extents`, laid out as linux/fiemap.h has it."""
+        self.assertEqual(request, 0xC020660B)
+        start, length, _, _, room, _ = struct.unpack_from("=QQIIII", answer)
+        found = [e for e in self.extents if e[0] + e[1] > start and e[0] < start + length][:room]
+        struct.pack_into("=I", answer, 20, len(found))
+        for at, (logical, size, flags) in enumerate(found):
+            last = 0x1 if (logical, size, flags) == self.extents[-1] else 0
+            struct.pack_into("=QQQQQIIII", answer, 32 + 56 * at, logical, 4096, size, 0, 0, flags | last, 0, 0, 0)
+        return 0
+
+    def granted(self):
+        return game_cache.prepare(self.mount, "game@" + EDITION, "b1", os.getuid(), os.getgid(),
+                                  log=self.logged.append) is not None
+
+    def refused(self, why):
+        self.assertFalse(self.granted())
+        self.assertIn(why, self.logged[-1])
+        self.assertFalse((self.mount / ("game@" + EDITION)).exists(), "nothing is made for it either")
+
+    def test_a_held_volume_with_every_block_grants(self):
+        self.assertTrue(self.granted())
+        self.assertEqual(self.logged, [])
+
+    def test_a_mount_whose_hold_failed_does_not(self):
+        self.discard.write_text("4294966784\n")
+        self.refused("takes discards")
+
+    def test_a_hold_that_came_after_a_trim_does_not_until_the_blocks_are_back(self):
+        self.extents = [(0, 256 * KIB, self.WRITTEN), (512 * KIB, 512 * KIB, self.UNWRITTEN)]
+        self.refused(f"256 KiB of {self.image} have no block")
+        self.extents = [(0, 256 * KIB, self.WRITTEN), (256 * KIB, 768 * KIB, self.UNWRITTEN)]
+        self.assertTrue(self.granted())
+
+    def test_one_missing_block_is_enough_wherever_it_is(self):
+        block, whole = 4 * KIB, self.SIZE
+        for extents in ([(block, whole - block, 0)], [(0, whole - block, 0)],
+                        [(0, block, 0), (2 * block, whole - 2 * block, 0)],
+                        [(0, block, self.PROMISED), (block, whole - block, 0)]):
+            with self.subTest(extents=extents):
+                self.extents = extents
+                self.refused("4 KiB of")
+        self.extents = []
+        self.refused("1024 KiB of")
+
+    def test_a_map_longer_than_one_answer_is_read_to_its_end(self):
+        block = 512
+        self.extents = [(at, block, self.UNWRITTEN) for at in range(0, self.SIZE, block)]
+        self.assertTrue(self.granted())
+        del self.extents[-2]
+        self.assertEqual(game_cache.unallocated(self.image), block)
+
+    def test_a_device_that_cannot_be_read_or_is_another_does_not(self):
+        self.behind.write_text("/var/lib/mun/other.img\n")
+        self.refused("not in")
+        self.behind.write_text(f"{self.image} (deleted)\n")
+        self.refused("not in")
+        self.behind.write_text(f"{self.image}\n")
+        self.discard.unlink()
+        self.refused("cannot be checked")
+
+    def test_a_file_system_that_cannot_tell_does_not(self):
+        with patch("fcntl.ioctl", side_effect=OSError(errno.EOPNOTSUPP, "Operation not supported")):
+            self.refused("cannot be checked")
+
+
+class Blocks(unittest.TestCase):
+    """unallocated() against the kernel itself."""
+
+    @unittest.skipUnless(hasattr(os, "posix_fallocate") and shutil.which("fallocate"), "needs Linux with util-linux")
+    def test_a_hole_of_one_block_is_seen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "image"
+            with image.open("wb") as file:
+                os.posix_fallocate(file.fileno(), 0, 8192 * KIB)
+            try:
+                self.assertEqual(game_cache.unallocated(image), 0, "allocated, though never written")
+            except OSError as exc:
+                if exc.errno in (errno.EOPNOTSUPP, errno.ENOTTY):
+                    self.skipTest("this file system gives no map of a file's blocks")
+                raise
+            punch = ["fallocate", "--punch-hole", "--offset", str(1024 * KIB), "--length", str(4 * KIB), str(image)]
+            subprocess.run(punch, check=True)
+            self.assertEqual(game_cache.unallocated(image), 4 * KIB)
 
 
 if __name__ == "__main__":

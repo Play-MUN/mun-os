@@ -120,6 +120,9 @@ Stage {
                 stage.find(stage.contentItem, "stageUniverse")),
             notice: (n => n.shown ? { text: stage.find(n, "stageNoticeText").text, detail: stage.find(n, "stageNoticeDetail").text,
                                       icon: n.notice.icon } : null)(stage.find(stage.contentItem, "stageNotices")),
+            // Where the notice's plate and the time in a game's world are, top and foot.
+            tops: ["stageNotice", "stageWorldClockGlass"].map(name => stage.find(stage.contentItem, name)).map(
+                item => (at => [at.y, at.y + item.height])(item.mapToItem(stage.contentItem, 0, 0))),
             badge: (h => h.visible ? h.badge : "")(stage.find(stage.contentItem, "stageHeader")),
             hints: stage.find(stage.contentItem, "stageHints") ? stage.find(stage.contentItem, "stageHints").hints.map(h => h.button) : [],
             starting: stage.starting,
@@ -139,6 +142,7 @@ Stage {
                 const panel = stage.find(stage.contentItem, "stageWorldPanel")
                 const cover = stage.find(panel, "stageWorldCover")
                 return { open: games.worldOpen, index: games.worldIndex, title: panel.visible ? panel.title : "",
+                         titleCut: stage.find(panel, "stageWorldTitle").truncated,
                          actions: games.worldOpen ? games.worldActions.map(a => a.label) : [],
                          drawn: stage.find(stage.contentItem, "stageWorld").parent.drawn, phase: Shape.phase, source: Shape.source,
                          sounds: SystemSounds.gameSounds,

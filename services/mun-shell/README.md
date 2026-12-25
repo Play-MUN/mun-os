@@ -596,8 +596,8 @@ screen, so nothing changes while the world moves. A name too long for its
 room beside the time ends in an ellipsis.
 
 What needs no answer is said in a notice (`Notices.qml`): a plate that
-comes down from the top, stays 4.2 s and goes, with the controller left
-where it is. There are four:
+comes down from the top, under the time in a game's world, stays 4.2 s and
+goes, with the controller left where it is. There are four:
 
 - a session that ended as the player meant, by the game itself or with the
   system button: that its save was kept, when it was, and for how long it

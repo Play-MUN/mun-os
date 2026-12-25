@@ -20,7 +20,11 @@ Item {
     // The stage's top bar, for the time, the network and the moon.
     property var bar
 
+    // Where the time ends while it is in the middle of the top, or 0.
+    readonly property real clockFoot: visible && worldShown ? top.clockFoot : 0
+
     WorldTop {
+        id: top
         visible: root.worldShown
         anchors.fill: parent
         bar: root.bar

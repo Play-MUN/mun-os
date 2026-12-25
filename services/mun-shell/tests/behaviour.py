@@ -4282,6 +4282,32 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       not at["world"]["open"] and at["games"]["focus"] == "Northline" and at["games"]["area"] == "grid"
                       and [m.get("type") for m in received].count("release") == 1, (at["world"], at["games"]["focus"], received))
 
+    # A title longer than the room beside the cover is told whole, in two lines.
+    name = "stage-world-title-long"
+    probes, received, output = world_run(
+        name, [{"wait": 1800, "probe": "start"}],
+        first=dict(opened, info=dict(opened["info"], title="Northline: the last winter")),
+        launcher={"type": "snapshot", "state": "idle",
+                  "last_result": {"session": "s1", "reason": "exited", "title": "Northline: the last winter", "version": "1.0.0",
+                                  "played": 40, "saves": {"ok": True, "notes": []}}})
+    at = (probes.get("start") or {}).get("world") or {}
+    checks.expect(name, "a game's page tells a long title whole",
+                  at.get("open") and at["title"] == "Northline: the last winter" and at["titleCut"] is False, (at, output[-600:]))
+
+    # With a world of its own the game's time is in the middle of the top,
+    # where a notice comes down.
+    name = "stage-world-return-reef"
+    drawn = record(insertion(907), export(exports, insertion(907), SAMPLES / "reef"))
+    probes, received, output = world_run(
+        name, [{"wait": 3200, "probe": "start"}], first=dict(opened, insertion=drawn["insertion"], shape=drawn["shape"]),
+        launcher={"type": "snapshot", "state": "idle",
+                  "last_result": {"session": "s1", "reason": "exited", "title": "Northline", "version": "1.0.0", "played": 600,
+                                  "saves": {"ok": True, "notes": []}}})
+    at = probes.get("start") or {}
+    (notice, _), (_, clock) = at.get("tops") or ((0, 0), (0, 0))
+    checks.expect(name, "a notice stands under the time of the game's world, and covers none of it",
+                  at.get("notice") and at["world"]["open"] and notice > clock > 0, (at.get("tops"), at.get("notice"), output[-600:]))
+
     # A session that ended well and of which there is nothing to say but the
     # game's name: nothing is shown, and it is not left waiting to be seen.
     name = "stage-result-nothing"

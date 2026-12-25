@@ -12,6 +12,9 @@ Item {
     property bool ready: false
     // The Games screen, which knows the games at hand.
     property var library: null
+    // What stands in the middle of the top ends here: a notice comes down
+    // under it. 0: nothing does.
+    property real below: 0
 
     // { icon, text, detail, done }: `done`, if any, is called once it has
     // been seen or another took its place.
@@ -151,7 +154,7 @@ Item {
         objectName: "stageNotice"
         readonly property int change: ShellSettings.reduceMotion ? 0 : 1
         anchors.horizontalCenter: parent.horizontalCenter
-        y: root.shown ? Tokens.px(88) : -Tokens.px(102)
+        y: Math.max(Tokens.px(88), root.below > 0 ? root.below + Tokens.px(24) : 0) - (root.shown ? 0 : Tokens.px(190))
         opacity: root.shown ? 1 : 0
         visible: opacity > 0
         Behavior on y { NumberAnimation { duration: 420 * plate.change; easing.type: Easing.OutBack; easing.overshoot: 0.8 } }

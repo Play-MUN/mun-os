@@ -374,7 +374,7 @@ QImage StageImages::backdrop(QRgb glow, const QSize &requestedSize, bool overWor
         if (!layer.isNull())
             painter.drawImage(QRect(0, kHeight - designHeight(layer) + kGroundDrop, kWidth, designHeight(layer)), layer);
     };
-    const QImage sky(overWorld ? QString() : kDir + QStringLiteral("sky.png"));
+    const QImage sky = overWorld ? QImage() : QImage(kDir + QStringLiteral("sky.png"));
     if (overWorld) {
         // Over a game's world there is no sky of the stage's: the world
         // shows through, darkening into the night above the horizon, where

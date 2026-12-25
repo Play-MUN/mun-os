@@ -588,6 +588,7 @@ Window {
         }
 
         WorldScreen {
+            id: worldScreen
             objectName: "stageWorldPanel"
             anchors.fill: parent
             visible: games.worldOpen
@@ -675,6 +676,7 @@ Window {
             objectName: "stageNotices"
             anchors.fill: parent
             library: games
+            below: worldScreen.clockFoot
             ready: stage.powered && !stage.starting && !stage.goingDown && !welcome.shown && !pairing.shown
         }
     }

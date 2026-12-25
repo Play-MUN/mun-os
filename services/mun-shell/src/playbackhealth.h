@@ -11,7 +11,9 @@
 //   so a stall also shows as samples that stop coming: healthyFor() looks at
 //   the time since the last advance);
 // - slow or fast: a window outside those bounds;
-// - backwards: less played than before;
+// - backwards: less played than before, once it has played. A device may tell
+//   its own latency only with the first period it finishes (the virtual sound
+//   card does): until it has played, that is where its count starts from;
 // - unknown: the device could not say what it holds.
 // wrote() returns the problem a sample showed (None if it showed none), for
 // the journal. Times are seconds on a monotonic clock the caller gives. No Qt:
@@ -52,7 +54,9 @@ public:
         }
         const long long played = written - held;
         Problem problem = Problem::None;
-        if (played < m_played) {
+        if (played < m_played && m_advancingSince < 0) {
+            m_played = played;
+        } else if (played < m_played) {
             unwell();
             m_played = played;
             m_anchorAt = now;

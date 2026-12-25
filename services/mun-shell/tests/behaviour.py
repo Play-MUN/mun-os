@@ -2893,7 +2893,25 @@ def motion_home_cases(shell: Shell, checks: Checks, packages: Path, card, serve,
                   [line for line in out.splitlines() if "motion" in line][:4])
 
 
-def boot_cases(shell: Shell, checks: Checks):
+def since_drawn(output: str) -> tuple:
+    """The BOOT states of a run that stamped its lines (STAMPED), each with
+    `up`: milliseconds since the interface's first frame (the scene's DRAWN
+    line), and when that frame came, in milliseconds since the process began.
+    The stamps are the process's own monotonic clock; the scene's `at` is the
+    date's, which a machine may correct meanwhile."""
+    def stamped(tag):
+        return [(float(m.group(1)) * 1000, json.loads(m.group(2)))
+                for m in re.finditer(rf"^\s*([0-9.]+) .*?{tag} (\{{.*\}})\s*$", output, re.M)]
+    drawn = next((stamp for stamp, _ in stamped("DRAWN")), None)
+    if drawn is None:
+        return [], None
+    return [dict(state, up=round(stamp - drawn)) for stamp, state in stamped("BOOT")], round(drawn)
+
+
+STAMPED = {"QT_MESSAGE_PATTERN": "%{time process} %{message}"}
+
+
+def boot_cases(shell: Shell, checks: Checks, report: dict):
     """The start-up as the first start of a boot plays it (boot.qml)."""
     with_intro = {"MUN_SHELL_STARTUP_SOUND": str(silent_startup(shell))}
     without_intro = {"MUN_SHELL_STARTUP_SOUND": str(shell.work / "no-such-startup.wav")}
@@ -2985,22 +3003,29 @@ def boot_cases(shell: Shell, checks: Checks):
                   (sounds_off.get("boot-late"), alsa_after.get("boot-late")))
 
     # Neither answers: Home after the start-up's 20 s, whatever they do.
-    states, _ = run("boot-never", steps=[], end=23000)
+    # Timed from the interface's first frame: how long it took to draw it is
+    # the machine's, and is recorded below.
+    run("boot-never", steps=[], end=23000, env=STAMPED)
+    states, never_drawn = since_drawn(outputs["boot-never"])
     home = first(states, powered=True)
     checks.expect("boot-never", "no Skip ever shows: hidden while the start-up is on screen, gone after",
                   all(not s["canSkip"] and (s["hint"] == 0 if s["shown"] else s["hint"] <= 0) for s in states), "")
     checks.expect("boot-never", "the memory settles once Home comes, not before",
                   home is not None and not any(s["settled"] for s in states if s["at"] < home["at"])
                   and all(s["settled"] for s in states if s["at"] >= home["at"]), home)
-    checks.expect("boot-never", "Home after 20 s without the system", home is not None and 20000 <= home["at"] < 21500, home)
+    checks.expect("boot-never", "Home after 20 s without the system", home is not None and 20000 <= home["up"] < 21500, home)
 
     # The interface sounds off: the picture's clock runs from the start.
-    states, _ = run("boot-silent", ready_at=0, steps=[], end=3000, settings="[audio]\nsystem-sounds=off\n")
-    early = next((s for s in states if s["at"] >= 1300), None)
+    run("boot-silent", ready_at=0, steps=[], end=3000, settings="[audio]\nsystem-sounds=off\n", env=STAMPED)
+    states, silent_drawn = since_drawn(outputs["boot-silent"])
+    early = next((s for s in states if s["up"] >= 1300), None)
     checks.expect("boot-silent", "without the sound, its clock runs from the start (no wait for a device)",
                   early is not None and early["t"] >= 0.8 and early["drawn"] == 1, early)
     checks.expect("boot-silent", "standby still from the first frame, the sounds off",
                   states and states[0]["standby"] and states[0]["t"] < 0, states[:1])
+    for name, drawn in (("boot-never", never_drawn), ("boot-silent", silent_drawn)):
+        report.setdefault("boot_first_frame_ms", {})[name] = drawn
+        print(f"  time  {name}: the interface's first frame {drawn} ms after the shell began (recorded, not judged)", flush=True)
 
     # A sound device expected within 4 s of the shell's start (a board's
     # sound card comes up after the shell starts) that never comes: the
@@ -5349,7 +5374,7 @@ def main(argv=None) -> int:
             memory_cases(shell, checks, exports, packages, report)
         if "boot" in only:
             print("MUN Shell behaviour: the start-up, as a boot plays it")
-            boot_cases(shell, checks)
+            boot_cases(shell, checks, report)
         if "home" in only:
             # The same moments three ways, each required: the previous design
             # on the software renderer, kept as the reference it is compared
@@ -5401,8 +5426,10 @@ def main(argv=None) -> int:
         for folder in checks.failing:
             log = work / folder / "output.log"
             if log.exists():
-                print(f"--- {folder}: the shell's output (last 40 lines)")
-                print("\n".join(log.read_text(encoding="utf-8").splitlines()[-40:]))
+                # The start-up's whole run: what it did first is what explains its end.
+                kept = 400 if folder.startswith("boot-") else 40
+                print(f"--- {folder}: the shell's output (last {kept} lines)")
+                print("\n".join(log.read_text(encoding="utf-8").splitlines()[-kept:]))
     finally:
         if not args.work:
             shutil.rmtree(work, ignore_errors=True)

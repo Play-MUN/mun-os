@@ -115,7 +115,7 @@ void ShortIntro::draw(QSize size)
         {
             // The wanted frame first (the first ones while the intro has not
             // begun); then the next one not begun, at least one ahead of the
-            // wanted one and at most kDrawers, ready when the screen comes to
+            // wanted one and at most kAhead, ready when the screen comes to
             // it. A slot neither drawn into nor shown, the one with the
             // oldest frame.
             std::unique_lock<std::mutex> hold(m_lock);
@@ -123,7 +123,7 @@ void ShortIntro::draw(QSize size)
                 if (m_taken < 0)
                     return std::max(m_wanted, 0);
                 const int ahead = std::max(m_taken + 1, m_wanted + 1);
-                return ahead <= std::min(kLast, m_wanted + kDrawers) ? ahead : -1;
+                return ahead <= std::min(kLast, m_wanted + kAhead) ? ahead : -1;
             };
             m_wake.wait(hold, [&] { return m_stop || m_taken >= kLast || next() >= 0; });
             if (m_stop)

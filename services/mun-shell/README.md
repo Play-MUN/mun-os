@@ -173,8 +173,9 @@ a function of the sound's time, so that it plays the same on a board's GPU
 and on a virtual console's software renderer, at 60 frames a second (the
 design's 30, in twice the steps). A frame takes up to about 14 ms on the
 Q6A's fast cores, longer beside the copy to the screen, so two threads of
-the intro's own draw the frames in turn, up to two ahead of the one shown,
-from the moment it is shown; from 2.75 s nothing changes and nothing is
+the intro's own draw the frames in turn, up to eight ahead of the one shown
+(133 ms, so that one held up by the services that start meanwhile is still in
+time), from the moment it is shown; from 2.75 s nothing changes and nothing is
 drawn again. Its last line in the journal says how many frames it drew,
 how long the slowest took and how many the screen came to before they were
 drawn. The system loads meanwhile: once the card

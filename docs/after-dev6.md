@@ -17,13 +17,16 @@ published image has them yet. An image built from this source does
 | With the console on, Home goes on asking for the last game's card after it is put in | It offers the game |
 | A medium the console cannot read, such as one not formatted, can use up the card service's memory | It is refused at once, as not being ext4 |
 | On a light world the time, the game's name and MUN's mark can hardly be read | They stand on the game's own plate colour, and the row's words keep their contrast with every palette ([MUN Shape](shape.md#contrast)) |
+| *Eject safely* is not on the page of a game whose package is on a microSD | It is; the console lets the game go first, then the microSD ([library](library.md)) |
+| A game's first save with the console full fails without saying that the space is the reason, and the interface never says it | Both say that there is no space left, and where ([saves](saves.md)) |
+| The front display's upkeep sweep can be spent on the moment a long game ends, and is not seen until the next | One cut short is still due and crosses later ([mun-displayd](../services/mun-displayd/README.md)) |
+| The intro can miss a few frames while the console's services start | It keeps more of them drawn ahead ([MUN Shell](../services/mun-shell/README.md)) |
 | *Reset settings?* opens on Reset | It opens on Cancel |
 | `./mun get` ends with a command that opens the earlier preview | The command opens the one it installed |
 | Some messages name the launcher, or say what no longer happens | They say what happens, in the player's words |
 
 Features still in development are not listed here.
 
-They were checked by the automated tests and, all but the last changes to
-the pre-screen's words, in a virtual console on an Apple silicon Mac. They
-have not been tried on Windows, on [MUN Dev](mun-dev.md) or in a final
-image.
+They were checked by the automated tests and most of them, though not the
+last ones, in a virtual console on an Apple silicon Mac. They have not been
+tried on Windows or in a final image.

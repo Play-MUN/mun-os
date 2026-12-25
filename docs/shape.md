@@ -234,9 +234,13 @@ line, the path and the hints sit on a band of MUN's glass.
 
 ### `sounds`
 
-`move`, `enter` and `back` together, or none; `insert`, played once when the
-package is applied, is optional. The game's sounds replace MUN's for those
-actions on the menus only; alerts and system sounds stay MUN's.
+`move`, `enter` and `back` together, or none; `insert` is optional. The
+game's sounds replace MUN's for those actions on the menus only; alerts and
+system sounds stay MUN's.
+
+`insert` is read and checked like the others, but the console's interface
+does not play it: only the interfaces before it do, once, when they apply the
+package (`services/mun-shell/README.md`).
 
 ## Files
 

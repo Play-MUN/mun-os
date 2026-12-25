@@ -164,8 +164,9 @@ Item {
                 width: Tokens.px(1060)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: I18n.t("MUN needs no connection to play. With it, the console can use a network cable or Wi-Fi. You can change it in Settings, Network.",
-                             "MUN no necesita conexión para jugar. Con ella, la consola puede usar un cable de red o el Wi-Fi. Puedes cambiarlo en Configuración, Red.")
+                // U+2060 after the hyphen: a line never ends inside "Wi-Fi".
+                text: I18n.t("MUN needs no connection to play. With it, the console can use a network cable or Wi-\u2060Fi. You can change it in Settings, Network.",
+                             "MUN no necesita conexión para jugar. Con ella, la consola puede usar un cable de red o el Wi-\u2060Fi. Puedes cambiarlo en Configuración, Red.")
                 size: 28
                 color: Tokens.muted
             }

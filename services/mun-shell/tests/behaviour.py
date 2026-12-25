@@ -385,6 +385,15 @@ def run_stage(shell: "Shell", name: str, config: dict, welcome_done: bool = True
     return shell.run(name, "stage.qml", config, runtime=runtime, **options)
 
 
+def probed(service: "Service"):
+    """For run_stage's `watch`: each probe of the scene is an event that
+    `service` may wait for, by its label."""
+    def watch(line):
+        for probe in lines(line, "PROBE"):
+            service.signal(probe["label"])
+    return watch
+
+
 def bluetooth_fake(directory: Path, found: list, paired=None) -> Path:
     """A stand-in for sudo that answers as services/mun-bluetooth's helper
     does for the stage's pairing (the controllers `paired`, none by default;
@@ -479,8 +488,8 @@ class Service:
 
     A script's time is seconds after the connection; or {"on": EVENT,
     "after": s}: s seconds after the scene showed EVENT (signal(): a PHASE
-    line's label, or "phase:" and its phase), awaited at most "within"
-    seconds (60 by default); or {"wait": s}: s seconds after the message
+    line's label, or "phase:" and its phase; on the stage a PROBE line's
+    label, probed()), awaited at most "within" seconds (60 by default); or {"wait": s}: s seconds after the message
     before. A functional step then follows what the shell did, not a second
     clock. An answer() waits for an event with expect(). An event that does
     not come within its limit, or before the stand-in is closed, is kept in
@@ -4039,19 +4048,20 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     shade = png(96, 54, [bytes((90, 120, 165)) * 96] * 54)
     arrived = record(insertion(7), None, cover=shade)
     arrived["info"]["kind"] = "game"
-    cardd = Service(shell.work / f"{name}.sock", [[(0, snapshot()), (2.6, snapshot(arrived))]])
+    cardd = Service(shell.work / f"{name}.sock", [[(0, snapshot()), ({"on": "empty", "after": 0.5}, snapshot(arrived))]])
     launchd = Service(shell.work / f"{name}-launch.sock", [[(0, {"type": "snapshot", "state": "idle"})]])
     steps = ([{"wait": 1500, "key": "left"}, {"wait": 60, "key": "left"}] + keys("a")
              + [{"wait": 300, "probe": "empty"}, {"wait": 2200, "probe": "arrived"}])
     try:
         output = run_stage(shell, name, {"width": 1920, "height": 1080, "steps": steps, "out": str(out)},
-                           socket_path=cardd.path, launcher=launchd.path, timeout=60)
+                           socket_path=cardd.path, launcher=launchd.path, timeout=60, watch=probed(cardd))
     finally:
         cardd.close()
         launchd.close()
     probes = {p["label"]: p for p in lines(output, "PROBE")}
     before = probes.get("empty", {}).get("games", {})
     after = probes.get("arrived", {}).get("games", {})
+    checks.expect(name, "every moment the card service waited for came", not cardd.errors, cardd.errors[:3])
     checks.expect(name, "no game before the card is put in", before.get("titles") == [], before.get("titles"))
     checks.expect(name, "the card that arrives is listed with its cover drawn on its tile",
                   after.get("titles") == ["Test"] and [c["drawn"] for c in after.get("covers", [])] == [True],
@@ -4110,6 +4120,9 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
 
     def world_run(name, steps, first=None, launcher=None, answer=None, settings="", late=0, then=(), env=None,
                   shelves=None):
+        # What the card service tells during the scene (`then`) follows the
+        # scene's own probes, as {"on": LABEL}: the scene waits between its
+        # steps, so on a loaded machine it runs behind a clock of its own.
         cardd = Service(shell.work / f"{name}.sock",
                         [[(0, dict(snapshot(*([first] if first else [])), library=shelves or library))] + list(then)])
 
@@ -4134,10 +4147,13 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         grabs_at.mkdir(parents=True, exist_ok=True)
         try:
             output = run_stage(shell, name, {"width": 1920, "height": 1080, "steps": steps, "out": str(grabs_at)},
-                               socket_path=cardd.path, launcher=launchd.path, timeout=90, settings=settings, env=env)
+                               socket_path=cardd.path, launcher=launchd.path, timeout=90, settings=settings, env=env,
+                               watch=probed(cardd) if then else None)
         finally:
             cardd.close()
             launchd.close()
+        if then:
+            checks.expect(name, "every moment the card service waited for came", not cardd.errors, cardd.errors[:3])
         return {p["label"]: p for p in lines(output, "PROBE")}, launchd.received, output
 
     name = "stage-world"
@@ -4469,7 +4485,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         name, [{"wait": 1500, "probe": "out"}, {"wait": 2000, "probe": "other"}, {"wait": 2000, "probe": "in"}] + keys("a")
         + [{"wait": 1500, "probe": "played"}],
         settings=last.format("ed-on-card").replace("last-where=console", "last-where=card"),
-        then=[(2.0, {"type": "card", "card": card_in}), (2.2, dict(told, insertion=insertion(902))), (4.0, told)])
+        then=[({"on": "out", "after": 0.5}, {"type": "card", "card": card_in}),
+              ({"wait": 0.2}, dict(told, insertion=insertion(902))), ({"on": "other", "after": 0.5}, told)])
     ok = len(probes) == 4
     checks.expect(name, "the stage answers every step as a card comes in", ok, output[-900:])
     if ok:
@@ -4507,7 +4524,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     name = "stage-home-wait"
     reading = {"locations": ["console", "c1"], "packages": [dict(packages_list[1], state="reading")]}
     probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}, {"wait": 2000, "probe": "read"}], shelves=reading,
-                                         then=[(2.4, {"type": "library", "library": dict(reading, packages=[packages_list[1]])})])
+                                         then=[({"on": "home", "after": 0.5},
+                                                {"type": "library", "library": dict(reading, packages=[packages_list[1]])})])
     ok = len(probes) == 2
     checks.expect(name, "Home comes up while a medium is read", ok, output[-900:])
     if ok:
@@ -4599,9 +4617,11 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     probes, received, output = world_run(
         name, [{"wait": 1500, "probe": "before"}, {"wait": 2300, "probe": "reading"}, {"wait": 3200, "probe": "read"},
                {"wait": 4200, "probe": "after"}], shelves=shelf,
-        then=[(2.4, {"type": "library", "library": dict(with_medium, packages=[packages_list[0], dict(packages_list[1], state="reading"),
-                                                                              dict(packages_list[3], state="reading")])}),
-              (5.4, {"type": "library", "library": dict(with_medium, packages=[packages_list[0], packages_list[1], packages_list[3]])})])
+        then=[({"on": "before", "after": 0.9},
+               {"type": "library", "library": dict(with_medium, packages=[packages_list[0], dict(packages_list[1], state="reading"),
+                                                                          dict(packages_list[3], state="reading")])}),
+              ({"on": "reading", "after": 0.9},
+               {"type": "library", "library": dict(with_medium, packages=[packages_list[0], packages_list[1], packages_list[3]])})])
     ok = len(probes) == 4
     checks.expect(name, "the stage answers every step as a microSD comes in", ok, output[-900:])
     if ok:
@@ -4832,7 +4852,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     name = "stage-games-arrival"
     probes, received, output = world_run(name, to_grid + keys("right") + [{"wait": 600, "probe": "before"},
                                                                          {"wait": 3500, "probe": "after"}],
-                                         then=[(4.2, {"type": "card", "card": reef})])
+                                         then=[({"on": "before", "after": 0.5}, {"type": "card", "card": reef})])
     ok = len(probes) == 2
     checks.expect(name, "the stage answers every step while a medium comes in", ok, output[-900:])
     if ok:
@@ -4864,8 +4884,9 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                                                                                               {"wait": 2500, "probe": "other"}]
             + keys("b") + [{"wait": 400, "probe": "end"}],
             first=long_version, settings=f"[interface]\nlanguage={language}\n",
-            then=[(3.4, {"type": "card", "card": long_version}), (3.8, {"type": "card", "card": dict(long_version)}),
-                  (5.6, gone), (5.9, {"type": "card", "card": no_manifest})])
+            then=[({"on": "closed", "after": 0.5}, {"type": "card", "card": long_version}),
+                  ({"wait": 0.4}, {"type": "card", "card": dict(long_version)}),
+                  ({"on": "repeated", "after": 0.5}, gone), ({"wait": 0.3}, {"type": "card", "card": no_manifest})])
         ok = len(probes) == 5
         checks.expect(name, "the stage answers every step with a refused card in", ok, output[-900:])
         if not ok:
@@ -4894,7 +4915,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         name, to_grid + keys("right") + [{"wait": 600, "probe": "before"}, {"wait": 2800, "probe": "said"}, {"wait": 50, "grab": "said"}]
         + keys("a") + [{"wait": 400, "probe": "closed"}, {"wait": 2600, "probe": "taken"}, {"wait": 1800, "probe": "again"}]
         + keys("a", "right") + [{"wait": 400, "probe": "moved"}],
-        then=[(4.4, {"type": "card", "card": long_version}), (7.6, gone), (9.4, {"type": "card", "card": again})])
+        then=[({"on": "before", "after": 0.5}, {"type": "card", "card": long_version}), ({"on": "closed", "after": 0.5}, gone),
+              ({"on": "taken", "after": 0.3}, {"type": "card", "card": again})])
     ok = len(probes) == 6
     checks.expect(name, "the stage answers every step while a refused card comes and goes", ok, output[-900:])
     if ok:
@@ -4919,7 +4941,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     probes, received, output = world_run(
         name, [{"wait": 1500, "key": "right"}] + keys("right", "a") + [{"wait": 500, "probe": "asked"}, {"wait": 2600, "probe": "kept"}]
         + keys("b") + [{"wait": 500, "probe": "said"}, {"wait": 2600, "probe": "gone"}],
-        then=[(3.4, {"type": "card", "card": long_version}), (7.4, gone)])
+        then=[({"on": "asked", "after": 0.5}, {"type": "card", "card": long_version}), ({"on": "said", "after": 0.5}, gone)])
     ok = len(probes) == 4
     checks.expect(name, "the stage answers every step with a dialog open as a refused card comes", ok, output[-900:])
     if ok:

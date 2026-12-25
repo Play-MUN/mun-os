@@ -2022,6 +2022,13 @@ class Server:
                                  # The edition the player confirmed, when the file had changed.
                                  "edition": str(request.get("edition") or "")[:64]},
                                 lambda outcome: self.manager.schedule(lambda: self._send(conn, {**outcome, "type": "selected"})))
+        elif request.get("type") == "world" and self.manager.state == "idle":
+            # The world of a game of the library, to be shown without opening
+            # it (docs/library.md). Nobody waits for an answer: the game's row
+            # says what became of it. With a game in session it would only
+            # take memory from it.
+            stage_via_cardd({"type": "world", "key": str(request.get("key", ""))[:256]},
+                            lambda outcome: None if outcome.get("ok") else log(f"no world to show: {outcome.get('error')}"))
 
     def broadcast(self, message: dict) -> None:
         for conn in list(self.clients):

@@ -53,6 +53,10 @@ public:
     // `edition`: the edition the player confirmed after being told the file
     // had changed; empty for the edition listed.
     Q_INVOKABLE void select(const QString &key, const QString &edition = QString());
+    // Ask for the world of a game of the library to be copied out, to be
+    // drawn without the game being opened. No answer comes: the game's row
+    // (CardClient.library, `shape`) says what became of it.
+    Q_INVOKABLE void showWorld(const QString &key);
     // Read the persisted result synchronously (startup decision: splash or not).
     static QVariantMap readPersistedResult();
 

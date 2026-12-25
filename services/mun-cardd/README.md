@@ -148,7 +148,7 @@ Off unless the unit names locations (`MUN_CARDD_LIBRARY`, as
   line over the socket's limit, and the launcher is never cut off from a
   game's card by the list of the others.
 - Each package is `{key, location, file, state, id, title, version, kind,
-  runnable, edition, trust, cover, error}`. Identifiers are never
+  runnable, edition, trust, cover, shape, error}`. Identifiers are never
   shortened; they are bounded by the validator and by the file's name. An
   error's `detail`, here and in a card's record, is told within 1,024
   bytes (`ERROR_DETAIL_MAX_BYTES`, cut between characters and ending `…`);
@@ -200,6 +200,15 @@ Off unless the unit names locations (`MUN_CARDD_LIBRARY`, as
   refused a moment ago gives way to the new choice. Its saves are written
   under `MUN_CARDD_SAVE_STORE` (`/var/lib/mun/saves`), never to the
   package, with the same files and the same steps as on a card.
+- Control request `world {key}` (answered `world {ok}`): the package's MUN
+  Shape is copied out for the shell to draw without the package becoming a
+  card ([docs/library.md](../../docs/library.md#the-game-shown)). The
+  library's worker, which has one file open at a time, mounts it for the
+  copy (`PackageShape`, the copy of *MUN Shape* below with a mount of its
+  own) and `shape` in its row says how it went. `world_unavailable`: not
+  listed, without a MUN Shape, or on a medium being released. The copy is
+  up to 32 MiB of this service's memory; `stage` deletes it before it copies
+  a game's executable.
 - With the library on, a medium whose first partition (or whole medium) is
   an exFAT volume, told by its boot sector, is mounted
   `ro,nosuid,nodev,noexec,uid=0,gid=0,fmask=0133,dmask=0022` and can only

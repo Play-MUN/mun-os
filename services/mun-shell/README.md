@@ -493,9 +493,20 @@ and the way into it. Until the console's services have answered and the
 packages of a medium have been read (or 1.2 s, for a service that does not
 answer), Home says nothing.
 
-The game's cover stands at the right and, blurred over the sky and dimmed,
-behind everything (`image://stage/room/...`, `src/stageimages.cpp`), under
-the horizon's light and the ground. A game without a cover has the sky.
+A game with a world of its own has it behind Home, darkened to the left as
+far as the words come, under the horizon's light and the ground
+(`GameWorld.qml`, shown and not entered: a short fade in and out, MUN's
+sounds, no cue). A medium that is the game has it from its own record; for a
+game of the library Home asks for it when its row says there is one
+([docs/library.md](../../docs/library.md#the-game-shown)). It is there only
+while Home is, and with *MUN Shape* in full. Behind the bar's time and
+network it is darkened too, unless its package's own words are light.
+
+Any other game has its cover at the right and, blurred over the sky and
+dimmed, behind everything (`image://stage/room/...`, `src/stageimages.cpp`).
+The blurred cover is also what stands behind while a world comes, and the
+cover takes its place back when one has not come in 2.5 s. A game without a
+cover has the sky.
 
 Play is for that game alone: if the way to it ends (it has changed and the
 player cancels, it cannot be opened), nothing is played when another game

@@ -6,10 +6,14 @@ import MUN.Shell
 // entered and leaves as it is left (src/shape.h, "Presence"). A game
 // without an identity draws nothing here, and the landscape stays.
 //
-// `open`: a game's world is entered. `orb`: where the identity comes in
+// `card`: the record of the game whose identity it is, as CardClient gives
+// a medium's; empty, none. `open`: that game's world is entered. Without it
+// the world is only shown behind a screen (Home): it comes and goes with a
+// short fade, and the sounds stay MUN's. `orb`: where the identity comes in
 // from, in this item.
 Item {
     id: root
+    property var card: ({})
     property bool open: false
     property point orb: Qt.point(width / 2, height / 2)
     // Play is in focus in the world; a game is starting; a dialog is over
@@ -38,7 +42,7 @@ Item {
     Binding {
         target: SystemSounds
         property: "gameSounds"
-        value: ShellSettings.gameSounds && ShellSettings.shapeMode === "full" && !root.covered
+        value: root.open && ShellSettings.gameSounds && ShellSettings.shapeMode === "full" && !root.covered
                && (Shape.phase === "present" || (Shape.phase === "entering" && Shape.objectProgress >= 1))
     }
     readonly property string shapeSounds: JSON.stringify(Shape.sounds)
@@ -48,17 +52,21 @@ Item {
     property color glow: Tokens.glow
     // The game's world, or its motion, is on screen.
     readonly property bool drawn: (world.visible && world.drawn) || motion.visible
+    // The identity came in with its world entered, and leaves as such.
+    property bool entered: false
+    // How much of a world shown behind a screen is there, 0 to 1.
+    readonly property real behind: entered || !drawn ? 0 : Shape.phase === "present" ? 1 : Shape.progress
+    // The identity has nothing to draw: colours or sounds alone.
+    readonly property bool bare: Shape.phase !== "none" && !hasMotion && Object.keys(Shape.world).length === 0
 
-    // Shape reads the medium the console holds while a world is entered,
-    // and none otherwise: a medium in the reader does not dress the stage
-    // by itself.
-    Binding { target: Shape; property: "card"; value: root.open ? CardClient.card : ({}) }
+    Binding { target: Shape; property: "behind"; value: !root.open }
+    Binding { target: Shape; property: "card"; value: root.card }
     Binding { target: Shape; property: "mode"; value: ShellSettings.shapeMode }
     Binding { target: Shape; property: "arrival"; value: CardClient.arrival }
     Binding { target: Shape; property: "orb"; value: root.orb }
 
     readonly property bool hasMotion: Object.keys(Shape.motion).length > 0
-    readonly property bool mayBegin: open && Shape.phase === "ready" && world.ready
+    readonly property bool mayBegin: Shape.phase === "ready" && world.ready
                                      && (!hasMotion || motion.drawn || motion.failed)
     onMayBeginChanged: if (mayBegin) Qt.callLater(begin)
     // In with the package's transition and its seconds, out a little
@@ -67,20 +75,23 @@ Item {
     function begin() {
         if (!mayBegin)
             return
-        Shape.begin(ShellSettings.reduceMotion ? "fade" : Shape.transitionIn)
+        entered = open
+        Shape.begin(ShellSettings.reduceMotion || !entered ? "fade" : Shape.transitionIn)
         presence.stop()
         presence.from = 0
         presence.to = 1
-        presence.duration = Math.round((ShellSettings.reduceMotion ? 0.8 : Shape.seconds) * 1000)
+        presence.duration = !entered ? behindFade : Math.round((ShellSettings.reduceMotion ? 0.8 : Shape.seconds) * 1000)
         presence.start()
     }
+    readonly property int behindFade: 550
     function leave() {
         const unfinished = presence.running && presence.to === 1
         presence.stop()
-        Shape.leaveWith(ShellSettings.reduceMotion ? "fade" : unfinished ? Shape.kind : Shape.transitionOut)
+        Shape.leaveWith(ShellSettings.reduceMotion || !entered ? "fade" : unfinished ? Shape.kind : Shape.transitionOut)
         presence.from = Shape.progress
         presence.to = 0
-        presence.duration = Math.max(1, Math.round((unfinished ? 0.5 : Math.min(2.4, Math.max(0.8, Shape.seconds * 0.75)))
+        presence.duration = Math.max(1, Math.round((!entered ? behindFade / 1000 : unfinished ? 0.5
+                                                    : Math.min(2.4, Math.max(0.8, Shape.seconds * 0.75)))
                                                    * 1000 * Shape.progress))
         presence.start()
     }
@@ -88,7 +99,7 @@ Item {
         target: Shape
         function onPhaseChanged() {
             if (Shape.phase === "leaving") {
-                if (ShellSettings.systemSounds)
+                if (ShellSettings.systemSounds && root.entered)
                     SystemSounds.play("shape_exit")
                 root.leave()
             }

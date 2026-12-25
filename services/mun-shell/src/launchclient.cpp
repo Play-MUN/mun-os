@@ -110,6 +110,12 @@ void LaunchClient::select(const QString &key, const QString &edition)
     send({{"type", "select"}, {"key", key}, {"edition", edition}});
 }
 
+void LaunchClient::showWorld(const QString &key)
+{
+    if (m_socket.state() == QLocalSocket::ConnectedState)
+        send({{"type", "world"}, {"key", key}});
+}
+
 void LaunchClient::send(const QJsonObject &message)
 {
     m_socket.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');

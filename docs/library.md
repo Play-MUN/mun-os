@@ -212,6 +212,30 @@ leaves it. Either way the saves of the game the player had are not
 touched: a save is only ever handed to, or written for, the edition that is
 open.
 
+### The game shown
+
+Home stands on the game played last, and draws that game's own world
+([MUN Shape](shape.md)) behind it without opening the game: it mounts
+nothing that stays, holds no card and does not keep a microSD in use.
+
+- A row of the library says in `shape` whether its package has a MUN Shape:
+  null when it has none, or a record whose `state` is `available`,
+  `preparing`, `ready`, `partial` or `unused`.
+- The interface asks the launcher with `{"type": "world", "key": KEY}`, and
+  the launcher passes it on, between sessions only. There is no answer: the
+  row says what became of it.
+- The card service mounts the file read-only for the copy alone, checks its
+  MUN Shape and copies it into RAM as it does a card's, and lets the file
+  go. The record then has the copy's `path`, `insertion` and size, as a
+  card's has.
+- One game is shown at a time. Its copy goes when another is asked for,
+  when its package changes or leaves, when a game starts, and when the
+  medium it is on is released, which waits until the file is closed.
+
+A world that does not come leaves the game its cover. What Home draws was
+checked, and says nothing of the edition: the package is read again, whole,
+when it is opened.
+
 ## Saves
 
 | The game is | Its saves live |

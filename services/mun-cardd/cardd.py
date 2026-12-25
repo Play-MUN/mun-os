@@ -30,9 +30,10 @@ import sys
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from exfat import ExfatVolume, probe_exfat
 
@@ -493,6 +494,26 @@ class CardManager:
         reply({"type": "selected", "ok": True, "slot": card.slot, "serial": card.serial})
         self._activate(card, loop)
 
+    def world(self, request: dict, reply: Callable[[dict], None]) -> None:
+        """Copy out the MUN Shape of a package of the library, for the shell
+        to draw that game's world without the game being opened (Home does).
+        The package becomes no card: its row says what became of the copy
+        (`shape`), and the next one asked for takes its place."""
+        package = self.library.find(request.get("key")) if self.library is not None else None
+        leaving = package is not None and any(c.medium and c.releasing and self._medium_name(c) == package.location
+                                              for c in self.cards.values())
+        if package is None or leaving or not self._library().show(package):
+            return reply({"type": "world", "ok": False,
+                          "error": {"code": "world_unavailable", "message": "No hay un mundo que mostrar de ese juego"}})
+        reply({"type": "world", "ok": True})
+
+    def world_closed(self) -> None:
+        """The copy of a package's world closed its file: a release of the
+        medium it is on may have been waiting for that."""
+        for card in list(self.cards.values()):
+            if card.medium and card.releasing:
+                self._advance_release(card)
+
     def _set_aside(self, card: Card, request: dict, reply: Callable[[dict], None],
                    fail: Callable[..., None]) -> None:
         """Let go of the card in the reader so that a game of the library
@@ -686,6 +707,10 @@ class CardManager:
         save_root = Path(card.store) if card.store else mount_path
         device_node = self.mounter.device_path(card.device)
         generation = card.generation
+        # The game's own world is on screen by now, from its card: the copy
+        # Home had is given back before this one takes its memory.
+        if self.library is not None:
+            self.library.hide()
         # Counted until it has answered: the copy reads the card, and a
         # release waits for it as it waits for a save (_advance_release).
         card.staging += 1
@@ -1081,6 +1106,9 @@ class CardManager:
             card.release_armed = False
         card.release_replies.append(reply)
         self._cancel_shape(card)
+        if card.medium and self.library is not None and self.library.shown is not None \
+                and self.library.shown.location == self._medium_name(card):
+            self.library.hide()
         self._advance_release(card)
 
     def release_abandoned(self, reply: Callable[[dict], None]) -> None:
@@ -1150,7 +1178,7 @@ class CardManager:
         if token != card.release_timer or not card.releasing or not card.release_replies \
                 or card.saving or card.staging or not self._being_read(card):
             return
-        what = "la copia de MUN Shape" if self._shape_reading(card) else "la lectura de la edición"
+        what = "la lectura de la edición" if card.edition_reading else "la copia de MUN Shape"
         log(f"release of {card.slot} ({card.serial}): the console has not closed the files it reads after "
             f"{SHAPE_RELEASE_WAIT:g} s; still in use, release pending")
         # The release goes on, unless it is the console's own, to set the
@@ -1163,7 +1191,8 @@ class CardManager:
 
     def _being_read(self, card: Card) -> bool:
         """Whether the console itself still holds files open on the card."""
-        return self._shape_reading(card) or card.edition_reading
+        return self._shape_reading(card) or card.edition_reading \
+            or bool(card.medium and self.library is not None and self.library.copying(self._medium_name(card)))
 
     @staticmethod
     def _answer_release(card: Card, outcome: dict) -> None:
@@ -1498,6 +1527,8 @@ class CardManager:
         if running is not None:
             running.cancel.set()
             running.done.wait(wait)
+        if self.library is not None:
+            self.library.stop(wait)
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -1803,6 +1834,22 @@ class ShapeExport:
         record.update(path=str(self.final), files=len(result.files),
                       bytes=sum(details["bytes"] for details in result.files.values()))
         return record, notes
+
+
+class PackageShape(ShapeExport):
+    """The copy of the MUN Shape of a package of the library that is no
+    card: its file is mounted for the copy alone and let go. Its name is
+    its own, as an insertion's is: the shell reads both alike."""
+
+    def __init__(self, root: Path, package: "package_library.Package", scratch: Path):
+        info = package.info or {}
+        super().__init__(root, scratch, str(info.get("root")), secrets.token_hex(8), info.get("version"), 0, lambda: 0)
+        self.package = package.path
+
+    def _copy(self):
+        self.check()
+        with mounted_package(self.package, self.mount):
+            return super()._copy()
 
 
 def _prune(staging: Path, keep: set) -> None:
@@ -2172,9 +2219,10 @@ def loop_detach(node: str) -> None:
         log(f"{node} could not be detached: {exc.detail or exc.message}")
 
 
-def read_package(path: Path, scratch: Path) -> dict:
-    """What a package file holds, read as a card is: mounted read-only in
-    this service's namespace, validated, its edition taken, and let go."""
+@contextmanager
+def mounted_package(path: Path, scratch: Path) -> Iterator[None]:
+    """A package file mounted read-only on `scratch`, in this service's
+    namespace, while the block runs, and let go."""
     node = loop_attach(path)
     try:
         ext4.check_mountable(Path(node))
@@ -2182,16 +2230,25 @@ def read_package(path: Path, scratch: Path) -> dict:
         _command(["mount", "-t", "ext4", "-o", MOUNT_OPTIONS, node, str(scratch)],
                  "mount_failed", "No se pudo montar el paquete en solo lectura")
         try:
-            info = validate_mount(scratch)
-            value = card_edition.of_mount(scratch, manifest_name(scratch), info["root"], info.get("entry"), info.get("cover"))
+            yield
         finally:
             try:
                 _command(["umount", str(scratch)], "unmount_failed", "No se pudo desmontar el paquete")
             except CardError:
                 subprocess.run(["umount", "-l", str(scratch)], capture_output=True, check=False)  # nosec B603 B607
-        return {"info": info, "edition": value}
     finally:
         loop_detach(node)
+
+
+def read_package(path: Path, scratch: Path) -> dict:
+    """What a package file holds, read as a card is: validated, and its
+    edition taken. `shape`: whether it has a MUN Shape, not whether that is
+    any good, which its copy finds out (PackageShape)."""
+    with mounted_package(path, scratch):
+        info = validate_mount(scratch)
+        value = card_edition.of_mount(scratch, manifest_name(scratch), info["root"], info.get("entry"), info.get("cover"))
+        return {"info": info, "edition": value,
+                "shape": (scratch / info["root"].strip("/") / shape.PACKAGE_DIR / shape.MANIFEST).is_file()}
 
 
 def validate_mount(mount: Path) -> dict:
@@ -2321,7 +2378,9 @@ def main(argv=None) -> int:
         manager.mounter.media = True
         manager.library = package_library.Library(
             locations, package_library.load_catalogue(CATALOGUE), LIBRARY_EXPORT,
-            lambda path: read_package(path, scratch), schedule, manager.publish_library, log, _shape_group())
+            lambda path: read_package(path, scratch), schedule, manager.publish_library, log, _shape_group(),
+            world=lambda package: PackageShape(SHAPE_ROOT, package, scratch), remove=_remove_in_background)
+        manager.library.closed = manager.world_closed
     listener = server.start()
     control = ControlServer(CONTROL_SOCKET_PATH, manager, log=log)
     control_listener = control.start()

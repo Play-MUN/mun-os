@@ -4343,7 +4343,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and at["action"] == "Play" and probes["home"]["zone"] == "arc", at)
         kinds = [m.get("type") for m in received]
         checks.expect(name, "A plays it: chosen, its world entered, launched once",
-                      kinds.count("select") == 1 and kinds.count("launch") == 1 and kinds.index("select") < kinds.index("launch")
+                      "world" not in kinds and kinds.count("select") == 1 and kinds.count("launch") == 1 and kinds.index("select") < kinds.index("launch")
                       and next(m for m in received if m.get("type") == "select").get("key") == "console/northline.mun"
                       and probes["played"]["world"]["open"] and probes["played"]["destination"] == "games", received)
 
@@ -4491,6 +4491,78 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and said_of(probes["read"]["home"], "mode", "title", "actions")
                       == {"mode": "new", "title": "Stillwater", "actions": ["Play"]}, (at, probes["read"]["home"]))
 
+    # A game with a world of its own: it is behind Home, in the cover's
+    # place, and asked for by the game's key without the game being chosen
+    # (docs/library.md, "The game shown"). The paper sample is a light world,
+    # so what stands on it is measured.
+    name = "stage-home-world"
+    worldly = dict(with_ids(packages_list)[0], shape={"state": "available"})
+    shelf = {"locations": ["console"], "packages": [worldly, packages_list[4]]}
+
+    def showing(service, cardd, message):
+        if message.get("type") != "world":
+            return False
+        for shape_record, pause in (({"state": "preparing"}, 0.2), (export(exports, insertion(905), SAMPLES / "paper"), 0)):
+            cardd.push({"type": "library", "library": dict(shelf, packages=[dict(worldly, shape=shape_record), packages_list[4]])})
+            time.sleep(pause)
+        return True
+    probes, received, output = world_run(
+        name, [{"wait": 4500, "probe": "home"}, {"wait": 50, "grab": "home"}] + keys("right", "a") + [{"wait": 1500, "probe": "away"}]
+        + keys("b", "left", "a") + [{"wait": 2500, "probe": "back"}],
+        settings=last.format("ed-northline"), shelves=shelf, answer=showing,
+        launcher={"type": "snapshot", "state": "idle", "played": [count]})
+    ok = len(probes) == 3
+    checks.expect(name, "the stage answers every step with a game's world behind Home", ok, output[-900:])
+    if ok:
+        at, world = probes["home"]["home"], probes["home"]["world"]
+        checks.expect(name, "the last game's own world is behind Home, on the stage's ground, in place of its cover",
+                      at["behind"] == 1 and at["ground"] and not at["cover"] and not at["room"] and at["title"] == "Northline"
+                      and world["drawn"] and world["phase"] == "present" and world["source"] == "shape" and not world["open"], (at, world))
+        checks.expect(name, "the menus keep MUN's sounds: the game's are for its world entered", not world["sounds"], world)
+        checks.expect(name, "asked for once, by its key, and the game is neither chosen nor played",
+                      [m for m in received if m.get("type") in ("world", "select", "launch")] == [{"type": "world", "key": worldly["key"]}],
+                      received)
+        checks.expect(name, "it leaves with Home, and is there again with it",
+                      probes["away"]["destination"] == "settings" and probes["away"]["home"]["behind"] == 0 and not probes["away"]["world"]["drawn"]
+                      and probes["back"]["home"]["behind"] == 1, (probes["away"]["world"], probes["back"]["home"]))
+        # The ivory of the words (Tokens.ivory) against the lightest of what
+        # is around them: above and below each, clear of the letters.
+        image = read_ppm(shell.work / name / "grabs" / "home.ppm")
+        ivory = luminance(bytes.fromhex("F3EBDD"))
+        for what, box in (("the bar's time and network", (1500, 52, 1880, 58)), ("the title", (168, 322, 500, 326)),
+                          ("where it is and when", (168, 482, 700, 488))):
+            lightest = max(map(luminance, pixels(image, box)))
+            checks.expect(name, f"{what} read at 4.5:1 over a light world", ratio(ivory, lightest) >= 4.5, ratio(ivory, lightest))
+
+    # A world that does not come, though the row says there is one, leaves
+    # the cover its place back; and none is asked for when the player keeps
+    # to colours.
+    name = "stage-home-world-late"
+    probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}, {"wait": 3500, "probe": "late"}],
+                                         settings=last.format("ed-northline"), shelves=shelf)
+    at = {label: p["home"] for label, p in probes.items()}
+    checks.expect(name, "the cover comes back when the world does not come in a while",
+                  len(at) == 2 and not at["home"]["cover"] and at["home"]["room"] and at["late"]["cover"] and at["late"]["behind"] == 0
+                  and [m.get("type") for m in received].count("world") == 1, (at, received, output[-600:]))
+    name = "stage-home-world-colours"
+    probes, received, output = world_run(name, [{"wait": 1500, "probe": "home"}], shelves=shelf, answer=showing,
+                                         settings=last.format("ed-northline") + "[shape]\nmode=colours\n")
+    at = (probes.get("home") or {}).get("home") or {}
+    checks.expect(name, "with colours alone Home keeps the cover and asks for no world",
+                  at.get("cover") and at.get("behind") == 0 and not any(m.get("type") == "world" for m in received),
+                  (at, received, output[-600:]))
+
+    # A medium that is itself a game has its world from its own record.
+    name = "stage-home-world-medium"
+    reef = record(insertion(906), export(exports, insertion(906), SAMPLES / "reef"))
+    reef = dict(reef, info=dict(reef["info"], title="Reef", kind="game", entry="content/reef", root="content", runnable=True))
+    probes, received, output = world_run(name, [{"wait": 4500, "probe": "home"}], first=reef,
+                                         shelves={"locations": ["console"], "packages": []})
+    at = (probes.get("home") or {}).get("home") or {}
+    checks.expect(name, "a game in the reader not played yet is offered over its own world, asked of nobody",
+                  at.get("mode") == "new" and at.get("title") == "Reef" and at.get("behind") == 1 and not at.get("cover")
+                  and not any(m.get("type") == "world" for m in received), (at, received, output[-600:]))
+
     # What the console says by itself (Notices.qml): a microSD put in, once
     # its packages have been read and with how many games it brings; the
     # connection lost, and still lost a moment later; a controller running
@@ -4559,18 +4631,18 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         return False
     library = {"locations": ["console"], "packages": []}
     probes, received, output = world_run(
-        name, to_grid[:2] + [{"wait": 1500, "probe": "outside"}] + keys("a", "a") + [{"wait": 7000, "probe": "world"}, {"wait": 50, "grab": "world"}]
+        name, to_grid + [{"wait": 1000, "probe": "outside"}] + keys("a") + [{"wait": 7000, "probe": "world"}, {"wait": 50, "grab": "world"}]
         + keys("down") + [{"wait": 200, "probe": "eject"}] + keys("a") + [{"wait": 4000, "probe": "gone"}], first=reef, answer=let_go)
     ok = len(probes) == 4
     checks.expect(name, "the stage answers every step in a game's own world", ok, output[-900:])
     if ok:
-        checks.expect(name, "a medium in the reader does not dress the stage by itself",
+        checks.expect(name, "a medium in the reader does not dress Games by itself, though Home, which stands on it, had its world",
                       probes["outside"]["games"]["titles"] == ["Reef"] and not probes["outside"]["world"]["open"]
                       and not probes["outside"]["world"]["drawn"] and probes["outside"]["world"]["phase"] not in ("entering", "present"),
                       probes["outside"]["world"])
         at = probes["world"]["world"]
         checks.expect(name, "entered, the game's world is drawn, with Play and Eject safely",
-                      at["open"] and at["title"] == "Reef" and at["actions"] == ["Play", "Eject safely"] and at["phase"] == "present"
+                      at["open"] and at["title"] == "Reef" and at["actions"] == ["Play", "Eject safely"] and at["phase"] == "present" and at["sounds"]
                       and at["source"] == "shape" and at["drawn"] and not at["cover"], at)
         # No ground of the stage's over the world: the world fills the
         # screen; only the arc and its hints are drawn over it.

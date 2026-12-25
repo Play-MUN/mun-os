@@ -565,7 +565,11 @@ The algorithm, exact so that the console and the checker agree:
   shell ending for another reason while it reads has the same effect.
 - On the [stage](../services/mun-shell/README.md#the-stage), the default
   since v0.1.0-dev.6, the shell brings in the game's world when the player
-  opens its pre-screen. The horizon, ground and arc stay in place.
+  opens its pre-screen, where it fills the screen, and draws the world of
+  the game Home stands on behind Home, under the horizon, the ground and the
+  arc. There it comes and goes with a short fade, spends no cue, and the
+  menus keep MUN's sounds. A game of the library is not opened for it: its
+  package is [copied out on request](library.md#the-game-shown).
 - The earlier Home designs (`orbital` and `previous`) dress these elements:
   - the world behind Home;
   - the main arc's entries, the game's panel and the bands of the status

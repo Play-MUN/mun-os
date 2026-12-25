@@ -426,7 +426,7 @@ Window {
     // cover, blurred over the sky, behind the words and the cover itself.
     Image {
         objectName: "stageRoom"
-        readonly property string cover: home.visible ? home.cover
+        readonly property string cover: home.visible ? (gameWorld.behind < 1 ? home.room : "")
                                         : games.worldOpen && !gameWorld.present && games.worldGame ? games.worldGame.cover : ""
         property string drawn: ""
         onCoverChanged: if (cover !== "") drawn = cover
@@ -444,7 +444,10 @@ Window {
     GameWorld {
         id: gameWorld
         anchors.fill: parent
+        // The game entered, or Home's behind Home. A medium in the reader
+        // does not dress any other screen by itself.
         open: games.worldOpen
+        card: games.worldOpen ? CardClient.card : home.visible ? home.identity : ({})
         // The motion's `disc` anchor: the cover tile's place, or in the
         // game's pre-screen, which draws no card object, the middle of the
         // screen between its title and its row (960, 470 of the 1920 x 1080
@@ -454,6 +457,52 @@ Window {
         playFocused: games.worldOpen && games.worldIndex === 0 && !stage.modal
         starting: stage.starting
         covered: !!stage.modal
+    }
+    // Over a world behind Home: night where Home's words and the bar's are,
+    // as far as the words come, and the stage's ground with its light. The
+    // night ends in a curve: on a light world a straight end is an edge.
+    Item {
+        id: homeGround
+        objectName: "stageHomeGround"
+        readonly property real held: Math.max(0.26, Math.min(0.7, home.reach / Math.max(1, width)))
+        anchors.fill: parent
+        visible: gameWorld.behind > 0
+        Rectangle {
+            anchors.fill: parent
+            opacity: gameWorld.behind
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Tokens.withAlpha(Tokens.night, 0.88) }
+                GradientStop { position: homeGround.held; color: Tokens.withAlpha(Tokens.night, 0.69) }
+                GradientStop { position: homeGround.held + 0.09; color: Tokens.withAlpha(Tokens.night, 0.51) }
+                GradientStop { position: homeGround.held + 0.18; color: Tokens.withAlpha(Tokens.night, 0.17) }
+                GradientStop { position: homeGround.held + 0.28; color: Tokens.withAlpha(Tokens.night, 0) }
+            }
+        }
+        // The bar's time and network are light: a world whose own words are
+        // dark, or that does not say, is a light one behind them.
+        Rectangle {
+            objectName: "stageHomeTop"
+            width: parent.width
+            height: Tokens.px(240)
+            opacity: gameWorld.behind
+            visible: !Shape.dressed || Shape.text.hslLightness < 0.5
+            gradient: Gradient {
+                GradientStop { position: 0; color: Tokens.withAlpha(Tokens.night, 0.55) }
+                GradientStop { position: 0.28; color: Tokens.withAlpha(Tokens.night, 0.5) }
+                GradientStop { position: 0.52; color: Tokens.withAlpha(Tokens.night, 0.28) }
+                GradientStop { position: 0.78; color: Tokens.withAlpha(Tokens.night, 0.07) }
+                GradientStop { position: 1; color: Tokens.withAlpha(Tokens.night, 0) }
+            }
+        }
+        Image {
+            anchors.fill: parent
+            sourceSize: Qt.size(stage.width, stage.height)
+            asynchronous: true
+            // Ahead of the world: it stands on the ground from the start.
+            opacity: Math.min(1, gameWorld.behind * 4)
+            source: homeGround.visible && stage.width > 0 ? "image://stage/ground/" + Tokens.hex(stage.glow) : ""
+        }
     }
     Connections {
         target: LaunchClient
@@ -534,6 +583,8 @@ Window {
             visible: stage.destination === "home" && !games.worldOpen && !welcome.shown
             chosen: visible && stage.zone === "arc" && arc.current === arc.opened && !stage.modal
             active: visible && stage.zone === "content"
+            worldShown: gameWorld.behind > 0
+            worldBare: gameWorld.bare
         }
 
         WorldScreen {

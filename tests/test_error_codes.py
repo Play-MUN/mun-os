@@ -40,6 +40,9 @@ NOT_WORDED = {
     # Answers to the launcher's question about what the card holds of a
     # session's save: the launcher's own, said in the note's detail.
     "read_failed": "launcher", "save_state_failed": "launcher",
+    # Said to the launcher's journal: the shell asked for a game's world to
+    # show and is not answered (docs/library.md, "The game shown").
+    "world_unavailable": "launcher",
     # A request no shell forms: malformed, unknown or too long.
     "bad_request": "protocol",
     # Printed by the launcher's command-line requests, for a person at a terminal.

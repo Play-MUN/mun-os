@@ -309,6 +309,15 @@ void Shape::setArrival(const QString &arrival)
     emit inputsChanged();
 }
 
+void Shape::setBehind(bool behind)
+{
+    // Only read when an identity is applied, as the arrival is.
+    if (behind == m_behind)
+        return;
+    m_behind = behind;
+    emit inputsChanged();
+}
+
 void Shape::setMode(const QString &mode)
 {
     const QString valid = mode == QLatin1String("colours") || mode == QLatin1String("off") ? mode : QStringLiteral("full");
@@ -603,7 +612,7 @@ void Shape::apply(quint64 token, const QVariantMap &result, const QImage &window
     // The insertion's first identity from a package: greeted only if the
     // insertion arrived while the shell watched and its cue is not spent;
     // found at start, as after a game, it is not. However long its copy took.
-    const bool first = package && m_adoptedFor != insertion;
+    const bool first = package && !m_behind && m_adoptedFor != insertion;
     m_live = first && m_arrival == insertion && m_cueSpent != insertion;
     // A package's identity is shown by a transition (QML); the lent and read
     // levels, which only tint MUN, apply at once.

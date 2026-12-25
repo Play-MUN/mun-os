@@ -73,7 +73,7 @@ Item {
         if (cardMode === "valid" && !fromLibrary && CardClient.info.kind === "game")
             rows.push({ card: true, key: "card:" + CardClient.card.serial, id: CardClient.info.id || "", title: CardClient.info.title || I18n.t("Game", "Juego"),
                         version: CardClient.info.version || "", edition: CardClient.card.edition || "",
-                        places: ["removable"], cover: CardClient.coverUrl !== ""
+                        shape: CardClient.card.shape || null, places: ["removable"], cover: CardClient.coverUrl !== ""
                             ? "image://stage/cover/card/" + encodeURIComponent(CardClient.arrival + CardClient.card.serial) : "" })
         const games = []
         const packages = CardClient.library
@@ -95,6 +95,7 @@ Item {
             row.key = first.key
             row.edition = first.edition
             row.cover = first.cover ? "image://stage/cover/file/" + encodeURIComponent(first.cover) : ""
+            row.shape = first.shape || null
             row.places = row.copies.map(c => root.placeOf(c.location)).filter((v, i, list) => list.indexOf(v) === i)
             rows.push(row)
         }

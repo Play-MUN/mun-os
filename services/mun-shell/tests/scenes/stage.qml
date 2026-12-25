@@ -131,6 +131,8 @@ Stage {
                          title: words("Title"), place: words("Place"), when: words("When"), note: words("Note"),
                          actions: home.actions.map(a => a.label), action: home.action, focused: home.focused,
                          cover: drawn(stage.find(home, "stageHomeCover")), fan: stage.find(home, "stageHomeFan").visible,
+                         behind: stage.find(stage.contentItem, "stageWorld").parent.behind,
+                         ground: drawn(stage.find(stage.contentItem, "stageHomeGround").children[2]),
                          room: drawn(stage.find(stage.contentItem, "stageRoom")), last: ShellSettings.lastGame }
             })(),
             world: (() => {
@@ -139,6 +141,7 @@ Stage {
                 return { open: games.worldOpen, index: games.worldIndex, title: panel.visible ? panel.title : "",
                          actions: games.worldOpen ? games.worldActions.map(a => a.label) : [],
                          drawn: stage.find(stage.contentItem, "stageWorld").parent.drawn, phase: Shape.phase, source: Shape.source,
+                         sounds: SystemSounds.gameSounds,
                          detail: stage.find(stage.contentItem, "stageWorld").detail,
                          event: stage.find(stage.contentItem, "stageWorld").parent.lastEvent,
                          events: stage.find(stage.contentItem, "stageWorld").parent.events,

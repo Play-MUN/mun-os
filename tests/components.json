@@ -9,7 +9,7 @@
     "services": [
       "test_bluetooth", "test_bluetooth_links", "test_cardd", "test_cardd_frames", "test_cardd_handoff", "test_cardd_library",
       "test_cardd_mount", "test_cardd_mount_timeout", "test_cardd_readonly", "test_cardd_release",
-      "test_cardd_save_units", "test_cardd_saves", "test_cardd_service", "test_cardd_shape", "test_cardd_unit",
+      "test_cardd_save_units", "test_cardd_saves", "test_cardd_service", "test_cardd_shape", "test_cardd_unit", "test_cardd_world",
       "test_directory_saves", "test_displayd", "test_equivalence", "test_error_codes", "test_first_image", "test_frame_limits", "test_game_cache", "test_game_end", "test_game_stop", "test_launch_cleanup", "test_launch_record", "test_launchd",
       "test_launchd_front_display", "test_launchd_input", "test_launchd_loop", "test_launchd_place", "test_library_parts", "test_lifeline", "test_lost_games", "test_network", "test_performance",
       "test_play_time", "test_preflight",

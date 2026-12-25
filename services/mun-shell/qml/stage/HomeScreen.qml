@@ -121,8 +121,41 @@ Item {
     function back() { return false }
 
     readonly property bool titled: mode === "resume" || mode === "new"
-    // What the stage draws behind (Stage.qml): the game's cover.
-    readonly property string cover: titled && game ? game.cover : ""
+
+    // The game's own world, when it has one and the player wants it whole,
+    // is behind Home (Stage.qml, GameWorld), and takes the cover's place.
+    // `identity`: the record it is drawn from, a medium's own or, for a game
+    // of the library, one made from its row, whose `shape` is copied out
+    // when it is asked for (docs/library.md). `worldShown` and `worldBare`
+    // come from what draws it: some of it is there; it has nothing to draw.
+    property bool worldShown: false
+    property bool worldBare: false
+    readonly property var shape: titled && game && ShellSettings.shapeMode === "full" ? game.shape : null
+    readonly property string shapeState: shape ? shape.state || "" : ""
+    readonly property bool shapeCopied: (shapeState === "ready" || shapeState === "partial") && !!shape.path
+    readonly property var identity: !shapeCopied ? ({}) : game.card ? CardClient.card
+        : { state: "valid", active: true, insertion: shape.insertion, info: {}, shape: shape }
+    readonly property string worldAsked: visible && shapeState === "available" && LaunchClient.available
+                                         && LaunchClient.state === "idle" ? game.key : ""
+    onWorldAskedChanged: if (worldAsked !== "") LaunchClient.showWorld(worldAsked)
+    // While it comes, Home is laid out for it; not for longer than a while.
+    readonly property bool worldComing: shapeCopied || shapeState === "available" || shapeState === "preparing"
+    property bool worldLate: false
+    readonly property string gameKey: game ? game.key : ""
+    onGameKeyChanged: worldLate = false
+    Timer {
+        interval: 2500
+        running: root.visible && root.worldComing && !root.worldShown
+        onTriggered: root.worldLate = true
+    }
+    readonly property bool worldly: worldShown || (worldComing && !worldLate && !worldBare)
+
+    // The game's cover: what the stage draws behind, blurred (`room`), and
+    // beside the words when no world takes its place.
+    readonly property string room: titled && game ? game.cover : ""
+    readonly property string cover: worldly ? "" : room
+    // How far to the right the words come, for what stands behind them.
+    readonly property real reach: words.x + Math.max(title.contentWidth, line.width, buttons.width, note.contentWidth)
 
     Column {
         id: words
@@ -143,6 +176,7 @@ Item {
         // Large when nothing stands beside it and it fits in a line; else
         // smaller, in two at most.
         Label {
+            id: title
             objectName: "stageHomeTitle"
             readonly property bool large: root.titled && root.cover === "" && measure.width <= words.width
             width: Math.min(words.width, root.titled ? words.width : even.width)
@@ -156,6 +190,7 @@ Item {
             weight: Tokens.semibold
         }
         Row {
+            id: line
             visible: root.titled
             topPadding: Tokens.px(14)
             Label {
@@ -213,6 +248,7 @@ Item {
             }
         }
         Row {
+            id: buttons
             topPadding: Tokens.px(38)
             spacing: Tokens.px(18)
             Repeater {
@@ -245,6 +281,7 @@ Item {
         }
     }
     Label {
+        id: note
         objectName: "stageHomeNote"
         x: words.x
         y: Tokens.px(790)
@@ -286,8 +323,7 @@ Item {
         onFontChanged: Qt.callLater(settle)
     }
 
-    // The game's cover, large. A game's own world, when it has one, takes
-    // its place (Stage.qml).
+    // The game's cover, large.
     Item {
         visible: root.cover !== "" && root.mode !== "wait"
         x: Tokens.px(1010)

@@ -307,6 +307,28 @@ class AGameThatCannotBeTakenUp(unittest.TestCase):
         self.assertEqual([launcher.commands.count(c) for c in (self.CLOCKS, self.SHELL)], [1, 1])
 
 
+class AWorldToShow(unittest.TestCase):
+    """The shell's request for the world of a game nobody opens (docs/library.md, "The game shown")."""
+
+    def test_it_is_passed_on_between_sessions_only_and_the_shell_is_told_nothing(self):
+        asked, answers = [], iter(({"ok": True}, {"ok": False, "error": {"code": "world_unavailable"}}))
+        launcher = RunningLauncher(self)
+        with unittest.mock.patch.object(launchd, "stage_via_cardd", lambda request, reply: (asked.append(request), reply(next(answers)))), launcher:
+            conn = launcher.connect(launcher.socket)
+            self.addCleanup(conn.close)
+            lines = _lines(conn)
+            self.assertEqual(next(lines)["state"], "idle")
+
+            def ask(key):       # the status asked for after it is the next line there is
+                conn.sendall(b"".join(json.dumps(m).encode() + b"\n" for m in ({"type": "world", "key": key}, {"type": "status"})))
+                return next(lines)["type"]
+            self.assertEqual([ask("console/reef.mun"), ask("k" * 300)], ["snapshot"] * 2)
+            self.assertEqual(asked, [{"type": "world", "key": "console/reef.mun"}, {"type": "world", "key": "k" * 256}])
+            with unittest.mock.patch.object(launcher.manager, "state", "running"):
+                self.assertEqual((ask("console/reef.mun"), len(asked)), ("snapshot", 2))
+        self.assertIsNone(launcher.error)
+
+
 class LoopSurvivalTests(unittest.TestCase):
     def test_late_removal_through_the_feed_preserves_the_new_game(self):
         launcher = RunningLauncher(self)

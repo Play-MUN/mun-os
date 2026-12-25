@@ -213,8 +213,8 @@ Item {
             topPadding: Tokens.px(24)
             spacing: Tokens.px(16)
             Repeater {
-                model: [I18n.t("Buy your favorite game, or insert a drive with your games.",
-                               "Compra tu juego favorito o inserta una unidad con tus juegos."),
+                model: [I18n.t("Buy your favorite game, or insert a microSD with your games.",
+                               "Compra tu juego favorito o inserta una microSD con tus juegos."),
                         I18n.t("Connect, explore or create.", "Conecta, explora o crea.")]
                 Row {
                     id: step

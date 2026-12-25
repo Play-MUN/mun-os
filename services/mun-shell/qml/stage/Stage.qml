@@ -677,6 +677,7 @@ Window {
             anchors.fill: parent
             library: games
             below: worldScreen.clockFoot
+            visible: !pairing.plated
             ready: stage.powered && !stage.starting && !stage.goingDown && !welcome.shown && !pairing.shown
         }
     }
@@ -722,6 +723,7 @@ Window {
         anchors.fill: parent
         wanted: stage.powered && Controllers.known && Controllers.pads === 0 && Controllers.keyboards === 0
         bilingual: !ShellSettings.welcomed
+        below: worldScreen.clockFoot
         onSound: name => stage.sound(name)
     }
 

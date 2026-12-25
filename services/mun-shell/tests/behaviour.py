@@ -5364,7 +5364,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         confirming = probes["confirming"]["pairing"]
         checks.expect(name, "with neither a pad nor a keyboard, it looks, pairs the controller and asks for A and B",
                       confirming["shown"] and confirming["phase"] == "confirming" and confirming["address"] == pad
-                      and confirming["name"] == "Wireless Controller", confirming)
+                      and confirming["name"] == "Wireless Controller"
+                      and confirming["plate"] == ["Press A and B together", "on the new controller, to keep it"], confirming)
         checks.expect(name, "the keyboard found is let be: only the controller is paired",
                       [json.loads(c["stdin"])["address"] for c in calls if c["words"] == ["pair"]] == [pad], calls)
         checks.expect(name, "A and B held together keep it: the layer goes", not probes["kept"]["pairing"]["shown"]
@@ -5423,6 +5424,41 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       again == [pad] and ["forget"] not in words, words[-8:])
         checks.expect(name, "and let back once more when the console is again without input",
                       words.count(["release"]) == 2 and probes["later"]["pairing"]["shown"], words[-8:])
+
+    # What the stage says while it looks. After the first start it is a plate
+    # over what was left, that waits a moment for a controller coming back by
+    # itself: one that is paired is asked back, and with none it says how to
+    # connect one. Only the first start takes the whole screen for it.
+    known = [dict(away[0], blocked=False)]
+    usb, both_ways = "Plug it in with a USB cable", "Plug it in with a USB cable, or hold down its pairing button"
+    for name, paired, first, asked_for in (
+            ("stage-pairing-known", known, False, ["Reconnect your controller", "Press its center button, or connect a new one "
+                                                   "by USB or with its pairing button"]),
+            ("stage-pairing-none", [], False, ["Connect a controller", both_ways]),
+            ("stage-pairing-no-bluetooth", None, False, ["Connect a controller", usb]),
+            ("stage-pairing-first-start", known, True, None)):
+        # Without the helper there is no Bluetooth to look with.
+        env = None if paired is None else path_with(bluetooth_fake(shell.work / name / "bluetooth", [], paired=paired).parent)
+        steps = [{"wait": 600, "controllers": {"known": True, "pads": 0, "keyboards": 0}}, {"wait": 300, "probe": "at once"},
+                 {"wait": 9000 if paired is None else 2000, "probe": "asked"}, {"wait": 50, "controllers": {"pads": 1}},
+                 {"wait": 800, "probe": "back"}]
+        output = run_stage(shell, name, {"width": 1920, "height": 1080, "steps": steps, "out": str(shell.work / name)},
+                           welcome_done=not first, timeout=60, env=env)
+        probes = {p["label"]: p["pairing"] for p in lines(output, "PROBE")}
+        ok = len(probes) == 3
+        checks.expect(name, "the stage answers every step", ok, output[-600:])
+        if not ok:
+            continue
+        checks.expect(name, "a controller coming back is given a moment: nothing is asked at once",
+                      probes["at once"]["shown"] and probes["at once"]["plate"] is None and probes["at once"]["veil"] == 0,
+                      probes["at once"])
+        checks.expect(name, "then it says what to do, the whole screen only at the first start",
+                      probes["asked"]["plate"] == asked_for and probes["asked"]["whole"] == first, probes["asked"])
+        checks.expect(name, "a controller there, nothing is asked",
+                      not probes["back"]["shown"] and probes["back"]["plate"] is None and probes["back"]["veil"] == 0,
+                      probes["back"])
+        checks.expect(name, "what the player left is still seen meanwhile: dimmed, never covered",
+                      first or 0 < probes["asked"]["veil"] < 0.7, probes["asked"])
 
     # The welcome (qml/stage/Welcome.qml): at a first start, with a controller
     # there, the language is chosen, then whether the console may go online

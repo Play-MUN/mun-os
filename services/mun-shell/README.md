@@ -1265,17 +1265,22 @@ the controllers paired are read every 5 s.
 
 **Without menus** (the stage, `qml/stage/Pairing.qml`): while neither a
 gamepad nor a keyboard is connected (`src/controllers.h`, counted by
-`src/gamepads.*`: a keyboard has letter keys and Enter), the stage covers
-everything but the start-up and looks for controllers in pairing mode, again
-and again, 10 s at a time. Only a device that says it is a controller
+`src/gamepads.*`: a keyboard has letter keys and Enter), the stage takes
+every key and looks for controllers in pairing mode, again and again, 10 s
+at a time. Only a device that says it is a controller
 (the helper's `kind`) is paired; the console then asks for A and B
 held together on it, for 0.3 s, within 30 s, and keeps it; without them it
 forgets it and looks again. A controller disconnected by hand is let back
 here, since nothing else can drive the console: when it comes back it is
 asked for A and B in the same way, and without them it is disconnected
 again, not forgotten. A controller or keyboard on a cable makes the
-layer go at once. The layer shows the two ways, the cable and the
-controller's pairing button; without Bluetooth, only the cable. The
+layer go at once. At the first start it takes the whole screen, in both
+languages, and shows the two ways, the cable and the controller's pairing
+button. From then on it is a plate at the top, as a notice is, over what
+the player left, dimmed, and comes 1.2 s later, so that a controller that connects
+by itself is not asked for: with one paired it asks for that one back
+(its center button) and says how to connect a new one; with none, only
+how to connect one. Without Bluetooth it names only the cable. The
 interface before the stage (`MUN_SHELL_DESIGN=orbital`) has only
 Settings › Controllers.
 

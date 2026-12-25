@@ -17,6 +17,11 @@ import MUN.Shell
 // that then comes back has to answer with A and B as a new one does, and
 // if it does not it is disconnected again, not forgotten.
 //
+// At the first start it takes the screen, over the welcome. From then on it
+// is a plate at the top, as a notice is (Notices.qml), over what the player
+// left, dimmed: a controller the console knows is asked back, and a new one only
+// needs its cable or its pairing button.
+//
 // Every key goes here while the layer is shown (Stage.key()). Without
 // Bluetooth (no adapter, or no answer from services/mun-bluetooth), it says
 // to plug a controller or a keyboard in by USB.
@@ -27,6 +32,8 @@ Rectangle {
     // In both languages, over the welcome's landscape: none has been chosen
     // yet (Welcome.qml).
     property bool bilingual: false
+    // What stands in the middle of the top ends here, as for a notice.
+    property real below: 0
 
     // "idle", "looking", "pairing", "checking" (a controller came: is it one
     // let back here?), "confirming" or "forgetting".
@@ -52,8 +59,22 @@ Rectangle {
     signal sound(string name)
 
     objectName: "stagePairing"
-    visible: shown
-    color: bilingual ? "transparent" : Tokens.withAlpha("#04080E", 0.94)
+    visible: shown || veil.opacity > 0
+    color: "transparent"
+
+    // A controller paired before: it comes back by itself once it is on.
+    readonly property bool knows: !noBluetooth && BluetoothControl.devices.some(d => d.kind === "controller")
+    // A controller that is coming back takes a moment: nothing is asked of
+    // the player until it has had it.
+    property bool due: false
+    // The plate is there: a notice still shown gives it its place.
+    readonly property bool plated: plate.up
+    onShownChanged: due = false
+    Timer {
+        interval: 1200
+        running: root.shown && !root.due
+        onTriggered: root.due = true
+    }
 
     function both(en, es) { return bilingual ? [en, es] : [I18n.t(en, es)] }
 
@@ -249,7 +270,92 @@ Rectangle {
         hold.stop()
     }
 
+    // --- After the first start --------------------------------------------
+
+    // What the player left is still seen, dimmed: it waits for a controller.
+    Rectangle {
+        id: veil
+        objectName: "stagePairingVeil"
+        anchors.fill: parent
+        color: "#04080E"
+        opacity: plate.up ? 0.55 : 0
+        Behavior on opacity { NumberAnimation { duration: 400 * plate.change; easing.type: Easing.OutQuad } }
+    }
+    Rectangle {
+        id: plate
+        objectName: "stagePairingPlate"
+        readonly property bool up: !root.bilingual && root.shown && (root.due || !root.asking)
+        readonly property int change: ShellSettings.reduceMotion ? 0 : 1
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.max(Tokens.px(88), root.below > 0 ? root.below + Tokens.px(24) : 0) - (up ? 0 : Tokens.px(230))
+        opacity: up ? 1 : 0
+        visible: root.shown && opacity > 0
+        Behavior on y { NumberAnimation { duration: 420 * plate.change; easing.type: Easing.OutBack; easing.overshoot: 0.8 } }
+        Behavior on opacity { NumberAnimation { duration: 250 * plate.change } }
+        width: said.width + Tokens.px(76)
+        height: said.height + Tokens.px(40)
+        radius: Tokens.px(36)
+        color: Tokens.withAlpha(Tokens.night, 0.92)
+        border.width: Math.max(1, Tokens.px(1.5))
+        border.color: Tokens.withAlpha(Tokens.line, 0.35)
+
+        Row {
+            id: said
+            anchors.centerIn: parent
+            spacing: Tokens.px(26)
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "set-controllers"
+                colour: Tokens.accent
+                size: 46
+            }
+            Column {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Tokens.px(2)
+                Label {
+                    objectName: "stagePairingAsk"
+                    width: Math.min(implicitWidth, Tokens.px(1200))
+                    elide: Text.ElideRight
+                    size: 30
+                    text: root.phase === "confirming" ? I18n.t("Press A and B together", "Pulsa A y B a la vez")
+                        : root.phase === "pairing" ? I18n.t("Connecting…", "Conectando…")
+                        : root.knows ? I18n.t("Reconnect your controller", "Vuelve a conectar tu mando")
+                        : I18n.t("Connect a controller", "Conecta un mando")
+                }
+                Label {
+                    objectName: "stagePairingHow"
+                    width: Math.min(implicitWidth, Tokens.px(1200))
+                    wrapMode: Text.WordWrap
+                    size: 24
+                    color: Tokens.muted
+                    text: root.phase === "confirming"
+                          ? (root.known ? I18n.t("on the controller " + root.name + ", to use it", "en el mando " + root.name + ", para usarlo")
+                                        : I18n.t("on the new controller, to keep it", "en el mando nuevo, para quedártelo"))
+                        : root.phase === "pairing" ? root.name
+                        : root.noBluetooth ? I18n.t("Plug it in with a USB cable", "Enchúfalo con un cable USB")
+                        : root.knows ? I18n.t("Press its center button, or connect a new one by USB or with its pairing button",
+                                              "Pulsa su botón central, o conecta uno nuevo por USB o con su botón de emparejar")
+                        : I18n.t("Plug it in with a USB cable, or hold down its pairing button",
+                                 "Enchúfalo con un cable USB, o mantén pulsado su botón de emparejar")
+                }
+            }
+            Buttons { across: 56; anchors.verticalCenter: parent.verticalCenter; leftPadding: Tokens.px(14) }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.phase === "confirming"
+                width: Tokens.px(36)
+                horizontalAlignment: Text.AlignRight
+                text: String(root.secondsLeft)
+                size: 26
+                color: Tokens.muted
+            }
+        }
+    }
+
+    // --- At the first start ------------------------------------------------
+
     Column {
+        visible: root.bilingual
         anchors.horizontalCenter: parent.horizontalCenter
         y: Tokens.px(230)
         width: Tokens.px(1600)
@@ -304,30 +410,7 @@ Rectangle {
 
         // A and B, and the seconds left.
         Item { width: 1; height: Tokens.px(48); visible: root.phase === "confirming" }
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: root.phase === "confirming"
-            spacing: Tokens.px(28)
-            Repeater {
-                model: [{ button: "A", held: root.heldA }, { button: "B", held: root.heldB }]
-                Rectangle {
-                    required property var modelData
-                    width: Tokens.px(84)
-                    height: width
-                    radius: width / 2
-                    color: modelData.held ? Tokens.accent : "transparent"
-                    border.width: Math.max(1, Tokens.px(3))
-                    border.color: modelData.held ? Tokens.accent : Tokens.ivory
-                    Label {
-                        anchors.centerIn: parent
-                        text: parent.modelData.button
-                        size: 40
-                        weight: Tokens.semibold
-                        color: parent.modelData.held ? Tokens.night : Tokens.ivory
-                    }
-                }
-            }
-        }
+        Buttons { anchors.horizontalCenter: parent.horizontalCenter }
         Label {
             objectName: "stagePairingLeft"
             anchors.horizontalCenter: parent.horizontalCenter
@@ -339,6 +422,32 @@ Rectangle {
         }
     }
 
+    // A and B, each lit while it is held.
+    component Buttons: Row {
+        id: buttons
+        property real across: 84
+        visible: root.phase === "confirming"
+        spacing: Tokens.px(across / 3)
+        Repeater {
+            model: [{ button: "A", held: root.heldA }, { button: "B", held: root.heldB }]
+            Rectangle {
+                required property var modelData
+                width: Tokens.px(buttons.across)
+                height: width
+                radius: width / 2
+                color: modelData.held ? Tokens.accent : "transparent"
+                border.width: Math.max(1, Tokens.px(3))
+                border.color: modelData.held ? Tokens.accent : Tokens.ivory
+                Label {
+                    anchors.centerIn: parent
+                    text: parent.modelData.button
+                    size: buttons.across * 0.48
+                    weight: Tokens.semibold
+                    color: parent.modelData.held ? Tokens.night : Tokens.ivory
+                }
+            }
+        }
+    }
     // A line, and under it the same in the other language when there is one.
     component Lines: Column {
         id: lines

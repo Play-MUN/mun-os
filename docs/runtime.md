@@ -18,8 +18,8 @@ internals (states, recovery, adoption after a restart) are in
    the earlier one); any other value is refused (`not_runnable`), never
    guessed. Otherwise nothing changes.
 2. The card service copies `content.entry` into a session directory on an
-   executable RAM file system (`/run/mun/launch/<session>/game`, 128 MiB in
-   all). The entry must be a regular file of at most 64 MiB whose header is a
+   executable RAM file system (`/run/mun/launch/<session>/game`, 256 MiB in
+   all). The entry must be a regular file of at most 192 MiB whose header is a
    little-endian 64-bit ELF for AArch64; anything else is
    `entry_not_executable` and nothing is copied. The copy is made read-only
    and root-owned, and only a complete copy is ever run. Nothing is executed
@@ -589,8 +589,8 @@ console before a release says otherwise.
 
 | What | Bound | Why | When exceeded | Set in |
 | --- | --- | --- | --- | --- |
-| The entry (the executable) | 64 MiB, a little-endian AArch64 ELF | It is copied into RAM before it runs, so nothing is executed from the medium and taking the medium out cannot pull code from under the game; the bound leaves the launch file system room for the rest of the session | Empty or larger: `entry_too_large`; not a regular file: `entry_not_file`; not an AArch64 ELF: `entry_not_executable`. Nothing is copied | `services/mun-cardd/cardd.py` (`STAGE_MAX_BYTES`) |
-| The launch file system | 128 MiB in all, in RAM | It holds the entry's copy, the game's HOME, the session directory and the saves being written, for one session at a time, in the console's memory | A write that does not fit fails (`ENOSPC`) | `services/mun-launchd/deploy/run-mun-launch.mount` |
+| The entry (the executable) | 192 MiB, a little-endian AArch64 ELF | It is copied into RAM before it runs, so nothing is executed from the medium and taking the medium out cannot pull code from under the game; the bound leaves the launch file system room for the rest of the session | Empty or larger: `entry_too_large`; not a regular file: `entry_not_file`; not an AArch64 ELF: `entry_not_executable`. Nothing is copied | `services/mun-cardd/cardd.py` (`STAGE_MAX_BYTES`) |
+| The launch file system | 256 MiB in all, in RAM | It holds the entry's copy, the game's HOME, the session directory and the saves being written, for one session at a time, in the console's memory | A write that does not fit fails (`ENOSPC`) | `services/mun-launchd/deploy/run-mun-launch.mount` |
 | The games' cache volume | 2 GiB, or a quarter of the file system it is made on when that is less; made only when 1 GiB stays free beside it | A game writes into its cache while it runs: a file system of its own keeps what it writes from filling the console's storage, where the system, the library and the saves are ([cache](#cache)) | A write into a cache fails (`ENOSPC`); the engine or driver goes on without caching. At the next launch of a game that keeps one the caches are trimmed (512 MiB a game, three quarters of the volume in all) | `services/mun-launchd/game_cache.py`, `services/mun-launchd/deploy/var-lib-mun-cache.mount` |
 | Memory, `linux-arm64-v0` / `linux-arm64-gl-v0` / `linux-arm64-wayland-v0` | 512 MiB / 2 GiB / 2 GiB, the GPU's buffers included | *Provisional*: measured for a software-rendered 2D game; the console's own services and a margin must stay free while a game runs | The kernel's out-of-memory killer ends the game. The session is `crashed` when its main process is killed; a main process that still exits 0 is `exited`, with the unit's failure recorded beside it | `services/mun-launchd/runtime_profiles.py` (`PROFILES`) |
 | Tasks | 32 / 64 / 128 | *Provisional*, as memory: it bounds what one game can start | A new thread or process fails (`EAGAIN`) | same |

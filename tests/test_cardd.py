@@ -757,6 +757,27 @@ class StageCopyIsWhole(unittest.TestCase):
                 self.copy()
         self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
 
+    def test_an_entry_of_exactly_the_limit_is_copied_and_one_byte_more_is_not(self):
+        with patch.object(cardd, "STAGE_MAX_BYTES", len(self.entry)):
+            self.assertEqual(self.copy()["size"], len(self.entry))
+            (self.dest / "game").unlink()
+            (self.src / "game").write_bytes(self.entry + b"\0")
+            with self.assertRaises(CardError) as refused:
+                self.copy()
+        self.assertEqual(refused.exception.code, "entry_too_large")
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
+
+    def test_what_was_read_of_the_entry_is_given_back_as_the_copy_grows(self):
+        # The service pays for the pages it reads and for the copy: after each chunk, none read so far is kept.
+        given = []
+        with patch.object(cardd.os, "posix_fadvise", lambda fd, start, length, advice: given.append((start, length, advice)),
+                          create=True), patch.object(cardd.os, "POSIX_FADV_DONTNEED", 4, create=True):
+            self.copy()
+        chunk = 1 << 20
+        ends = [min(end, len(self.entry)) for end in range(chunk, len(self.entry) + chunk, chunk)]
+        self.assertEqual(given, [(0, end, 4) for end in ends])
+        self.assertEqual((self.dest / "game").read_bytes(), self.entry)
+
 
 def game_info(**over):
     info = {"id": "mun.collect", "title": "MUN Collect", "version": "0.1.0", "kind": "game", "arch": "aarch64",

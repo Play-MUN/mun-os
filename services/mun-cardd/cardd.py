@@ -82,7 +82,7 @@ SOCKET_GROUP = os.environ.get("MUN_CARDD_SOCKET_GROUP", "mun-shell")
 # Root-only control socket: the launcher asks here for an executable to be
 # staged out of the private mount. The shell never sees this socket.
 CONTROL_SOCKET_PATH = Path(os.environ.get("MUN_CARDD_CONTROL_SOCKET", "/run/mun/cardd-control.sock"))
-STAGE_MAX_BYTES = 64 * 1024 * 1024
+STAGE_MAX_BYTES = 192 * 1024 * 1024
 # Read-only with the journal loaded (docs/saves.md): a ro mount writes nothing, and
 # a card that needs recovery is rejected before mounting, so nothing is ever
 # replayed implicitly. For one save the card is remounted rw and back; a mount
@@ -1480,6 +1480,19 @@ def _check_copy(path: Path, size: int, sha256: str) -> None:
         raise OSError(errno.EIO, f"the copy is not the entry: {read} of {size} bytes")
 
 
+def _forget_read(fd: int, length: int) -> None:
+    """Give back the page cache of the first `length` bytes read from `fd`.
+
+    The kernel charges this service for the pages it reads as well as for the copy
+    it makes in RAM: a large executable counted twice reaches MemoryHigh, and the
+    service is slowed for memory nobody will read again. Advice only: the pages
+    another program maps stay, and where there is no such call nothing happens.
+    """
+    advise = getattr(os, "posix_fadvise", None)
+    if advise is not None:
+        advise(fd, 0, length, os.POSIX_FADV_DONTNEED)
+
+
 def _copy_bounded(source: Path, dest_dir: Path, generation: int, current_generation: Callable[[], int]) -> dict:
     """Copy one regular file (no symlinks, size-capped) and publish it atomically as `game`."""
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -1516,6 +1529,7 @@ def _copy_bounded(source: Path, dest_dir: Path, generation: int, current_generat
                     raise CardError("entry_too_large", "El ejecutable supera el tamaño permitido")
                 digest.update(chunk)
                 _write_all(out, chunk)
+                _forget_read(fd, copied)
             os.fsync(out)
         finally:
             os.close(out)

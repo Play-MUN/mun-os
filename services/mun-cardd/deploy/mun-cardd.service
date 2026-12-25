@@ -55,14 +55,17 @@ DeviceAllow=/dev/null rw
 # MUN Shape motion inserted 39 MiB; eight clients that never read 39 MiB; the
 # largest valid save the card format allows (an 8 MiB directory save written
 # over an earlier one) 156 MiB, 170 MiB with eight such clients at once; four
-# tasks at most. MemoryHigh is half again that, so no valid save is slowed;
-# MemoryMax ends a service that runs away, which Restart= brings back within
-# seconds, its cards read again and a save in flight lost whole (writes are
-# atomic: the card keeps its last complete save). tests/test_cardd_unit.py
-# keeps these above what was measured, and asks for a new measurement when
-# the bounds it was measured with change.
-MemoryHigh=256M
-MemoryMax=384M
+# tasks at most. The copy of a running game's executable is this service's
+# memory too, at most 192 MiB, until the session ends. With the largest one and
+# the largest save together, every core busy: 362 MiB, 334 MiB of them not
+# reclaimable, and never slowed. MemoryHigh leaves 192 MiB beside the copy, above
+# all of that; MemoryMax, 320 MiB beside it, ends a service that runs away, which
+# Restart= brings back within seconds, its cards read again and a save in flight
+# lost whole (writes are atomic: the card keeps its last complete save).
+# tests/test_cardd_unit.py keeps these above what was measured, and asks for a
+# new measurement when the bounds it was measured with change.
+MemoryHigh=384M
+MemoryMax=512M
 TasksMax=64
 
 [Install]

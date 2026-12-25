@@ -39,7 +39,7 @@ saves: [docs/saves.md](../../docs/saves.md).
 3. It creates `/run/mun/launch/<sid>/` (root:mun-game 0750, `work/`
    owned by the game user) and asks cardd, over the root-only control socket,
    to copy the entry there. cardd reads the file from its private mount
-   (regular file only, ≤ 64 MiB, no symlinks, and it must start as a
+   (regular file only, ≤ 192 MiB, no symlinks, and it must start as a
    little-endian 64-bit ELF for AArch64; anything else is `entry_not_executable`
    and nothing is copied), writes `game.part`, and only when complete makes it
    `0555` and renames it to `game`. If the card goes away during the copy,
@@ -537,8 +537,8 @@ service). Per session:
   at `STALE_PAYLOADS_MAX` of them or at the bound, until they can be
   (`save_failed`, nothing sent, tried again at each save point). The
   bound is what the launch store has room for (*Where the executable
-  crosses*): one tmpfs of 128 MiB holds the staged executable (at most
-  64 MiB), the game's working directory and the session's directory,
+  crosses*): one tmpfs of 256 MiB holds the staged executable (at most
+  192 MiB), the game's working directory and the session's directory,
   and a payload of the largest save a card may declare (8 MiB) is about
   10.7 MiB. The record and four payloads are 53.4 MiB; with the largest
   executable, 117.4 MiB, which leaves the game's directory 10.6 MiB,
@@ -635,7 +635,7 @@ unplugging it.
 
 cardd's mounts live in its private mount namespace; launchd never sees them.
 The copy is the only thing that crosses, into `/run/mun/launch`, an
-exec-capable tmpfs (`run-mun-launch.mount`, 128 MiB, `nosuid,nodev`)
+exec-capable tmpfs (`run-mun-launch.mount`, 256 MiB, `nosuid,nodev`)
 shared by both services because plain directories under `/run/mun` are
 the same tmpfs in every namespace. `/run` itself stays `noexec`.
 

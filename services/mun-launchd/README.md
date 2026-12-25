@@ -619,8 +619,9 @@ shell words the notes under the result line, in the danger colour when
 `ok` is false. `message` says the same in a sentence for the journal.
 
 `launchd.py release <serial>` is the safe-removal CLI used by the laboratory tool: it
-refuses with `in_use` while a session uses that card, otherwise asks the card
-service to release it and prints the JSON reply. It releases whatever card
+refuses with `in_use` while a session uses that card, or a game whose package
+is on that medium, otherwise asks the card service to release it and prints
+the JSON reply. It releases whatever card
 of that serial is in the reader when the request is handled;
 `--insertion <token>` (as `cards` prints it) limits it to that insertion, as
 the shell's own requests are (`release {serial, insertion}`).

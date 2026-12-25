@@ -1069,6 +1069,14 @@ class SaveGateTests(unittest.TestCase):
         h.runner.finish(sid, code=0); h.advance(0.5)
         self.assertIsNone(h.m.release_request("NPT-game"))
 
+    def test_the_medium_that_holds_the_game_being_played_is_not_released(self):
+        h, sid = self.running()
+        h.m.cards.active()["library"] = {"key": "medium-1/game.mun", "location": "medium-1", "medium": "NPT-sd"}
+        self.assertEqual(h.m.release_request("NPT-sd")["error"]["code"], "in_use")
+        self.assertIsNone(h.m.release_request("NPT-another"))
+        h.runner.finish(sid, code=0); h.advance(0.5)
+        self.assertIsNone(h.m.release_request("NPT-sd"), "chosen and not played: the card service gives it back first")
+
     def test_adopted_session_reopens_its_save_socket(self):
         h = Harness(game_card()); opened = []
         h.m.gate_open = opened.append

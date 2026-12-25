@@ -4135,6 +4135,44 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       len(launches) == 1 and launches[0].get("entry") == "achievements"
                       and launches[0].get("serial") == held["serial"], received)
 
+    # A game whose package is on a medium in the reader: Eject safely is on
+    # its row too, and asks for the medium, not for the game. The card service
+    # gives the game back first, so its page goes, and the player is told.
+    name = "stage-world-eject-carried"
+    medium = {"slot": "c9", "insertion": insertion(905), "device": "vdb", "serial": "NPT-sd", "state": "library",
+              "active": False, "info": None, "error": None, "shape": None, "edition": "", "trust": "", "library": None}
+
+    def carried(service, cardd, message):
+        chosen = dict(held["library"], location="c1", medium="NPT-sd")
+        if message.get("type") == "select":
+            chosen["key"] = message.get("key")
+            service.push({"type": "selected", "ok": True, "slot": "c1", "serial": held["serial"]})
+            cardd.push({"type": "card", "card": dict(opened, library=chosen)})
+            return True
+        if message.get("type") == "release" and message.get("serial") == "NPT-sd":
+            cardd.push({"type": "removed", "slot": "c1", "insertion": held["insertion"], "device": "loop0",
+                        "serial": held["serial"]})
+            cardd.push({"type": "library", "library": {"locations": ["console"], "packages": []}})
+            cardd.push({"type": "card", "card": dict(medium, state="released")})
+            service.push({"type": "released", "ok": True, "slot": "c9", "serial": "NPT-sd",
+                          "insertion": medium["insertion"]})
+            return True
+        return False
+    probes, received, output = world_run(name, to_grid + keys("right", "a") + [{"wait": 1500, "probe": "world"}]
+                                         + keys("right", "a") + [{"wait": 900, "probe": "gone"}], first=medium, answer=carried)
+    ok = len(probes) == 2
+    checks.expect(name, "the stage answers every step out of a game on a medium", ok, output[-900:])
+    if ok:
+        releases = [m for m in received if m.get("type") == "release"]
+        checks.expect(name, "Eject safely is on its row, and asks once for the medium's own insertion",
+                      probes["world"]["world"]["actions"] == ["Play", "Eject safely"]
+                      and [(m.get("serial"), m.get("insertion")) for m in releases] == [("NPT-sd", medium["insertion"])],
+                      (probes["world"]["world"]["actions"], releases))
+        at = probes["gone"]
+        checks.expect(name, "ejected: its page is gone and the player is told it can be taken out",
+                      not at["world"]["open"] and (at["dialog"] or {}).get("title") == "You can remove the card",
+                      (at["world"]["open"], at["dialog"]))
+
     name = "stage-world-back"
     probes, received, output = world_run(name, to_grid + keys("right", "a") + [{"wait": 1500, "probe": "world"}]
                                          + keys("b") + [{"wait": 900, "probe": "back"}])

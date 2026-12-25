@@ -189,6 +189,10 @@ holds, and a session being played. One game is held at a time.
 - A card released with **Eject safely** is safe to take out and stays so:
   it is not mounted again until it is put in again, whatever is chosen
   after.
+- A medium of packages with one of its games chosen and nobody playing it
+  can be ejected from that game's page: the game is given back first, then
+  the medium is unmounted, and only then does the console say it is safe to
+  take out. While the game is being played the request is refused.
 - A medium put in while a game is held waits, as a second card does.
 - A second game of the library is chosen after the first is given back.
 

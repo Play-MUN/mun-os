@@ -368,9 +368,11 @@ class SessionManager:
 
     def release_request(self, serial: str) -> Optional[dict]:
         """Safe removal asks the launcher first: a card with a live session
-        stays. Of a game that could not be taken up it is not known which card
+        stays, and so does the medium that holds the package of the game being
+        played. Of a game that could not be taken up it is not known which card
         is its own: until it is over, none goes."""
-        live = self.session and self.session.get("serial") == serial and self.state in ("preparing", "starting", "running", "stopping", "saving")
+        live = self.session and self.state in ("preparing", "starting", "running", "stopping", "saving") \
+            and serial in (self.session.get("serial"), _medium_of(self.cards.active()))
         if live or self.lost is not None:
             return {"ok": False, "error": {"code": "in_use", "message": "La tarjeta tiene una sesión de juego en curso"}}
         return None
@@ -1460,6 +1462,15 @@ def _storage_of(card: dict) -> Optional[str]:
     if not isinstance(location, str) or not location:
         return None
     return "console" if location == "console" else "removable"
+
+
+def _medium_of(card: Optional[dict]) -> Optional[str]:
+    """The serial of the medium in the reader that holds the package of a game
+    of the library, or None: a whole card, a package of the console's, or a
+    card service that does not say."""
+    library = card.get("library") if card else None
+    medium = library.get("medium") if isinstance(library, dict) else None
+    return medium if isinstance(medium, str) and medium else None
 
 
 def _played(session: dict) -> dict:

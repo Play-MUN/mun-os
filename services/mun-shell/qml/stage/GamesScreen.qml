@@ -15,7 +15,8 @@ import MUN.Shell
 // the reader when it is itself a game. Entering the world of one of the
 // library selects it at the launcher, which makes it the card the console
 // holds; leaving gives it back. The medium in the reader is held already:
-// its world is entered and left here, and it can be ejected safely there.
+// its world is entered and left here, and it can be ejected safely there, as
+// can the medium that holds the package of a game.
 //
 // `host` is the stage: openModal(content), closeModal(), the `keyboard`,
 // sound(name). `shown`: Games is the destination on screen; `active`: it
@@ -285,7 +286,9 @@ Item {
     }
     readonly property bool playable: !!CardClient.info.entry && launcherIdle
     // The game's own row (docs/game-cards.md): Play, the options its card
-    // declares, in its order, and Eject safely for a medium in the reader.
+    // declares, in its order, and Eject safely for what is in the reader: the
+    // medium that is the game, or the one that holds its package.
+    readonly property var ejectable: fromLibrary ? CardClient.carrier : CardClient.card
     readonly property var worldActions: {
         const waiting = playable ? "" : LaunchClient.available ? I18n.t("Busy", "Ocupada")
                                                                : I18n.t("Unavailable", "No disponible")
@@ -295,7 +298,7 @@ Item {
         for (let i = 0; i < menu.length; ++i)
             actions.push({ key: "menu:" + menu[i].id, entry: menu[i].id, label: menu[i].label, value: waiting,
                            icon: menu[i].icon || "" })
-        if (worldOpen && !fromLibrary)
+        if (worldOpen && ejectable.insertion)
             actions.push({ key: "eject", label: I18n.t("Eject safely", "Retirar con seguridad"),
                            value: LaunchClient.releasePending ? I18n.t("Ejecting…", "Retirando…") : "", icon: "eject" })
         return actions
@@ -374,14 +377,21 @@ Item {
         LaunchClient.launch(CardClient.card.slot, CardClient.card.serial, CardClient.info.version, entry || "")
     }
     // Eject safely: the medium in the reader is let go, and its world with it.
+    // `ejectCarried`: it is the medium that holds the game's package, whose
+    // insertion (`ejectInsertion`) is not the one on screen; the card service
+    // gives the game back first.
     property bool ejecting: false
+    property bool ejectCarried: false
+    property string ejectInsertion: ""
     function eject() {
         if (!launcherIdle || LaunchClient.releasePending) {
             unavailable()
             return
         }
         ejecting = true
-        LaunchClient.release(CardClient.card.serial, CardClient.card.insertion)
+        ejectCarried = fromLibrary
+        ejectInsertion = ejectable.insertion
+        LaunchClient.release(ejectable.serial, ejectable.insertion)
     }
     // Something the launcher refused, in the player's words (`text`, worded
     // from its code); nothing else changes, so it can be tried again.
@@ -418,9 +428,9 @@ Item {
         const wait = releaseWait
         if (!wait)
             return false
-        const card = CardClient.card
+        const card = CardClient.inserted(wait.insertion)
         const shown = unseen || (!!host.modal && host.modal.releaseWait === wait.key)
-        if ((card.insertion || "") !== wait.insertion) {
+        if (!card.insertion) {
             releaseWait = null
             if (shown && !unseen)
                 host.closeModal()
@@ -428,12 +438,8 @@ Item {
         }
         if (card.state === "released") {
             releaseWait = null
-            if (shown) {
-                sound("eject")
-                host.openModal({ title: I18n.t("You can remove the card", "Puedes retirar la tarjeta"),
-                                 text: I18n.t("The console is done with it.", "La consola ha terminado con ella."), facts: [],
-                                 actions: [{ label: I18n.t("Close", "Cerrar"), run: host.closeModal }], dismiss: host.closeModal })
-            }
+            if (shown)
+                sayRemovable()
             return true
         }
         const failed = card.release_failed
@@ -445,6 +451,13 @@ Item {
             return true
         }
         return false
+    }
+    // The medium is unmounted: said once, whatever screen it leaves behind.
+    function sayRemovable() {
+        sound("eject")
+        host.openModal({ title: I18n.t("You can remove the card", "Puedes retirar la tarjeta"),
+                         text: I18n.t("The console is done with it.", "La consola ha terminado con ella."), facts: [],
+                         actions: [{ label: I18n.t("Close", "Cerrar"), run: host.closeModal }], dismiss: host.closeModal })
     }
     // B: back to the grid, on the cover the world was entered from. A game
     // of the library stops being the card the console holds.
@@ -626,24 +639,30 @@ Item {
             const waiting = !ok && pending === true && !!insertion
             if (!ok && !waiting)
                 root.releasedSerial = ""
-            if (insertion && insertion !== (CardClient.card.insertion || ""))
+            const carried = ejected && root.ejectCarried
+            if (insertion && insertion !== (carried ? root.ejectInsertion : CardClient.card.insertion || ""))
                 return
             root.releaseWait = null
             if (ok) {
-                if (ejected)
+                // A medium that held the game's package takes the game's page
+                // with it: nothing left on screen would say it can go.
+                if (carried)
+                    root.sayRemovable()
+                else if (ejected)
                     root.sound("eject")
                 return
             }
             const error = { code: code, cause: cause, pending: pending }
+            const ofPackage = root.fromLibrary && !carried
             if (!waiting)
-                return root.releaseRefused(ejected, error, root.fromLibrary)
+                return root.releaseRefused(ejected, error, ofPackage)
             const key = insertion + "/" + attempt
-            root.releaseWait = { insertion: insertion, attempt: attempt, ejected: ejected, ofPackage: root.fromLibrary, key: key }
+            root.releaseWait = { insertion: insertion, attempt: attempt, ejected: ejected, ofPackage: ofPackage, key: key }
             if (root.settleRelease(true))
                 return
             root.sound("warning")
             root.host.openModal({ title: ejected ? I18n.t("Ejecting…", "Retirando…") : I18n.t("The game is still open", "El juego sigue abierto"),
-                                  text: I18n.releaseError(error, root.fromLibrary), facts: [], releaseWait: key,
+                                  text: I18n.releaseError(error, ofPackage), facts: [], releaseWait: key,
                                   actions: [{ label: I18n.t("Close", "Cerrar"), run: root.host.closeModal }],
                                   dismiss: root.host.closeModal })
         }

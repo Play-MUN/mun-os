@@ -245,11 +245,14 @@ class Card:
     # selected from the library and not a medium in a reader; `loop` is then
     # the loop device that presents the file, and `store` the directory of
     # the console's save store its saves are written to, in place of the
-    # medium. `medium`: a medium of package files, not a game: never active.
+    # medium. `carrier`: the serial of the medium in the reader that holds
+    # that file, or none when it is the console's. `medium`: a medium of
+    # package files, not a game: never active.
     edition: str = ""
     trust: str = ""
     package: Optional["package_library.Package"] = None
     chosen: str = ""             # the edition the player chose it as
+    carrier: str = ""
     # The file system mounted: "ext4", a card's; or "exfat", an ordinary
     # removable medium, which can only be a medium of packages.
     filesystem: str = "ext4"
@@ -273,7 +276,8 @@ class Card:
                 "error": package_library.published_error(self.error),
                 "shape": self.shape, "edition": self.edition, "trust": self.trust,
                 "library": None if self.package is None else
-                {"key": self.package.key, "location": self.package.location, "saves": "console"},
+                {"key": self.package.key, "location": self.package.location, "medium": self.carrier or None,
+                 "saves": "console"},
                 "release_failed": None if self.release_failed is None else
                 {**self.release_failed, "error": package_library.published_error(self.release_failed["error"])}}
 
@@ -414,6 +418,7 @@ class CardManager:
         if card.active:
             self._promote_waiting()
         card.aside = False
+        self._chosen_ended(card, None)
 
     # --- the library (docs/library.md) ------------------------------------------
     @staticmethod
@@ -478,8 +483,10 @@ class CardManager:
         # The edition the player chose: the one listed, or, after being told
         # the file changed, the one the request names (`edition`).
         wanted = request.get("edition")
+        carrier = next((c.serial for c in self.cards.values()
+                        if c.medium and self._medium_name(c) == package.location), "")
         card = Card(slot=f"c{self._slot_counter}", device=device, serial=f"{SERIAL_PREFIX}lib-{name}",
-                    package=package, loop=loop,
+                    package=package, loop=loop, carrier=carrier,
                     chosen=wanted if isinstance(wanted, str) and wanted else package.edition)
         self.cards[device] = card
         log(f"{card.slot}: {package.key} selected")
@@ -1097,6 +1104,15 @@ class CardManager:
         if card.saving or card.staging:
             log(f"release of {card.slot} waits for the {'save' if card.saving else 'copy'} in flight")
             return
+        chosen = next((c for c in self.cards.values() if card.medium and c.carrier == card.serial), None)
+        if chosen is not None:
+            # A game chosen from this medium is mounted from a file on it: it
+            # is given back first, the same safe way, and the medium goes on
+            # from where that ends (_chosen_ended). The launcher refuses this
+            # release while that game is being played.
+            log(f"release of {card.slot} waits for {chosen.slot}, chosen from it, to be given back")
+            self._begin_release(chosen, partial(self._chosen_answered, card))
+            return
         if self._being_read(card):
             if not card.release_armed:
                 card.release_armed = True
@@ -1105,6 +1121,30 @@ class CardManager:
                 self.later(SHAPE_RELEASE_WAIT, lambda: self._release_overdue(card, token))
             return
         self._release_now(card)
+
+    def _chosen_answered(self, medium: Card, outcome: dict) -> None:
+        """What the release of the game chosen from `medium` answered. Only
+        one that goes on past its deadline is told from here, to whoever
+        waits for the medium: how it ends is _chosen_ended's."""
+        error = outcome.get("error") or {}
+        if error.get("pending"):
+            self._answer_release(medium, {"ok": False, "error": {
+                **in_use(medium, "reading", True), "detail": error.get("detail", "")}})
+
+    def _chosen_ended(self, chosen: Card, refused: Optional[dict]) -> None:
+        """`chosen` is no longer a card, or its release was `refused`: the
+        medium its file is on, if its own release waits for that, goes on or
+        is refused too."""
+        if not chosen.carrier:
+            return
+        medium = next((c for c in self.cards.values()
+                       if c.medium and c.releasing and c.serial == chosen.carrier), None)
+        if medium is None:
+            return
+        if refused is None:
+            self._advance_release(medium)
+        else:
+            self._release_refused(medium, refused)
 
     def _release_overdue(self, card: Card, token: int) -> None:
         if token != card.release_timer or not card.releasing or not card.release_replies \
@@ -1150,21 +1190,8 @@ class CardManager:
         except CardError as exc:
             refused = exc.to_dict()
         if refused is not None:
-            # Not released: the card keeps its state and mount, writes are
-            # allowed again, and the caller must not unplug. It may retry.
-            card.releasing, card.release_armed, card.aside = False, False, False
-            log(f"release of {card.slot} ({card.serial}) failed: {refused.get('detail') or refused.get('message')}; "
-                "card still in use")
-            if card.release_replies:
-                self._answer_release(card, {"ok": False, "error": refused})
-            else:
-                # Whoever asked was told at the deadline that the release
-                # goes on by itself, or has gone: what it came to is told
-                # with the card, for the attempt it ends, never left to be
-                # guessed from time or from the card being taken out.
-                card.release_failed = {"attempt": card.release_timer, "error": refused}
-                self._emit(card)
-            self._in_use_again(card)
+            self._release_refused(card, refused)
+            self._chosen_ended(card, refused)
             return
         if card.package is not None:
             # A package has nothing to take out: released, it is simply no
@@ -1202,6 +1229,23 @@ class CardManager:
         self._answer_release(card, {"ok": True})
         # It holds nothing now: a card that waited for it has its turn.
         self._promote_waiting()
+
+    def _release_refused(self, card: Card, refused: dict) -> None:
+        """Not released: the card keeps its state and mount, writes are
+        allowed again, and the caller must not unplug. It may retry."""
+        card.releasing, card.release_armed, card.aside = False, False, False
+        log(f"release of {card.slot} ({card.serial}) failed: {refused.get('detail') or refused.get('message')}; "
+            "card still in use")
+        if card.release_replies:
+            self._answer_release(card, {"ok": False, "error": refused})
+        else:
+            # Whoever asked was told at the deadline that the release goes on
+            # by itself, or has gone: what it came to is told with the card,
+            # for the attempt it ends, never left to be guessed from time or
+            # from the card being taken out.
+            card.release_failed = {"attempt": card.release_timer, "error": refused}
+            self._emit(card)
+        self._in_use_again(card)
 
     def greeting(self) -> List[dict]:
         """What a client is sent when it connects: the snapshot, and after

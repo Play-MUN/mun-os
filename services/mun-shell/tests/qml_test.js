@@ -496,9 +496,14 @@ function releaseChecks() {
     const main = qml("Main.qml"), stage = qml("stage/GamesScreen.qml");
     // One console: the card on screen (CardClient's record), and the two
     // interfaces' own functions as they are written, with what they show.
-    const console_ = (spanish, card, { library = false } = {}) => {
+    // `carrier`: the medium in the reader that holds the package of the game
+    // on screen, being ejected from that game's page on the stage.
+    const console_ = (spanish, card, { library = false, carrier = null } = {}) => {
         const I18n = i18n(spanish);
-        const CardClient = { card: Object.assign({ insertion: "i2", state: "valid" }, card) };
+        const CardClient = { card: Object.assign({ insertion: "i2", state: "valid" }, card), carrier: carrier || {},
+                             inserted(insertion) {
+                                 return [this.card, this.carrier].find((record) => insertion && record.insertion === insertion) || {};
+                             } };
         const window = { leavingGame: library, fromLibrary: library, feedback: "", sounds: [], releaseWait: null,
                          CardClient: CardClient, I18n: I18n, sound(name) { this.sounds.push(name); } };
         window.settleRelease = bind(window, functionText(main, "settleRelease", 4));
@@ -506,10 +511,10 @@ function releaseChecks() {
         const homeAnswer = bind(homeScope, functionText(main, "onReleaseFinished", 8));
         const homeChanged = bind(homeScope, functionText(main, "onChanged", 8, main.indexOf("target: CardClient")));
         const host = { modal: null, opened: [], openModal(m) { this.modal = m; this.opened.push(m); }, closeModal() { this.modal = null; } };
-        const root = { ejecting: !library, releasedSerial: "NPT-game", fromLibrary: library, sounds: [], releaseWait: null,
+        const root = { ejecting: !library || !!carrier, ejectCarried: !!carrier, ejectInsertion: CardClient.carrier.insertion || "", releasedSerial: "NPT-game", fromLibrary: library, sounds: [], releaseWait: null,
                        host: host, I18n: I18n, CardClient: CardClient, sound(name) { this.sounds.push(name); },
                        follow() {}, returnToWorld() {}, noteSession() {}, giveBack() {} };
-        for (const name of ["explain", "releaseRefused", "settleRelease"])
+        for (const name of ["explain", "releaseRefused", "settleRelease", "sayRemovable"])
             root[name] = bind(root, functionText(stage, name, 4));
         const stageScope = { root: root, I18n: I18n, CardClient: CardClient, Qt: { callLater() {} } };
         const stageAnswer = bind(stageScope, functionText(stage, "onReleaseFinished", 8));
@@ -520,6 +525,8 @@ function releaseChecks() {
             answer(...args) { homeAnswer(...args); stageAnswer(...args); return this; },
             // The card service's record of the card on screen changes.
             record(card) { CardClient.card = card; homeChanged(); stageChanged(); return this; },
+            // And that of the medium its package is on.
+            recordCarrier(card) { CardClient.carrier = card; stageChanged(); return this; },
             // What each shows now: Home's line, and the stage's open dialog.
             home() { return window.feedback; },
             dialog() { return host.modal || {}; }
@@ -643,6 +650,23 @@ function releaseChecks() {
         check(language + ": failed before the wait was said: no wait, the failure on both",
               at.home() === told.close_failed[column] && at.dialog().text === told.close_failed[column] && at.host.opened.length === 1,
               at.home() + " | " + JSON.stringify(at.host.opened));
+        // The medium that holds the game's package, ejected from the game's
+        // page: its insertion is not the one on screen, and what is said is
+        // of the medium, never that the game is still open.
+        const carried = () => console_(spanish, {}, { library: true, carrier: { insertion: "i9", state: "valid" } });
+        const said = (at) => at.dialog().title + " | " + at.dialog().text + " | " + at.root.sounds.join();
+        at = carried().answer(true, "", "", "", false, "i9", 1);
+        check(language + ": the medium of a game's package let go: it can be removed, said once",
+              said(at) === [removable.title, removable.text, "eject"].join(" | ") && at.host.opened.length === 1, said(at));
+        at = carried().answer(false, "card_busy", words, "close_failed", false, "i9", 1);
+        check(language + ": one that could not be closed: not ejected",
+              said(at) === [notEjected, told.close_failed[column], "warning"].join(" | "), said(at));
+        at = carried().answer(false, "card_busy", words, "reading", true, "i9", 1);
+        check(language + ": one still being read: a wait", at.dialog().title === wait(spanish).title && at.dialog().text === told.reading[column], said(at));
+        at.recordCarrier({ insertion: "i9", state: "released" });
+        check(language + ": and then released: it can be removed", at.dialog().title === removable.title && at.host.opened.length === 2, said(at));
+        at = carried().answer(false, "card_busy", words, "reading", true, "i9", 1).recordCarrier({});
+        check(language + ": or taken out during the wait: its notice goes", at.host.modal === null && at.root.releaseWait === null, said(at));
         // The wait no longer shown: a confirmation only where it was; a
         // failure where nothing else is said; never in another's place.
         at = waiting();

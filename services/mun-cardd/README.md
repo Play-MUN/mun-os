@@ -184,22 +184,22 @@ Off unless the unit names locations (`MUN_CARDD_LIBRARY`, as
   (`invalid`, for instance `edition_changed`) keeps the console until it
   is released, which is what gives the card back. A card the player
   released, or one taken out, is never evaluated again by any of this.
-- Control request `select {key}` (answered `selected`): the package becomes
-  the active card, serial `NPT-lib-` and 16 digits of its key's digest,
-  with `library` = `{key, location, saves: "console"}` in its record. It is
-  staged, saved and released like any card; released, it is removed (its
-  file stays). Before it is `valid`, its edition is read again from the
-  mount it will be played from, and its trust and the place of its saves
-  are decided from that reading, never from the listing. `select` may
-  name the `edition` the player chose (the listed one when absent): a file
-  that is another edition by then is refused as `invalid` with
-  `edition_changed` (`detail` the edition it is now, `title`, `version`),
-  given no place for saves, and read again by the library; choosing it
-  again with that edition opens it, and a package refused a moment ago
-  gives way to the new choice. Its saves are
-  written under `MUN_CARDD_SAVE_STORE`
-  (`/var/lib/mun/saves`), never to the package, with the same files and the
-  same steps as on a card.
+- Control request `select {key}` (answered `selected`): the package
+  becomes the active card, serial `NPT-lib-` and 16 digits of its key's
+  digest, with `library` = `{key, location, medium, saves: "console"}` in
+  its record; `medium` is the serial of the medium in the reader that
+  holds the package, or null. It is staged, saved and released like any
+  card; released, it is removed (its file stays). Before it is `valid`,
+  its edition is read again from the mount it will be played from, and its
+  trust and the place of its saves are decided from that reading, never
+  from the listing. `select` may name the `edition` the player chose (the
+  listed one when absent): a file that is another edition by then is
+  refused as `invalid` with `edition_changed` (`detail` the edition it is
+  now, `title`, `version`), given no place for saves, and read again by
+  the library; choosing it again with that edition opens it, and a package
+  refused a moment ago gives way to the new choice. Its saves are written
+  under `MUN_CARDD_SAVE_STORE` (`/var/lib/mun/saves`), never to the
+  package, with the same files and the same steps as on a card.
 - With the library on, a medium whose first partition (or whole medium) is
   an exFAT volume, told by its boot sector, is mounted
   `ro,nosuid,nodev,noexec,uid=0,gid=0,fmask=0133,dmask=0022` and can only
@@ -243,6 +243,10 @@ the service does with it.
   generation. A result for an insertion that is no longer current, or that
   was cancelled, is deleted, never published. One copy runs at a time; a card
   that becomes valid meanwhile waits in `preparing`.
+- `release` of a medium of packages with one of its games chosen releases
+  that game first, by the path below: its mount is of a file on the medium.
+  If the game cannot be released, neither is the medium, and the caller hears
+  why. The launcher refuses the request while that game is being played.
 - `release` cancels the copy and the reading of the card's edition, then
   proceeds by one path, taken again when a save in flight ends, when a
   copy for the launcher ends and when the console's own reading ends, in

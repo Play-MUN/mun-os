@@ -288,7 +288,7 @@ class SelectTests(LibraryHarness):
         self.assertTrue(reply["ok"])
         record = self.manager.snapshot()["cards"][0]
         self.assertEqual((record["state"], record["active"], record["edition"]), ("valid", True, EDITION_A))
-        self.assertEqual(record["library"], {"key": "console/hello.mundisk", "location": "console", "saves": "console"})
+        self.assertEqual(record["library"], {"key": "console/hello.mundisk", "location": "console", "medium": None, "saves": "console"})
         self.assertTrue(record["serial"].startswith("NPT-lib-"))
 
     def test_a_file_that_changed_is_refused_reread_and_opened_only_as_what_it_is(self):
@@ -520,6 +520,82 @@ class MediumTests(LibraryHarness):
         self.assertEqual((self.manager.cards, self.loops), ({}, []))
         removed = [e for e in self.h.events if e["type"] == "removed"]
         self.assertEqual(len(removed), 2, "the game and the medium")
+
+    def choose_from_it(self):
+        self.insert_medium()
+        self.active_info = game_info()
+        self.assertTrue(self.select(MEDIUM + "/carried.mundisk")["ok"])
+        game = next(card for card in self.manager.cards.values() if card.package is not None)
+        self.assertEqual(game.to_dict()["library"]["medium"], "NPT-medium", "the launcher is told which medium holds it")
+        self.h.mounter.log.clear(); self.h.events.clear()
+        return game
+
+    def test_released_with_its_game_chosen_the_game_is_given_back_first(self):
+        # Nobody plays it (the launcher refuses while somebody does): its
+        # mount is of a file on the medium, so it goes before the medium's.
+        game, replies = self.choose_from_it(), []
+        medium = self.manager.cards["vdd"]
+        self.manager.release({"serial": "NPT-medium"}, replies.append); self.h.pump(0.1)
+        self.assertEqual([reply["ok"] for reply in replies], [True])
+        unmounted = [entry[1] for entry in self.h.mounter.log if entry[0] == "umount"]
+        self.assertEqual(unmounted[:2], [game.slot, medium.slot])
+        self.assertEqual((self.loops, [card.state for card in self.manager.cards.values()]), ([], ["released"]))
+        told = [(event["type"], (event.get("card") or event).get("slot")) for event in self.h.events
+                if event["type"] in ("removed", "card")]
+        self.assertLess(told.index(("removed", game.slot)), told.index(("card", medium.slot)))
+        self.assertEqual(self.manager.snapshot()["library"]["packages"], [])
+
+    def test_a_save_of_its_game_is_finished_before_either_goes(self):
+        game, replies = self.choose_from_it(), []
+        game.saving = True
+        self.manager.release({"serial": "NPT-medium"}, replies.append); self.h.pump(0.1)
+        self.assertEqual((replies, game.mount is not None, self.manager.cards["vdd"].mount is not None), ([], True, True))
+        game.saving = False
+        self.manager._advance_release(game); self.h.pump(0.1)
+        self.assertEqual([reply["ok"] for reply in replies], [True])
+
+    def test_a_game_that_cannot_be_unmounted_keeps_its_medium(self):
+        game, replies = self.choose_from_it(), []
+        self.h.mounter.fail_strict_unmount = True
+        self.manager.release({"serial": "NPT-medium"}, replies.append); self.h.pump(0.1)
+        self.assertEqual([(reply["ok"], reply["serial"], reply["error"]["code"]) for reply in replies],
+                         [(False, "NPT-medium", "unmount_failed")])
+        medium = self.manager.cards["vdd"]
+        self.assertEqual((game.releasing, medium.releasing, medium.state), (False, False, "library"))
+        self.assertEqual(self.manager.snapshot()["library"]["packages"][0]["state"], "valid")
+        self.h.mounter.fail_strict_unmount = False
+        self.manager.release({"serial": "NPT-medium"}, replies.append); self.h.pump(0.1)
+        self.assertTrue(replies[-1]["ok"], "asked again, it goes")
+
+    def test_a_game_still_being_read_answers_at_the_deadline_and_the_medium_goes_on(self):
+        game, replies = self.choose_from_it(), []
+        game.edition_reading = True
+        self.manager.release({"serial": "NPT-medium"}, replies.append); self.h.pump(0.1)
+        self.assertEqual(replies, [])
+        self.manager._release_overdue(game, game.release_timer); self.h.pump(0.1)
+        self.assertEqual([(reply["serial"], reply["error"]["code"], reply["error"]["pending"]) for reply in replies],
+                         [("NPT-medium", "card_busy", True)])
+        game.edition_reading = False
+        self.manager._advance_release(game); self.h.pump(0.1)
+        self.assertEqual(self.manager.cards["vdd"].state, "released")
+
+    def test_the_medium_pulled_while_it_waits_for_its_game_is_no_safe_removal(self):
+        game, replies = self.choose_from_it(), []
+        game.saving = True
+        self.manager.release({"serial": "NPT-medium"}, replies.append); self.h.pump(0.1)
+        self.manager.device_removed("vdd"); self.h.pump(0.1)
+        self.assertEqual([reply["error"]["code"] for reply in replies], ["card_removed"])
+        self.assertEqual((self.manager.cards, self.loops), ({}, []))
+
+    def test_a_game_of_the_console_is_not_given_back_for_a_medium(self):
+        self.insert_medium()
+        self.package("hello.mundisk", edition=EDITION_A); self.scan()
+        self.active_info = game_info()
+        self.assertTrue(self.select("console/hello.mundisk")["ok"])
+        replies = []
+        self.manager.release({"serial": "NPT-medium"}, replies.append); self.h.pump(0.1)
+        self.assertEqual([reply["ok"] for reply in replies], [True])
+        self.assertEqual([card.state for card in self.manager.cards.values() if card.package is not None], ["valid"])
 
     def test_a_card_with_a_manifest_is_a_game_whatever_else_it_holds(self):
         mount = self.tmp / "probe"; (mount / "MUN").mkdir(parents=True)

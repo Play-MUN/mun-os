@@ -116,7 +116,7 @@ OK on "Session ended".
 On the card's panel choose **Eject safely**: the console finishes with the
 card, unmounts it and the card leaves the slot ("You can remove the
 card"). Then **Power off** on the arc at the foot of the screen, Enter,
-and Enter again on "Turn off MUN?": the console shuts down and the window
+and Enter again on "Turn the console off?": the console shuts down and the window
 closes.
 
 Start it again, with the card:

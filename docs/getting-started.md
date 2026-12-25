@@ -155,7 +155,7 @@ internet connection. *No* is in focus: MUN needs no connection to play, and
 Then Home, with an arc at the foot: **Games** (the library and the card in
 the slot), **Universe**, **Home**, **Settings** and **Power off**, which
 shuts the console down cleanly and closes the window; closing the window
-yourself is pulling the plug. The line at the top says the network
+yourself is pulling the plug. The small circle beside it is **Restart**. The line at the top says the network
 (*Offline*: the console needs none), the moon's phase and the time.
 
 ![Home in the virtual console: the night sky over the horizon, and the arc at the foot with Games, Universe, Home, Settings and Power off](images/home.en.jpg)

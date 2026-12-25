@@ -3,7 +3,8 @@ import QtQuick
 import MUN.Shell
 
 // The navigation: five destinations on an arc across the bottom of the
-// screen. Two of them may differ: `current`, where the controller is on the
+// screen, and Restart, smaller and quieter, right beside Power off (`beside`),
+// which says its name only while the controller is on it. Two of them may differ: `current`, where the controller is on the
 // arc, and `opened`, the destination whose screen is shown. Moving along the
 // arc moves `current` only; the stage opens it on A. While the controller is
 // on the arc (`active`) a short beam of the accent under the line follows
@@ -19,7 +20,8 @@ Item {
         { key: "universe", icon: "nav-universe", en: "Universe", es: "Universo", at: 0.373 },
         { key: "home", icon: "nav-home", en: "Home", es: "Inicio", at: 0.5 },
         { key: "settings", icon: "nav-settings", en: "Settings", es: "Configuración", at: 0.627 },
-        { key: "power", icon: "nav-power", en: "Power off", es: "Apagar", at: 0.75 }
+        { key: "power", icon: "nav-power", en: "Power off", es: "Apagar", at: 0.75 },
+        { key: "restart", icon: "restart", en: "Restart", es: "Reiniciar", at: 0.7802, beside: true }
     ]
     readonly property string currentKey: destinations[current].key
     readonly property string openedKey: destinations[opened].key
@@ -54,13 +56,19 @@ Item {
     }
 
     Repeater {
+        id: nodes
         model: root.destinations
         Item {
             id: node
             required property var modelData
             required property int index
             readonly property bool chosen: index === (root.active ? root.current : root.opened)
-            readonly property color colour: !root.active && index === root.opened ? Tokens.accent : Tokens.ivory
+            readonly property bool beside: !!modelData.beside
+            readonly property color colour: !root.active && index === root.opened ? Tokens.accent
+                                            : beside && !chosen ? Tokens.withAlpha(Tokens.line, 0.69) : Tokens.ivory
+            // Where this destination's name ends, for the one beside it.
+            readonly property real nameEnd: x + name.x + name.width
+            readonly property Item before: beside ? nodes.itemAt(index - 1) : null
             readonly property real centre: root.width * modelData.at
             objectName: "stageNav-" + modelData.key
 
@@ -71,22 +79,27 @@ Item {
 
             Rectangle {
                 anchors.centerIn: parent
-                width: Tokens.px(44)
+                width: Tokens.px(node.beside ? 30 : 44)
                 height: width
                 radius: width / 2
                 color: Tokens.night
-                border.width: Math.max(1, Tokens.px(2))
+                border.width: Math.max(1, Tokens.px(node.beside ? 1.5 : 2))
                 border.color: node.colour
             }
             Icon {
                 anchors.centerIn: parent
                 name: node.modelData.icon
                 colour: node.colour
-                size: 26
+                size: node.beside ? 18 : 26
             }
             Label {
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: Tokens.px(32)
+                id: name
+                // Beside another the name starts at the node, or after the
+                // other's when that one is long.
+                x: node.beside ? Math.max(-Tokens.px(8), (node.before ? node.before.nameEnd : 0) + Tokens.px(16) - node.x)
+                               : -Math.round(width / 2)
+                y: Tokens.px(node.beside ? 26.5 : 32)
+                visible: !node.beside || node.chosen
                 text: I18n.t(node.modelData.en, node.modelData.es)
                 size: 20
                 weight: node.chosen ? Tokens.semibold : Tokens.regular

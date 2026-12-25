@@ -1,10 +1,10 @@
 # MUN Shell
 
 The console's interface: the start-up, the stage (Home, and an arc at the
-foot with Games, Universe, Home, Settings and Power off), a game's
+foot with Games, Universe, Home, Settings, Power off and Restart), a game's
 pre-screen with its own row of options, playing and the session result,
 safe eject, settings (language, clock, resolution, colour range, safe area,
-interface sounds, automatic power off), the menus' sounds, information about the console and a confirmed clean power-off, in
+interface sounds, automatic power off), the menus' sounds, information about the console and a clean power-off or restart, asked first, in
 English or Spanish. What the console cannot do yet is shown in its place as
 "Not available yet", never imitated. Launch contract:
 [docs/runtime.md](../../docs/runtime.md).
@@ -432,9 +432,10 @@ The shell starts the stage, the interface that replaces both of Home's
 designs: the night sky and the horizon, the top bar
 (the console's name; each pad connected, numbered, with its battery when
 the system knows it; the network's state, tonight's moon, the time), the
-navigation arc with its five destinations (Games, Universe, Home, Settings,
-Power off) and the buttons' hints. Of its screens it has Home, Games,
-Universe, Settings and the question before turning off. The start-up plays
+navigation arc with its destinations (Games, Universe, Home, Settings,
+Power off and, smaller beside it, Restart) and the buttons' hints. Of its
+screens it has Home, Games, Universe, Settings and the questions before
+turning off and restarting. The start-up plays
 over it at the first start of a boot, as over Home.
 `MUN_SHELL_DESIGN=orbital` starts the interface before it, and
 `MUN_SHELL_DESIGN=previous` that interface's previous design.
@@ -453,9 +454,12 @@ it. On the arc, left and right move the controller's place only: the screen
 shown stays, a short beam of the accent under the line follows the place,
 and every icon is ivory. A, or up, opens the destination the controller is
 on and goes into its screen, whose icon and name turn to the accent while
-the beam goes. Power off opens no screen: A on it asks the question, as a
-moment of its own rather than a box (the power icon large in a ring of the
-accent, «Turn off MUN?», and Turn off and Cancel side by side as pills). Home
+the beam goes. Power off and Restart open no screen: A on either asks the
+question, as a moment of its own rather than a box (its icon in the accent,
+«Turn the console off?» or «Restart the console?», and the two answers side
+by side as pills, the one chosen filled with the accent). Restart stands
+right beside Power off, smaller, without its name until the controller is
+on it, and its question starts on Cancel. Home
 holds no controller: the A that opens it shows it, the next one is its
 action. B from the screen's first level, or down past its last row, comes
 back to the arc, on the destination open. In Settings the option in focus
@@ -535,10 +539,16 @@ With no game at all it is the grid's only tile, and nothing says the
 console is empty; a filter or a search that leaves no game says so beside
 it.
 
-Universe (`UniverseScreen`) says what the section is and what its four
-parts will be: Store, Games, Create and Community, each a card marked
-Coming soon. None exists yet: left and right go over the cards, A opens
-nothing (its hint is not shown), and down or B return to the arc.
+Universe (`UniverseScreen`) says beside its title that it is under
+construction. It has four parts, Store, Catalog, Create and Community, each
+a cover: the one in focus says at the left what it is and whether it is here
+yet, and its picture opens at the right with the light of its colour over
+the sky (`UniverseLight`). Create is the one there already is, the MUN
+Devkit, and says where to find it. Left and right go over the covers and are
+what the hints offer; A opens nothing, and down or B return to the arc. The
+pictures (`images/stage/universe/`, 1024 pixels a side) are still: moving to
+another part turns one into the other, at once with Reduce motion. The
+four are decoded while the screen is shown, so that moving decodes nothing.
 
 In a game's world its MUN Shape identity comes in, with the package's
 transition, and leaves as the world is left (`GameWorld`): a medium in the

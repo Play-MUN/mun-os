@@ -41,22 +41,22 @@
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "65958b7448391601ac04261aa5e6165756d21a183815eaae3ad10359b900e6fb"
+      "reviewed": "2026-12-25",
+      "source_sha256": "040d7d0f397b7697ff5be5b82d59319276f5e808c3ff32066d1f44ae0f63ab50"
     },
     {
       "translation": "docs/es/glossary.md",
       "source": "docs/glossary.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "2a1625121c7d07de56d307969fee1c111e0e4c5d5ca463ead19b281f8160dbe0"
+      "reviewed": "2026-12-25",
+      "source_sha256": "0bd21f7d9529214c928eccdd9416304096069d8bc36a752c2c2212a9ab837e0a"
     },
     {
       "translation": "docs/es/guides/create-game-card.md",
       "source": "docs/guides/create-game-card.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "8d713016d27d37c66e931cbc94d97fa715cd7b6c3130369100474eea88a26c56"
+      "reviewed": "2026-12-25",
+      "source_sha256": "0b0ace066d8ee63334db7bc87512da1c753773cca6270222c9218810c50e7e87"
     },
     {
       "translation": "docs/es/guides/port-a-game.md",

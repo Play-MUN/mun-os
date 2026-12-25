@@ -7,9 +7,8 @@ import MUN.Shell
 // one of them chosen. A question that brings an icon (turning off) is a
 // moment of its own: a plate centred on the dimmed stage, lit from below as
 // the horizon lights the stage, with the icon in the accent, the title and
-// the text centred, and the answers side by side as the game's panel draws
-// its own (WorldPanel): the first a button, filled with the accent when
-// chosen; the others words, on a faint plate when chosen.
+// the text centred, and the answers side by side, all the same button: the
+// one chosen, and only it, is filled with the accent.
 Rectangle {
     id: root
     property var content: null
@@ -18,7 +17,7 @@ Rectangle {
     readonly property bool moment: content !== null && !!content.icon
 
     visible: content !== null
-    color: Tokens.withAlpha("#04080E", 0.86)
+    color: root.moment ? Tokens.withAlpha(Tokens.night, 0.6) : Tokens.withAlpha("#04080E", 0.86)
 
     Rectangle {
         visible: !root.moment
@@ -89,7 +88,7 @@ Rectangle {
         width: Math.max(Tokens.px(760), moment.width + Tokens.px(120))
         height: moment.height + Tokens.px(104)
         radius: Tokens.px(22)
-        color: Tokens.withAlpha(Tokens.night, Tokens.plateFocused)
+        color: Tokens.withAlpha(Tokens.night, 0.85)
         border.width: 1
         border.color: Tokens.withAlpha(Tokens.ivory, 0.08)
         // The horizon's light along its lower edge, strongest in the middle.
@@ -120,6 +119,9 @@ Rectangle {
             Label {
                 objectName: "stageMomentTitle"
                 anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(implicitWidth, Tokens.px(1200))
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
                 text: root.moment ? root.content.title || "" : ""
                 size: 42
                 weight: Tokens.semibold
@@ -145,21 +147,19 @@ Rectangle {
                         required property var modelData
                         required property int index
                         readonly property bool chosen: index === root.selected
-                        readonly property bool primary: index === 0
-                        width: Math.max(Tokens.px(220), word.implicitWidth + Tokens.px(72))
-                        height: Tokens.px(primary ? 60 : 56)
-                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(Tokens.px(240), word.implicitWidth + Tokens.px(76))
+                        height: Tokens.px(60)
                         radius: height / 2
-                        color: chosen && primary ? Tokens.accent : chosen ? Tokens.withAlpha(Tokens.ivory, 0.14) : "transparent"
+                        color: chosen ? Tokens.accent : "transparent"
                         border.width: Math.max(1, Tokens.px(2))
-                        border.color: chosen ? Tokens.accent : primary ? Tokens.withAlpha(Tokens.line, 0.5) : "transparent"
+                        border.color: chosen ? Tokens.accent : Tokens.withAlpha(Tokens.line, 0.5)
                         Label {
                             id: word
                             anchors.centerIn: parent
                             text: answer.modelData.label
-                            size: answer.primary ? 32 : 28
-                            weight: answer.primary ? Tokens.semibold : Tokens.regular
-                            color: answer.chosen && answer.primary ? Tokens.night : Tokens.ivory
+                            size: 30
+                            weight: Tokens.semibold
+                            color: answer.chosen ? Tokens.night : Tokens.ivory
                         }
                     }
                 }

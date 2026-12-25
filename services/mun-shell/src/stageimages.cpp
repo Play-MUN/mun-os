@@ -8,6 +8,7 @@
 #include <QLinearGradient>
 #include <QMutexLocker>
 #include <QPainterPath>
+#include <QRadialGradient>
 #include <QUrl>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -17,7 +18,9 @@
 
 #include <array>
 #include <cmath>
+#include <initializer_list>
 #include <iterator>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -228,6 +231,14 @@ QImage StageImages::requestImage(const QString &id, QSize *size, const QSize &re
         const int thousandths = parts[1].toInt(&ok);
         if (ok && thousandths >= 0 && thousandths <= 1000)
             image = moon(thousandths / 1000.0, requestedSize);
+    } else if (parts.size() == 3 && parts[0] == QLatin1String("universe")) {
+        image = universe(parts[1], qMax(0, parts[2].toInt()), requestedSize);
+    } else if (parts.size() == 2 && parts[0] == QLatin1String("scene")) {
+        image = scene(parts[1], requestedSize);
+    } else if (parts.size() == 3 && parts[0] == QLatin1String("tint") && colourOf(parts[1], &colour)) {
+        image = tint(colour, qBound(0, parts[2].toInt(), 1000) / 1000.0, requestedSize);
+    } else if (parts.size() == 3 && parts[0] == QLatin1String("shadow")) {
+        image = shadow(qMax(0, parts[1].toInt()), qMax(0, parts[2].toInt()), requestedSize);
     }
     if (size)
         *size = image.size();
@@ -491,4 +502,87 @@ QImage StageImages::moon(double phase, const QSize &requestedSize) const
         }
     }
     return out;
+}
+
+QImage StageImages::universe(const QString &name, int radius, const QSize &requestedSize)
+{
+    const QImage picture(kDir + QStringLiteral("universe/") + name + QStringLiteral(".png"));
+    if (picture.isNull())
+        return {};
+    const QSize size = requestedSize.isEmpty() ? picture.size() : requestedSize;
+    QImage out(size, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing);
+    // The picture as a brush, not under a clip: its corners are smooth.
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(picture.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    painter.drawRoundedRect(QRectF(QPointF(0, 0), QSizeF(size)), radius, radius);
+    return out;
+}
+
+QImage StageImages::scene(const QString &name, const QSize &requestedSize)
+{
+    QImage out = universe(name, 0, requestedSize);
+    if (out.isNull())
+        return {};
+    // Clear at its top, its foot and its left side, where the bar, the arc
+    // and the words are: a stop is a part of its side and how much shows.
+    QPainter painter(&out);
+    painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    const auto fade = [&](const QPointF &to, std::initializer_list<std::pair<double, int>> stops) {
+        QLinearGradient ramp(QPointF(0, 0), to);
+        for (const auto &[at, shown] : stops)
+            ramp.setColorAt(at, QColor(0, 0, 0, shown));
+        painter.fillRect(out.rect(), ramp);
+    };
+    fade(QPointF(0, out.height()), {{0.03, 0}, {0.17, 255}, {0.76, 255}, {0.94, 0}});
+    fade(QPointF(out.width(), 0), {{0.0, 0}, {0.294, 255}});
+    return out;
+}
+
+QImage StageImages::tint(QRgb colour, double at, const QSize &requestedSize)
+{
+    const QSize size = requestedSize.isEmpty() ? QSize(kWidth / 4, kHeight / 4) : requestedSize;
+    QImage out(size, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    // An ellipse a little above the middle, gone at rather more than half
+    // the way to the screen's farthest corner from its centre.
+    constexpr double kDown = 0.44, kReach = 0.57 * M_SQRT2, kStrength = 0.45;
+    const double across = qMax(at, 1 - at) * kReach, down = qMax(kDown, 1 - kDown) * kReach;
+    QRadialGradient light(QPointF(0, 0), 1);
+    const QColor c = QColor::fromRgb(colour);
+    light.setColorAt(0, QColor(c.red(), c.green(), c.blue(), qRound(kStrength * 255)));
+    light.setColorAt(1, QColor(c.red(), c.green(), c.blue(), 0));
+    QPainter painter(&out);
+    painter.scale(size.width(), size.height());
+    painter.translate(at, kDown);
+    painter.scale(across, down);
+    painter.fillRect(QRectF(-1, -1, 2, 2), light);
+    return out;
+}
+
+QImage StageImages::shadow(int blur, int radius, const QSize &requestedSize)
+{
+    const QSizeF box(requestedSize.width() - 6 * blur, requestedSize.height() - 6 * blur);
+    if (box.isEmpty())
+        return {};
+    QImage shape(requestedSize, QImage::Format_Grayscale8);
+    shape.fill(Qt::black);
+    {
+        QPainter painter(&shape);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(QPointF(3 * blur, 3 * blur), box), radius, radius);
+    }
+    if (blur > 0) {
+        const std::vector<float> soft = smoothed(shape, blur);
+        for (int y = 0; y < shape.height(); ++y) {
+            uchar *line = shape.scanLine(y);
+            for (int x = 0; x < shape.width(); ++x)
+                line[x] = uchar(qBound(0, qRound(soft[size_t(y) * shape.width() + x]), 255));
+        }
+    }
+    return tinted(shape, qRgb(0, 0, 0));
 }

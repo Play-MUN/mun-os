@@ -16,6 +16,11 @@ void PowerControl::powerOff()
     runHelper(kPowerHelper, QStringLiteral("poweroff"), QStringLiteral("poweroff"));
 }
 
+void PowerControl::restart()
+{
+    runHelper(kPowerHelper, QStringLiteral("reboot"), QStringLiteral("restart"));
+}
+
 void PowerControl::resetConsole()
 {
     runHelper(kResetHelper, QStringLiteral("request"), QStringLiteral("reset"));

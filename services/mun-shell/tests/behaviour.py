@@ -3723,26 +3723,28 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     def amber(p):
         return p[0] > 150 and p[1] > 90 and p[2] < 110
 
-    order = ["games", "universe", "home", "settings", "power"]
+    order = ["games", "universe", "home", "settings", "power", "restart"]
     steps = [{"wait": 1500, "probe": "settled"}, {"wait": 2000, "probe": "rest"}, {"wait": 50, "grab": "home"},
              {"wait": 300, "move": 1}, {"wait": 600, "probe": "settings"}, {"wait": 50, "grab": "settings"},
-             {"wait": 300, "move": 1}, {"wait": 50, "move": 1}, {"wait": 400, "probe": "power"},
-             {"wait": 50, "move": -4}, {"wait": 400, "probe": "games"}]
+             {"wait": 300, "key": "right"}, {"wait": 400, "probe": "power"}, {"wait": 50, "key": "right"},
+             {"wait": 50, "key": "right"}, {"wait": 400, "probe": "restart"},
+             {"wait": 50, "move": -5}, {"wait": 400, "probe": "games"}]
     name = "stage-1080"
     probes, grabs, output = run(name, 1920, 1080, steps)
-    checks.expect(name, "the stage comes up and answers every step", len(probes) == 5 and len(grabs) == 2
+    checks.expect(name, "the stage comes up and answers every step", len(probes) == 6 and len(grabs) == 2
                   and "(timed out)" not in output and "(exit status" not in output, output[-600:])
-    if len(probes) == 5 and len(grabs) == 2:
+    if len(probes) == 6 and len(grabs) == 2:
         first, rest = probes["settled"], probes["rest"]
         checks.expect(name, "it starts on Home, with its pictures loaded",
                       first["destination"] == "home" and first["backdrop"] and first["moon"] and first["header"] == "",
                       first)
         checks.expect(name, "its text is set in Outfit", first["family"] == "Outfit", first["family"])
-        checks.expect(name, "five destinations in order, each on the arc: lower the farther from the middle",
+        checks.expect(name, "the destinations in order, Restart last, each on the arc: lower the farther from the middle",
                       [k for k, _ in sorted(first["nodes"].items(), key=lambda kv: kv[1]["x"])] == order
                       and first["nodes"]["home"]["y"] < first["nodes"]["universe"]["y"] < first["nodes"]["games"]["y"]
                       and first["nodes"]["universe"]["y"] == first["nodes"]["settings"]["y"]
-                      and first["nodes"]["games"]["y"] == first["nodes"]["power"]["y"], first["nodes"])
+                      and first["nodes"]["games"]["y"] == first["nodes"]["power"]["y"] < first["nodes"]["restart"]["y"],
+                      first["nodes"])
         # The clock's minute may turn between the two probes: that frame is
         # the clock's own.
         checks.expect(name, "at rest it draws no frame: none in two seconds without input",
@@ -3753,10 +3755,12 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       moved["destination"] == "settings" and moved["header"] == "Settings"
                       and moved["nodes"]["settings"]["chosen"] and not moved["nodes"]["home"]["chosen"]
                       and moved["frames"] > rest["frames"], moved)
-        checks.expect(name, "the arc ends at its last destination, and a long step stops at the first",
-                      probes["power"]["destination"] == "power" and probes["power"]["header"] == ""
+        checks.expect(name, "the arc ends at Restart, its last; over it and Power off the screen shown stays, and a long "
+                      "step stops at the first",
+                      [probes[k]["arc"]["current"] for k in ("power", "restart")] == ["power", "restart"]
+                      and probes["restart"]["destination"] == "settings" and probes["restart"]["header"] == "Settings"
                       and probes["games"]["destination"] == "games" and probes["games"]["header"] == "Games",
-                      {k: probes[k]["destination"] for k in ("power", "games")})
+                      {k: (probes[k]["arc"], probes[k]["destination"]) for k in ("power", "restart", "games")})
         home, settings = grabs["home"], grabs["settings"]
         # The sky is the picture drawn in navy (src/stageimages.cpp, navy()):
         # a ramp from kSkyTop (#0A1630) at the top to kSkyLow (#16305C) at
@@ -4061,9 +4065,35 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     probes, _, output = run(name, 1920, 1080, steps)
     asked, after = probes.get("asked", {}), probes.get("after", {})
     checks.expect(name, "Power off asks first; refused, the screen is back and says so",
-                  (asked.get("dialog") or {}).get("title") == "Turn off MUN?" and asked.get("dark") is False
+                  (asked.get("dialog") or {}).get("title") == "Turn the console off?" and asked.get("dark") is False
                   and (after.get("dialog") or {}).get("title") == "The console could not turn off"
                   and after.get("dark") is False, (asked.get("dialog"), after.get("dialog"), after.get("dark")))
+
+    # Restarting: beside Power off, and its question starts on Cancel, so
+    # that a press too many restarts nothing. A stand-in for sudo records
+    # what is asked of the system, and refuses it.
+    name = "stage-restart"
+    fake = shell.work / name / "bin"
+    fake.mkdir(parents=True, exist_ok=True)
+    asked_of = fake / "asked"
+    asked_of.unlink(missing_ok=True)
+    (fake / "sudo").write_text(f"#!/bin/sh\necho \"$*\" >> {asked_of}\necho refused\nexit 1\n")
+    (fake / "sudo").chmod(0o755)
+    steps = ([{"wait": 1500, "key": "right"}] + keys("right", "right", "a") + [{"wait": 400, "probe": "asked"}]
+             + keys("a") + [{"wait": 400, "probe": "cancelled"}] + keys("a", "left", "a") + [{"wait": 2500, "probe": "after"}])
+    probes, _, output = run(name, 1920, 1080, steps, env={"PATH": f"{fake}:{os.environ['PATH']}"})
+    asked, cancelled, after = (probes.get(k, {}) for k in ("asked", "cancelled", "after"))
+    requests = [line for line in (asked_of.read_text().splitlines() if asked_of.exists() else []) if "mun-power" in line]
+    checks.expect(name, "Restart asks first, with Cancel chosen: A there leaves the console as it was",
+                  (asked.get("dialog") or {}).get("title") == "Restart the console?"
+                  and (asked.get("dialog") or {}).get("actions") == ["Restart", "Cancel"]
+                  and (asked.get("dialog") or {}).get("selected") == 1
+                  and cancelled.get("dialog", "") is None and cancelled.get("dark") is False,
+                  (asked.get("dialog"), cancelled.get("dialog")))
+    checks.expect(name, "chosen, the system is asked once, to start again; refused, the screen is back and says so",
+                  requests == ["-n /usr/local/libexec/mun-power reboot"]
+                  and (after.get("dialog") or {}).get("title") == "The console could not restart" and after.get("dark") is False,
+                  (requests, after.get("dialog"), after.get("dark")))
 
     # A game's world. A on a cover enters it; Play starts the game; B goes
     # back to the same cover, the game given back to the library. Here a
@@ -4969,13 +4999,13 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       (probes["power"]["arc"], probes["asked"]["dialog"]))
 
     # Without a game, Games holds More games alone, which goes to Universe:
-    # four parts, gone over with left and right, opening nothing; only B is
-    # offered there, and B returns to the arc.
+    # four parts, gone over with left and right, opening nothing; those and
+    # B are offered there, and B returns to the arc.
     name = "stage-games-empty"
     probes, grabs, output = run(name, 1920, 1080, [{"wait": 1500, "key": "left"}, {"wait": 60, "key": "left"}]
                                 + keys("a") + [{"wait": 400, "probe": "empty"}] + keys("down") + [{"wait": 300, "probe": "left"}]
-                                + keys("a") + [{"wait": 300, "probe": "again"}] + keys("a") + [{"wait": 400, "probe": "universe"}]
-                                + keys("right", "right") + [{"wait": 300, "probe": "moved"}] + keys("a")
+                                + keys("a") + [{"wait": 300, "probe": "again"}] + keys("a") + [{"wait": 900, "probe": "universe"}]
+                                + keys("right", "right") + [{"wait": 900, "probe": "moved"}] + keys("a")
                                 + [{"wait": 300, "probe": "accepted"}] + keys("b") + [{"wait": 300, "probe": "back"}])
     ok = len(probes) == 7
     checks.expect(name, "Games comes up without a library", ok, output[-600:])
@@ -4988,13 +5018,22 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         checks.expect(name, "A on More games opens Universe, its four parts, the first in focus",
                       probes["again"]["games"]["more"]["selected"] and probes["universe"]["destination"] == "universe"
                       and probes["universe"]["zone"] == "content"
-                      and probes["universe"]["universe"]["parts"] == ["Store", "Games", "Create", "Community"]
-                      and probes["universe"]["universe"]["index"] == 0 and probes["universe"]["universe"]["intro"] != "",
+                      and probes["universe"]["universe"]["parts"] == ["Store", "Catalog", "Create", "Community"]
+                      and probes["universe"]["universe"]["index"] == 0,
                       (probes["universe"]["destination"], probes["universe"]["universe"]))
-        checks.expect(name, "in Universe, right goes over the parts, A opens nothing and only B is offered",
+        checks.expect(name, "Universe says it is under construction; the part in focus, whether it is here yet and what "
+                      "it is, and its picture alone is at the right",
+                      probes["universe"]["badge"] == "Under construction" and probes["empty"]["badge"] == ""
+                      and probes["universe"]["universe"]["state"] == "Coming soon"
+                      and probes["universe"]["universe"]["pictures"] == ["store"]
+                      and probes["moved"]["universe"]["state"] == "Available now · playmun.com/create"
+                      and probes["moved"]["universe"]["text"] != probes["universe"]["universe"]["text"] != ""
+                      and probes["moved"]["universe"]["pictures"] == ["create"],
+                      (probes["universe"]["universe"], probes["moved"]["universe"]))
+        checks.expect(name, "in Universe, right goes over the parts, A opens nothing: the sides and B are offered",
                       probes["moved"]["universe"]["index"] == 2 and probes["accepted"]["universe"]["index"] == 2
                       and probes["accepted"]["destination"] == "universe" and probes["accepted"]["dialog"] is None
-                      and probes["moved"]["hints"] == ["B"], (probes["moved"]["universe"], probes["moved"]["hints"]))
+                      and probes["moved"]["hints"] == ["sides", "B"], (probes["moved"]["universe"], probes["moved"]["hints"]))
         checks.expect(name, "B returns to the arc, Universe chosen",
                       probes["back"]["zone"] == "arc" and probes["back"]["destination"] == "universe", probes["back"]["zone"])
 

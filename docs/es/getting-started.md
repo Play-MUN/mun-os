@@ -161,7 +161,7 @@ La primera vez, la consola pide su idioma y si quieres conexión a internet.
 Después, Inicio, con un arco abajo: **Juegos** (la biblioteca y la tarjeta
 de la ranura), **Universo**, **Inicio**, **Configuración** y **Apagar**, que
 apaga la consola limpiamente y cierra la ventana; cerrar tú la ventana es
-desenchufarla. La línea de arriba dice la red (*Sin conexión*: la consola no
+desenchufarla. El círculo pequeño de su lado es **Reiniciar**. La línea de arriba dice la red (*Sin conexión*: la consola no
 necesita ninguna), la fase de la luna y la hora.
 
 ![Inicio en la consola virtual: el cielo de noche sobre el horizonte, y el arco abajo con Juegos, Universo, Inicio, Configuración y Apagar](../images/home.es.jpg)

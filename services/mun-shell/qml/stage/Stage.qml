@@ -69,24 +69,34 @@ Window {
         if (ShellSettings.systemSounds)
             SystemSounds.play(name)
     }
-    // Turning off sounds "shutdown" and lets it play out, the screen dark
-    // and the keys left alone, before the system is asked to go down.
-    // Without a sound device open there is nothing to wait for. A refusal
-    // brings the screen back (SettingsScreen explains it).
+    // Turning off, and restarting, sound "shutdown" and let it play out, the
+    // screen dark and the keys left alone, before the system is asked to go
+    // down. Without a sound device open there is nothing to wait for. A
+    // refusal brings the screen back (SettingsScreen explains it).
     property bool goingDown: false
-    function powerOff() {
+    property bool startingAgain: false
+    function powerOff() { goDown(false) }
+    function restart() { goDown(true) }
+    function goDown(again) {
+        startingAgain = again
         goingDown = true
         if (ShellSettings.systemSounds && SystemSounds.deviceOpen()) {
             sound("shutdown")
             shutdownSound.start()
         } else {
-            PowerControl.powerOff()
+            askSystem()
         }
+    }
+    function askSystem() {
+        if (startingAgain)
+            PowerControl.restart()
+        else
+            PowerControl.powerOff()
     }
     Timer {
         id: shutdownSound
         interval: 3500
-        onTriggered: PowerControl.powerOff()
+        onTriggered: stage.askSystem()
     }
     // A game's world is entered (GamesScreen): Games is the destination and
     // holds the controller, wherever the player was.
@@ -289,7 +299,7 @@ Window {
         }
         // On the arc, left and right only move along it; the screen shown
         // stays until A (or up) opens the destination the controller is on.
-        // Power off opens no screen: A asks the question. Home holds no
+        // Power off and Restart open no screen: A asks the question. Home holds no
         // controller: the A that opens it shows it, the next one is its action.
         if (zone === "arc") {
             if (step !== 0 && !vertical) {
@@ -297,10 +307,13 @@ Window {
                     sound("move")
             } else if (accept || code === Qt.Key_Up) {
                 const key = arc.currentKey
-                if (key === "power") {
+                if (key === "power" || key === "restart") {
                     if (accept) {
                         sound("enter")
-                        settings.askPowerOff()
+                        if (key === "power")
+                            settings.askPowerOff()
+                        else
+                            settings.askRestart()
                     }
                 } else if (key === "home") {
                     if (arc.opened !== arc.current) {
@@ -378,6 +391,14 @@ Window {
         Keys.onReleased: event => { if (!event.isAutoRepeat) stage.keyReleased(event.key) }
     }
 
+    UniverseLight {
+        objectName: "stageUniverseLight"
+        anchors.fill: parent
+        parts: universe.parts
+        index: universe.index
+        shown: universe.shown && !stage.starting
+    }
+
     GameWorld {
         id: gameWorld
         anchors.fill: parent
@@ -412,10 +433,13 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: Tokens.px(160)
-            // Games keeps its search and its filters beside the title.
-            anchors.rightMargin: Tokens.px(stage.destination === "games" ? 942 : 154)
+            // Games keeps its search and its filters beside the title, and
+            // Universe the picture of the part in focus.
+            anchors.rightMargin: Tokens.px(stage.destination === "games" ? 942 : stage.destination === "universe" ? 940 : 154)
+            badge: stage.destination === "universe" ? I18n.t("Under construction", "En construcción") : ""
+            fading: stage.destination === "universe"
             y: Tokens.px(100)
-            visible: stage.destination !== "home" && stage.destination !== "power" && !games.worldOpen
+            visible: stage.destination !== "home" && !games.worldOpen
             title: I18n.t(arc.destinations[arc.opened].en, arc.destinations[arc.opened].es)
         }
 
@@ -451,7 +475,7 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             y: Tokens.px(196)
-            height: Tokens.px(560)
+            height: Tokens.px(660)
             host: stage
             shown: stage.destination === "universe"
             active: shown && stage.zone === "content"
@@ -501,10 +525,11 @@ Window {
             anchors.rightMargin: Tokens.px(44)
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Tokens.px(40)
-            // In Universe A opens nothing yet: only B is offered.
-            hints: (universe.active && !stage.modal ? [] : [
+            // In Universe A opens nothing yet: left and right are offered.
+            hints: (universe.active && !stage.modal ? [{ button: "sides", text: I18n.t("Choose", "Elegir") }] : [
                 { button: "A", text: stage.modal ? I18n.t("Select", "Elegir")
                                    : stage.zone === "arc" && arc.currentKey === "power" ? I18n.t("Power off", "Apagar")
+                                   : stage.zone === "arc" && arc.currentKey === "restart" ? I18n.t("Restart", "Reiniciar")
                                    : stage.zone === "arc" && arc.current !== arc.opened ? I18n.t("Open", "Abrir")
                                    : settings.active && settings.level === 2 ? I18n.t("Change", "Cambiar")
                                    : home.chosen ? home.action

@@ -162,6 +162,8 @@ set(MUN_QML_FILES
     qml/stage/CoverTile.qml
     qml/stage/GamesScreen.qml
     qml/stage/UniverseScreen.qml
+    qml/stage/UniverseLight.qml
+    qml/stage/SoftShadow.qml
     qml/stage/HomeScreen.qml
     qml/stage/GameWorld.qml
     qml/stage/WorldGlass.qml
@@ -212,6 +214,10 @@ qt_add_qml_module(mun-shell
         images/stage/moon.png
         images/stage/icons.png
         images/stage/icons.json
+        images/stage/universe/store.png
+        images/stage/universe/catalog.png
+        images/stage/universe/create.png
+        images/stage/universe/community.png
 )
 
 # The graphics path's own drawing (src/networknode.h): Vulkan-style GLSL,

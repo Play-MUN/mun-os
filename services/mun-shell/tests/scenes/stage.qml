@@ -113,8 +113,12 @@ Stage {
                      more: (m => ({ shown: m.visible, selected: m.selected, place: m.place }))(
                          stage.find(games, "stageMoreGames")) },
             universe: (u => ({ shown: u.visible, active: u.active, index: u.index, parts: u.parts.map(p => p.title),
-                               intro: stage.find(u, "stageUniverseIntro").text }))(
+                               state: stage.find(u, "stageUniverseState").text, text: stage.find(u, "stageUniverseText").text,
+                               // The pictures that show at the right, by their part.
+                               pictures: u.parts.map(p => p.key)
+                                   .filter(key => stage.find(stage.contentItem, "stageScene-" + key).opacity > 0) }))(
                 stage.find(stage.contentItem, "stageUniverse")),
+            badge: (h => h.visible ? h.badge : "")(stage.find(stage.contentItem, "stageHeader")),
             hints: stage.find(stage.contentItem, "stageHints") ? stage.find(stage.contentItem, "stageHints").hints.map(h => h.button) : [],
             starting: stage.starting,
             home: (() => {

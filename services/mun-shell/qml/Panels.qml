@@ -911,8 +911,26 @@ QtObject {
             // The stage draws a question with an icon as a moment of its own
             // (StageDialog); the previous designs show it as any dialog.
             icon: "nav-power",
-            title: t("Turn off MUN?", "¿Apagar MUN?"),
-            actions: [{ label: t("Turn off", "Apagar"), run: shell.powerOff, sound: "" }, { label: t("Cancel", "Cancelar"), run: shell.closeModal }]
+            title: t("Turn the console off?", "¿Apagar la consola?"),
+            actions: [{ label: t("Power off", "Apagar"), run: shell.powerOff, sound: "" }, { label: t("Cancel", "Cancelar"), run: shell.closeModal }]
+        }
+    }
+    // Beside Power off on the arc, and one press away from it: the question
+    // starts on Cancel, so that a press too many restarts nothing.
+    function restart() {
+        return {
+            icon: "restart",
+            title: t("Restart the console?", "¿Reiniciar la consola?"),
+            actions: [{ label: t("Restart", "Reiniciar"), run: shell.restart, sound: "" }, { label: t("Cancel", "Cancelar"), run: shell.closeModal }],
+            initial: 1
+        }
+    }
+    function restartFailed(detail) {
+        return {
+            title: t("The console could not restart", "La consola no pudo reiniciarse"),
+            text: t("Nothing has changed. Try again in a moment.", "No ha cambiado nada. Vuelve a intentarlo en un momento."),
+            facts: detail ? [detail] : [],
+            actions: [{ label: t("Close", "Cerrar"), run: shell.closeModal }]
         }
     }
 

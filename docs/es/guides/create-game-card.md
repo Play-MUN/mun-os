@@ -122,7 +122,7 @@ de forma atómica y conservando la copia anterior. **Esc** termina el juego;
 En el panel de la tarjeta elige **Retirar con seguridad**: la consola termina
 con la tarjeta, la desmonta y la tarjeta sale de la ranura («Puedes retirar
 la tarjeta»). Después, **Apagar** en el arco al pie de la pantalla, Intro,
-e Intro otra vez en «¿Apagar MUN?»: la consola se apaga y la ventana se
+e Intro otra vez en «¿Apagar la consola?»: la consola se apaga y la ventana se
 cierra.
 
 Arráncala otra vez, con la tarjeta:

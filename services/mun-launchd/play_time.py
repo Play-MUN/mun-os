@@ -3,12 +3,13 @@
 One small JSON file, one entry per game (its `card.id`: an update of a game
 goes on with its time):
 
-    {"v": 1, "games": {"mun.collect": {"seconds": 5025, "sessions": 3, "last": 1797214784}}}
+    {"v": 1, "games": {"mun.collect": {"seconds": 5025, "sessions": 3, "last": 1797214784, "saved": 1}}}
 
 `seconds` counts while the game runs, from its start to its end: neither its
 preparation nor the return to the menus. `sessions` are the times it was
 started, and `last` when it was last seen running, by the console's clock,
-which may have no battery and proves nothing on its own.
+which may have no battery and proves nothing on its own. `saved` is 1 once a
+session has told that a save of the game was kept.
 
 It is written when a game ends and every `SAVE_EVERY` seconds while one
 runs, so that a console that loses power loses at most that much of it. It
@@ -21,13 +22,18 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 
 VERSION = 1
 SAVE_EVERY = 300.0
 # Far more games than a console holds: past them, the one played longest ago
 # is forgotten.
 MAX_GAMES = 1000
+# The interface is told of the ones played last: a bounded message.
+MAX_TOLD = 200
+COUNTS = ("seconds", "sessions", "last")
+# What a result's notes say of a save that was kept (docs/runtime.md).
+SAVE_KEPT = ("saved", "saved_earlier")
 
 
 class PlayTime:
@@ -47,7 +53,8 @@ class PlayTime:
         self.games: Dict[str, Dict[str, float]] = {}
         self._session: Optional[str] = None
         self._game = ""
-        self._seen = self._saved = 0.0
+        self._followed: Optional[str] = None      # the session counted last, also once it is over
+        self._began = self._seen = self._saved = 0.0
         self._warned = False
         if path is not None:
             self._load(path)
@@ -63,7 +70,9 @@ class PlayTime:
             game = session.get("card_id") if session else None
             if sid is None or not isinstance(game, str) or not game:
                 return
-            self._session, self._game, self._seen, self._saved = sid, game, now, now
+            self._session = self._followed = sid
+            self._game = game
+            self._began = self._seen = self._saved = now
             self._entry()["sessions"] += 1
         if self._session is None:
             return
@@ -74,16 +83,35 @@ class PlayTime:
         if now - self._saved >= SAVE_EVERY:
             self._save(now)
 
+    def of(self, session: Dict[str, Any]) -> Dict[str, int]:
+        """What that session's result says of its game: `played`, the whole
+        seconds it ran, or nothing when it never did."""
+        return {"played": int(self._seen - self._began)} if str(session["id"]) == self._followed else {}
+
+    def ended(self, result: Dict[str, Any]) -> None:
+        """A session's result: one that tells of a save that was kept marks
+        its game, for good."""
+        saves, entry = result.get("saves") or {}, self.games.get(str(result.get("card_id")))
+        kept = saves.get("synced_at") or any(note.get("code") in SAVE_KEPT for note in saves.get("notes") or ())
+        if entry is not None and kept and not entry["saved"]:
+            entry["saved"] = 1
+            self._write()
+
+    def told(self) -> List[Dict[str, Union[str, int]]]:
+        """The games as the interface is told of them, the last played first."""
+        last = sorted(self.games.items(), key=lambda item: item[1]["last"], reverse=True)[:MAX_TOLD]
+        return [{"id": game, **{name: int(value) for name, value in entry.items()}} for game, entry in last]
+
     def _entry(self) -> Dict[str, float]:
         if self._game not in self.games and len(self.games) >= MAX_GAMES:
             del self.games[min(self.games, key=lambda game: self.games[game]["last"])]
-        return self.games.setdefault(self._game, {"seconds": 0.0, "sessions": 0, "last": self.wall()})
+        return self.games.setdefault(self._game, {"seconds": 0.0, "sessions": 0, "last": self.wall(), "saved": 0})
 
     def _load(self, path: Path) -> None:
         try:
             kept = json.loads(path.read_text())
             self.games = {
-                game: {name: int(entry[name]) for name in ("seconds", "sessions", "last")}
+                game: {**{name: int(entry[name]) for name in COUNTS}, "saved": int(entry.get("saved", 0))}
                 for game, entry in kept["games"].items()
             }
         except FileNotFoundError:
@@ -97,6 +125,9 @@ class PlayTime:
 
     def _save(self, now: float) -> None:
         self._saved = now
+        self._write()
+
+    def _write(self) -> None:
         if self.path is None:
             return
         whole = {

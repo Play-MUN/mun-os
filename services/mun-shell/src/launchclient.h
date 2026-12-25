@@ -23,6 +23,9 @@ class LaunchClient : public QObject {
     Q_PROPERTY(QVariantMap session READ session NOTIFY changed)
     Q_PROPERTY(QVariantMap lastResult READ lastResult NOTIFY changed)
     Q_PROPERTY(bool hasUnacknowledgedResult READ hasUnacknowledgedResult NOTIFY changed)
+    // The games played last, the last one first, as the launcher counts them
+    // (docs/runtime.md, "Time played"): { id, seconds, sessions, last, saved }.
+    Q_PROPERTY(QVariantList played READ played NOTIFY changed)
     Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
     Q_PROPERTY(bool releasePending READ releasePending NOTIFY changed)   // safe removal asked, no answer yet
     Q_PROPERTY(bool selectPending READ selectPending NOTIFY changed)     // a game of the library asked for, no answer yet
@@ -58,6 +61,7 @@ public:
     bool requestPending() const { return m_requestPending; }
     QVariantMap session() const { return m_session; }
     QVariantMap lastResult() const { return m_lastResult; }
+    QVariantList played() const { return m_played; }
     bool hasUnacknowledgedResult() const { return !m_lastResult.isEmpty() && !m_lastResult.value("acknowledged").toBool(); }
     QString lastError() const { return m_lastError; }
     bool releasePending() const { return m_releasePending; }
@@ -104,6 +108,7 @@ private:
     QString m_state = QStringLiteral("idle");
     QVariantMap m_session;
     QVariantMap m_lastResult;
+    QVariantList m_played;
     QString m_lastError;
     QString m_language;
 };

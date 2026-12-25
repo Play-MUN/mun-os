@@ -594,13 +594,18 @@ so an update of a game goes on with its time.
 | `seconds` | the time the game has run, from its start to its end: neither its preparation nor the way back to the menus |
 | `sessions` | the times it was started |
 | `last` | when it was last seen running, in calendar time; a console without a battery-backed clock may have it wrong |
+| `saved` | 1 once a session's result has said that a save of the game was kept; 0 until then |
 
 It is written when a game ends and every five minutes while one runs, so a
 loss of power takes at most the last five. It holds the 1,000 games played
 most recently. A file that cannot be written never stops a game; one that
 cannot be read is put aside (`play-time.damaged`) and the count begins again.
 The file stays on the console: nothing sends it anywhere and no game is given
-it. *Reset console* deletes it. The interface does not show it yet.
+it. *Reset console* deletes it. The interface shows it on Home and as the
+player leaves a game: the snapshot it is sent when it connects has `played`,
+the 200 games played last as `{"id", "seconds", "sessions", "last",
+"saved"}`, the last one first, and a session's result has its own `played`,
+the whole seconds its game ran, or none when it never did.
 
 ## Bounds and their reasons
 

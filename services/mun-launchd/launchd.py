@@ -494,7 +494,7 @@ class SessionManager:
 
     def snapshot(self) -> dict:
         return {"type": "snapshot", "protocol": PROTOCOL, "state": self.state,
-                "session": self._public_session(), "last_result": self.results.current()}
+                "session": self._public_session(), "last_result": self.results.current(), "played": self.play_time.told()}
 
     # --- card service events --------------------------------------------------
     def card_removed(self, slot: str, insertion: Optional[str] = None) -> None:
@@ -1192,7 +1192,7 @@ class SessionManager:
         result = {"session": self.session["id"], "reason": reason, "message": message, "code": code,
                   "signal": signal, "detail": detail, "card_id": self.session.get("card_id"),
                   "title": self.session.get("title"), "version": self.session.get("version"),
-                  "ended_at": self.clock(), "acknowledged": False, **_played(self.session)}
+                  "ended_at": self.clock(), "acknowledged": False, **_played(self.session), **self.play_time.of(self.session)}
         if self.asked is not None:
             result["saves"] = self.asked.summary()
         elif self.saves_failure is not None:
@@ -1410,6 +1410,7 @@ class ResultStore:
 
     def __init__(self, path: Optional[Path]):
         self.path = path
+        self.stored: Callable[[dict], None] = lambda result: None      # told of every result
         self._current: Optional[dict] = None
         if path and path.exists():
             try:
@@ -1420,6 +1421,7 @@ class ResultStore:
     def store(self, result: dict) -> None:
         self._current = result
         self._write()
+        self.stored(result)
 
     def acknowledge(self) -> None:
         if self._current:
@@ -2293,6 +2295,7 @@ def serve(socket_path: Path, resources: ExitStack) -> int:
     manager = SessionManager(CardAccess(cards, stage_via_cardd), runner, ShellControl(), events,
                              results=ResultStore(RESULT_FILE), record=LaunchRecord(RECORD_FILE, log=log))
     manager.play_time = PlayTime(PLAY_TIME_FILE, log=log)
+    manager.results.stored = manager.play_time.ended
     resources.callback(lambda: manager.play_time.follow(None, manager.clock()))
     manager.display = DisplayHold(log=log)
     manager.performance = PerformanceHold()

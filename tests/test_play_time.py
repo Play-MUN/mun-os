@@ -51,6 +51,19 @@ class ASession(Kept):
         entry = self.written()["mun.collect"]
         self.assertEqual(entry["sessions"], 2)
         self.assertAlmostEqual(entry["seconds"], 40 + 25, delta=2 * 0.5 + 1)    # a tick at each end, whole seconds
+        # Its result says how long the last one was, and the shell is told the whole.
+        self.assertAlmostEqual(h.m.results.current()["played"], 25, delta=1.5)
+        self.assertEqual(h.m.snapshot()["played"], [{"id": "mun.collect", **entry}])
+
+    def test_one_that_never_ran_says_nothing_of_it(self):
+        h = Harness(game_card(card_id="mun.collect"))
+        h.m.play_time = self.counter()
+        sid = h.m.launch(REQUEST)["session"]
+        h.pump()
+        h.runner.finish(sid, code=203)      # before a tick saw it running
+        h.advance(0.5)
+        self.assertNotIn("played", h.m.results.current())
+        self.assertEqual(h.m.snapshot()["played"], [])
 
 
 class TheCount(Kept):
@@ -73,7 +86,7 @@ class TheCount(Kept):
         counter.follow(self.A, 7.0)
         counter.follow(self.A, 57.0)
         counter.follow(None, 58.0)
-        self.assertEqual(self.written()["org.example.a"], {"seconds": 150, "sessions": 2, "last": 5000})
+        self.assertEqual(self.written()["org.example.a"], {"seconds": 150, "sessions": 2, "last": 5000, "saved": 0})
 
     def test_each_game_has_its_own_and_one_after_another_loses_nothing(self):
         counter = self.counter()
@@ -129,6 +142,39 @@ class TheFile(Kept):
                 counter.follow(dict(self.A, id=f"again{n}"), 10.0 * n)
                 counter.follow(None, 10.0 * n + 5)
         self.assertEqual((self.path.read_text(), len(self.said)), (before, 1))
+
+    def test_a_save_that_was_kept_marks_its_game_and_only_it(self):
+        counter = self.counter()
+        for game in (TheCount.A, TheCount.B):
+            counter.follow(game, 0.0)
+        counter.follow(None, 1.0)
+        nothing = {"card_id": "org.example.b", "saves": {"ok": True, "notes": [{"code": "no_save_asked"}]}}
+        failed = {"card_id": "org.example.b", "saves": {"ok": False, "synced_at": None, "notes": [{"code": "not_delivered"}]}}
+        for result in (nothing, failed, {"card_id": "org.example.b"}, {"card_id": "org.example.unknown", "saves": {"synced_at": 1}}):
+            counter.ended(result)
+        self.assertEqual([entry["saved"] for entry in self.written().values()], [0, 0])
+        for kept in ({"synced_at": 1797214000}, {"notes": [{"code": "saved", "saved_at": 1797214000}]},
+                     {"notes": [{"code": "save_unconfirmed"}, {"code": "saved_earlier", "saved_at": 1797214000}]}):
+            with self.subTest(kept):
+                counter.games["org.example.a"]["saved"] = 0
+                counter.ended({"card_id": "org.example.a", "saves": kept})
+                self.assertEqual({game: entry["saved"] for game, entry in self.written().items()},
+                                 {"org.example.a": 1, "org.example.b": 0})
+        # It stays, whatever the next session comes to.
+        counter.ended(dict(nothing, card_id="org.example.a"))
+        self.assertEqual(self.counter().games["org.example.a"]["saved"], 1)
+
+    def test_a_file_written_before_saves_were_noted_is_read(self):
+        self.path.write_text(json.dumps({"v": 1, "games": {"org.example.a": {"seconds": 9, "sessions": 1, "last": 4}}}))
+        self.assertEqual(self.counter().told(), [{"id": "org.example.a", "seconds": 9, "sessions": 1, "last": 4, "saved": 0}])
+
+    def test_the_interface_is_told_of_the_ones_played_last(self):
+        counter = self.counter()
+        with patch.object(play_time, "MAX_TOLD", 2):
+            for n, game in enumerate(("a", "b", "a", "c")):
+                self.wall = 1000.0 + n
+                counter.follow({"id": f"s{n}", "card_id": game}, float(n))
+            self.assertEqual([entry["id"] for entry in counter.told()], ["c", "a"])
 
     def test_no_path_keeps_nothing(self):
         counter = play_time.PlayTime(None)

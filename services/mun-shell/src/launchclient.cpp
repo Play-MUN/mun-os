@@ -1,6 +1,7 @@
 #include "launchclient.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -149,6 +150,9 @@ void LaunchClient::handleMessage(const QJsonObject &message)
         m_snapshotSeen = true;
         m_state = message.value("state").toString(QStringLiteral("idle"));
         m_session = message.value("session").toObject().toVariantMap();
+        // The snapshot has it; the messages of a session's course do not.
+        if (message.value("played").isArray())
+            m_played = message.value("played").toArray().toVariantList();
         if (message.value("last_result").isObject()) {
             QVariantMap incoming = message.value("last_result").toObject().toVariantMap();
             // The launcher may have restarted before it persisted our acknowledgement;

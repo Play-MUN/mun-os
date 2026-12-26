@@ -41,15 +41,16 @@ QtObject {
         }
         return found
     }
-    // The game remembered: the same edition, and nothing less, where it saves
-    // (`where`, as the launcher said of its session). The same edition the
-    // other way is another save.
-    readonly property var lastHere: {
-        if (!last.title || !last.edition || (last.where !== "console" && last.where !== "card"))
-            return null
-        const fromLibrary = last.where === "console"
-        return games.find(g => g.edition === last.edition && !g.card === fromLibrary) || null
+    // Whether `copy`, a game at hand, is the one that `said` names, the last
+    // game or a save: the same edition where it saves, which for a whole card
+    // is that card. What does not say them all names no copy.
+    function isCopy(copy, said) {
+        return !!said.edition && copy.edition === said.edition
+            && (copy.card ? said.where === "card" && !!said.serial && copy.key === "card:" + said.serial
+                          : said.where === "console")
     }
+    // The game remembered, as the launcher said of its session.
+    readonly property var lastHere: last.title ? games.find(g => isCopy(g, last)) || null : null
     // The one played last, by the launcher's count, of which one copy is here.
     readonly property var recent: {
         for (const past of played) {
@@ -80,18 +81,26 @@ QtObject {
     readonly property var places: mode !== "choose" ? (game ? game.places : [])
         : several.reduce((all, g) => all.concat(g.places), []).filter((place, i, all) => all.indexOf(place) === i)
     readonly property var record: game ? played.find(past => past.id === game.id) || null : null
-    readonly property bool saved: mode === "resume" && !!record && (record.saves || []).some(
-        save => save.edition === game.edition
-                && (game.card ? save.where === "card" && "card:" + save.serial === game.key : save.where === "console"))
+    readonly property bool saved: mode === "resume" && !!record && (record.saves || []).some(save => isCopy(game, save))
 
     // What became of the last game when it is not here, as far as it is
     // certain: "microsd", on the one it was played from, with none in; or
     // "unknown". Nothing of one whose edition was not kept while a game of its
-    // title is shown: it may be the same.
-    readonly property string missing: !last.title || lastHere || mode === "wait" ? ""
-        : last.edition && (last.where === "card" || last.where === "console" && last.storage === "removable"
-                           && CardClient.libraryAvailable && !CardClient.libraryMedium) ? "microsd"
-        : last.edition || !namesake ? "unknown" : ""
+    // title is shown, or whose card may be the one in: it may be the same.
+    readonly property string missing: {
+        if (!last.title || lastHere || mode === "wait")
+            return ""
+        if (!last.edition)
+            return namesake ? "" : "unknown"
+        if (last.where === "card") {
+            // The card in the reader, unless its serial says it is another.
+            // Its edition is told after it is in the reader.
+            const card = games.find(g => g.card && (!last.serial || g.key === "card:" + last.serial))
+            return !card ? "microsd" : card.edition === "" || card.edition === last.edition ? "" : "unknown"
+        }
+        return last.where === "console" && last.storage === "removable"
+            && CardClient.libraryAvailable && !CardClient.libraryMedium ? "microsd" : "unknown"
+    }
     // The game shown is another copy of the last one.
     readonly property bool namesake: !!game && game.title === last.title
 }

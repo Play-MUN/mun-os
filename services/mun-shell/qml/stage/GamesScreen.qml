@@ -347,12 +347,13 @@ Item {
     // player's with the system button (closed_by_player).
     // A session that ended for another reason may never have started, the
     // player's cancelled launch included, and a launch that ended with this
-    // shell still here did not (LaunchClient.launchFailed). Where its saves are kept
-    // and its edition are what the launcher says of the session, never
-    // what the console holds when the result is read: by then the medium
-    // may be another copy of the game, or another edition of it. A result
-    // that does not say where keeps no edition, and Home will ask for the
-    // game without ever taking another for it.
+    // shell still here did not (LaunchClient.launchFailed). Where its saves
+    // are kept (for a whole card, which one) and its edition are what the
+    // launcher says of the session, never what the console holds when the
+    // result is read: by then the medium may be another copy of the game,
+    // or another edition of it. A result that does not say where keeps no
+    // edition, and Home will ask for the game without ever taking another
+    // for it.
     property string notedSession: ""
     function noteSession() {
         const result = LaunchClient.lastResult
@@ -365,8 +366,10 @@ Item {
         if (["exited", "crashed", "failed", "gpu_lost", "closed_by_player"].indexOf(result.reason) < 0 || !result.title)
             return
         const where = result.where === "console" || result.where === "card" ? result.where : ""
-        ShellSettings.rememberGame(result.title, result.version || "", where !== "" ? String(result.edition || "") : "",
-                                   where, String(result.storage || ""), session)
+        ShellSettings.rememberGame({ title: result.title, version: result.version || "",
+                                     edition: where !== "" ? String(result.edition || "") : "", where: where,
+                                     serial: where === "card" ? String(result.serial || "") : "",
+                                     storage: String(result.storage || "") }, session)
     }
     // Play, or an option of the game's menu (`entry`, "" for Play), in the world.
     function launch(entry) {
@@ -674,11 +677,11 @@ Item {
     }
     // Back from a session of the medium in the reader: in its world, where
     // the player left, when the whole card held is the session's own, by
-    // the place and the edition the launcher says of the session as well
-    // as by its identity and version. A game of the library is still held,
-    // which says it. Decided once for each session, when the console knows
-    // both what the session came to and what it holds: neither is known as
-    // the stage comes up.
+    // the place, the card's serial and the edition the launcher says of the
+    // session as well as by its identity and version. A game of the library
+    // is still held, which says it. Decided once for each session, when the
+    // console knows both what the session came to and what it holds: neither
+    // is known as the stage comes up.
     property string returnedSession: ""
     function returnToWorld() {
         const last = LaunchClient.lastResult
@@ -686,7 +689,8 @@ Item {
         if (session === "" || session === returnedSession || cardMode === "offline" || cardMode === "reading")
             return
         returnedSession = session
-        if (LaunchClient.hasUnacknowledgedResult && cardIsGame && last.where === "card" && !!last.edition
+        if (LaunchClient.hasUnacknowledgedResult && cardIsGame && last.where === "card"
+                && !!last.serial && last.serial === CardClient.card.serial && !!last.edition
                 && last.edition === (CardClient.card.edition || "") && !!last.card_id && last.card_id === CardClient.info.id
                 && (last.version || "") === (CardClient.info.version || ""))
             cardWorld = true

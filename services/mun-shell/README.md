@@ -533,23 +533,26 @@ reason, a launch the player cancelled included, may never have started, and
 a launch over while the shell was still running did not. What is kept is its
 title, its version, and where its saves are kept and its edition as the
 launcher's result says them of the session (`where`, `console` for a game
-of the library and `card` for a whole card, `storage` and `edition`), never as the
-medium found when the result is read, which may by then be another copy;
-a result that does not say where keeps no edition. They are under `[home]`
-in the player's settings file (`last-where`; a file written before it says
-a game of the library by its `last-key`), so that a console reset takes
-them too. Home takes a game at hand for the one remembered only by its
-edition, and only where it saves: a game of the library on the console,
-from whichever place its file is in and under whichever name; a whole card
-on itself. The same edition the other way is another save, chosen in
-Games. A game of the same title is another game, and one remembered
-without an edition or a place is never guessed. That game not at hand is
-said to be on a microSD only when that is certain: a whole card; a game of
-the library opened from one (`last-storage`), while the reader holds none.
-Otherwise it is said not to be available. Back from a
-session of a whole card, the stage opens that card's world only when the
-result names the card it holds, by its edition. What is read back from the
-file is one line of bounded length or nothing.
+of the library and `card` for a whole card, with that card's `serial`;
+`storage` and `edition`), never as the medium found when the result is read,
+which may by then be another copy; a result that does not say where keeps no
+edition. They are under `[home]` in the player's settings file (`last-where`
+and `last-serial`; a file written before the first says a game of the library
+by its `last-key`), so that a console reset takes them too. Home takes a game
+at hand for the one remembered only by its edition, and only where it saves: a
+game of the library on the console, from whichever place its file is in and
+under whichever name; a whole card on itself, and no other card with the same
+game. The same edition elsewhere is another save, chosen in Games. A game of
+the same title is another game, and one remembered without an edition or a
+place, or on a whole card without its serial (a file written before it was
+kept), is never guessed. That game not at hand is said to be on a microSD only
+when that is certain: a whole card, unless the one in the reader may be it,
+its edition not read yet or its serial never kept; a game of the library
+opened from one (`last-storage`), while the reader holds none. Otherwise it is
+said not to be available, or nothing is said of a card that may be it. Back
+from a session of a whole card, the stage opens that card's world only when
+the result names the card it holds, by its serial and its edition. What is
+read back from the file is one line of bounded length or nothing.
 
 The landscape and the arc are the stage and never move. What is read and
 used (the title, the screens, the top bar and the hints) is drawn within

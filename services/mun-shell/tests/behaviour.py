@@ -4302,7 +4302,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         kept = (shell.work / name / "state" / "settings.ini").read_text(encoding="utf-8")
         checks.expect(name, "the game that ran is kept as the last one, with where it saves and what held it, in the player's file",
                       probes["seen"]["home"]["last"] == {"title": "Northline", "version": "1.0.0", "edition": "ed-northline",
-                                                         "where": "console", "storage": "console"}
+                                                         "where": "console", "serial": "", "storage": "console"}
                       and "last-title=Northline" in kept and "last-edition=ed-northline" in kept
                       and "last-where=console" in kept and "last-storage=console" in kept and "last-key" not in kept
                       and "last-session=s1" in kept, (probes["seen"]["home"]["last"], kept))
@@ -4499,16 +4499,15 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     probes, received, output = world_run(
         name, [{"wait": 1500, "probe": "out"}, {"wait": 2000, "probe": "other"}, {"wait": 2000, "probe": "in"}] + keys("a")
         + [{"wait": 1500, "probe": "played"}],
-        settings=last.format("ed-on-card").replace("last-where=console", "last-where=card"),
+        settings=last.format("ed-on-card").replace("last-where=console", "last-where=card\nlast-serial=NPT-north"),
         then=[({"on": "out", "after": 0.5}, {"type": "card", "card": card_in}),
               ({"wait": 0.2}, dict(told, insertion=insertion(902))), ({"on": "other", "after": 0.5}, told)])
     ok = len(probes) == 4
     checks.expect(name, "the stage answers every step as a card comes in", ok, output[-900:])
     if ok:
-        checks.expect(name, "Home says that its game is away until its own edition is told, over it as of another copy",
+        checks.expect(name, "Home says that its game is away until its card is in, and takes it for the last one once its own edition is told",
                       probes["out"]["home"]["note"] == away
-                      and said_of(probes["other"]["home"], "title", "note") == {
-                          "title": "Northline", "note": "The copy you played last is on a microSD that is not inserted."},
+                      and said_of(probes["other"]["home"], "mode", "title", "note") == {"mode": "new", "title": "Northline", "note": ""},
                       (probes["out"]["home"], probes["other"]["home"]))
         at = probes["in"]["home"]
         checks.expect(name, "with its edition told, Home has the game at hand: where it is, and Play",
@@ -4846,7 +4845,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         first=dict(reef, edition="ed-reef"), late=0.6,
         launcher={"type": "snapshot", "state": "idle",
                   "last_result": {"session": "s3", "reason": "exited", "title": "Reef", "version": "1.0.0",
-                                  "card_id": "mun.test", "where": "card", "edition": "ed-reef", "played": 7265}})
+                                  "card_id": "mun.test", "where": "card", "serial": reef["serial"],
+                                  "edition": "ed-reef", "played": 7265}})
     library = {"locations": ["console", "c1", "usb1"], "packages": packages_list}
     ok = len(probes) == 2
     checks.expect(name, "the stage answers every step after a session of the medium", ok, output[-900:])
@@ -5102,7 +5102,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                   at.get("mode") == "new" and at.get("note") == gone_from, at)
 
     # Which copy of a game Home stands on, and when it offers to continue.
-    home_games.cases(checks, world_run, package, dict(opened, library=None), insertion(903))
+    home_games.cases(checks, world_run, package, dict(opened, library=None), insertion(903),
+                     lambda case: (shell.work / case / "state" / "settings.ini").read_text(encoding="utf-8"))
 
     # A launch that ended before the game started (its medium taken out
     # while it was prepared) is not the last game played; and a launch or

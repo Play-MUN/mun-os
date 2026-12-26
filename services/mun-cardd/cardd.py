@@ -885,9 +885,9 @@ class CardManager:
         def work() -> None:
             outcome: dict
             try:
-                if base is not None:
-                    _check_base(card, info, base)
-                outcome = _write_save(self.mounter, card, info, data, generation, lambda: card.generation, log=log)
+                intact = _check_base(card, info, base) if base is not None else None
+                outcome = _write_save(self.mounter, card, info, data, generation, lambda: card.generation, intact,
+                                      log=log)
             except CardError as exc:
                 outcome = {"ok": False, "error": exc.to_dict()}
             except OSError as exc:

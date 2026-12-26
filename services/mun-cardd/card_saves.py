@@ -172,50 +172,57 @@ def _read_regular(dir_fd: int, name: str, limit: int) -> Optional[bytes]:
         os.close(fd)
 
 
-def _is_envelope(data: Optional[bytes], limit: int = SAVE_FILE_MAX_BYTES, info: Optional[dict] = None) -> bool:
-    if data is None or len(data) > limit:
-        return False
-    try:
-        document = parse_envelope(data)
-    except (ValueError, RecursionError):
-        return False
-    if not isinstance(document, dict) or document.get("format") != save_format(info or {}):
-        return False
-    if document.get("payload_kind") == "files" or (info or {}).get("saves_directory"):
-        # What the launcher restores and nothing less (docs/saves.md): this
-        # card's game, schema and declared units, each passing its check.
-        return envelope_problem(document, info or {}, save_format(info or {})) is None
-    return True
-
-
-def _other_generation(data: Optional[bytes], info: dict) -> Optional[str]:
-    """The format of `data` when it is a console envelope of the other naming
-    generation than the card's (docs/game-cards.md), else None. Anything that does not
-    even parse is not this: it stays a damaged save, as before."""
+def _document(data: Optional[bytes]) -> Optional[dict]:
+    """The JSON object `data` spells, or None when it spells none."""
     if data is None:
         return None
     try:
         document = parse_envelope(data)
     except (ValueError, RecursionError):
         return None
-    found = document.get("format") if isinstance(document, dict) else None
+    return document if isinstance(document, dict) else None
+
+
+def _is_whole(document: Optional[dict], info: dict) -> bool:
+    """Whether `document` is an envelope of this card's that can be handed
+    out. The check of a directory save opens every unit: megabytes of work,
+    done once for the same bytes."""
+    if document is None or document.get("format") != save_format(info):
+        return False
+    if document.get("payload_kind") == "files" or info.get("saves_directory"):
+        # What the launcher restores and nothing less (docs/saves.md): this
+        # card's game, schema and declared units, each passing its check.
+        return envelope_problem(document, info, save_format(info)) is None
+    return True
+
+
+def _is_envelope(data: Optional[bytes], limit: int = SAVE_FILE_MAX_BYTES, info: Optional[dict] = None) -> bool:
+    return data is not None and len(data) <= limit and _is_whole(_document(data), info or {})
+
+
+def _other_generation(document: Optional[dict], info: dict) -> Optional[str]:
+    """The format of `document` when it is a console envelope of the other naming
+    generation than the card's (docs/game-cards.md), else None. Anything that does not
+    even parse is not this: it stays a damaged save, as before."""
+    found = document.get("format") if document is not None else None
     if found in SAVE_FORMATS.values() and found != save_format(info):
         return found
     return None
 
 
-def _marked_recovered(previous: Optional[bytes], limit: int, info: dict) -> Optional[bytes]:
+def _marked_recovered(previous: Optional[bytes], limit: int, info: dict) -> Optional[Tuple[bytes, dict]]:
     """The previous envelope carrying the mark that tells the game it is the
-    previous save, or None when `previous` is not an envelope the console
-    wrote. That includes one holding text UTF-8 cannot carry (spelled as a
-    JSON escape): the console refuses to store such text, so it did not
-    write this file, and it could not write it back marked."""
-    if previous is None or not _is_envelope(previous, limit, info):
+    previous save, as bytes and as the document they spell, or None when
+    `previous` is not an envelope the console wrote. That includes one
+    holding text UTF-8 cannot carry (spelled as a JSON escape): the console
+    refuses to store such text, so it did not write this file, and it could
+    not write it back marked."""
+    document = _document(previous)
+    if previous is None or document is None or len(previous) > limit or not _is_whole(document, info):
         return None
-    document = parse_envelope(previous)
     document["recovered_from"] = "save.json.prev"
     try:
-        return _save_bytes(document) + b"\n"
+        return _save_bytes(document) + b"\n", document
     except CardError:
         return None
 
@@ -229,11 +236,12 @@ def _copy_save_out(mount: Path, info: dict, target: Path, *, log: Callable[[str]
     edit), the previous save is handed out and the fact is reported, so a
     player's progress never silently reads as an empty slot.
     """
-    outcome, data, why = _offered_save(mount, info)
+    offered = _offered_save(mount, info)
+    outcome, data = offered.outcome, offered.data
     if data is None:
         return outcome
-    if why:
-        log(f"save.json {why} under {mount}; handing out save.json.prev as the recovered save")
+    if offered.why:
+        log(f"save.json {offered.why} under {mount}; handing out save.json.prev as the recovered save")
     # The session's work directory belongs to the game's user, so nothing in
     # it is taken on trust: the directory is opened without following a link,
     # a name already there is removed rather than opened, and the copy is
@@ -269,17 +277,20 @@ def _offered_units(mount: Path, info: dict) -> Dict[str, str]:
     receives. Raises CardError when the save cannot be read for what it is
     (a path that is not a plain directory, an envelope of the other naming
     generation), and OSError when the card cannot be read at all."""
-    outcome, data, _ = _offered_save(mount, info)
-    if data is None:
-        error = outcome.get("error")
+    return _units_of(_offered_save(mount, info))
+
+
+def _units_of(offered: "_Offered") -> Dict[str, str]:
+    """The units of what a launch would be given, as `_offered_units` says them."""
+    if offered.document is None:
+        error = offered.outcome.get("error")
         if error is not None and error.get("code") != "save_damaged":
             raise CardError(error["code"], error.get("message", ""), error.get("detail", ""))
         return {}
-    document = parse_envelope(data)
-    return {entry["path"]: entry["sha256"] for entry in document["payload"]["files"]}
+    return {entry["path"]: entry["sha256"] for entry in offered.document["payload"]["files"]}
 
 
-def _check_base(card: "SavedCard", info: dict, base: Dict[str, str]) -> None:
+def _check_base(card: "SavedCard", info: dict, base: Dict[str, str]) -> Optional[str]:
     """Refuse a directory save prepared over other units than the card
     would hand out now (`save_changed`): a write that ended after the
     launcher asked, one it had no answer for, or one of a launcher before
@@ -287,17 +298,24 @@ def _check_base(card: "SavedCard", info: dict, base: Dict[str, str]) -> None:
     the card is made writable: no other write of the card is under way
     until it ends, so what is compared is what the save replaces. A card
     that cannot be read here is refused the same way: what it holds was
-    not confirmed, and nothing is written."""
+    not confirmed, and nothing is written.
+
+    Returns the SHA-256 of the `save.json` it found intact, for the write
+    that follows (`_write_save`, `intact`), or None when there was none."""
     root = card.store or card.mount
     if root is None:
         raise CardError("card_removed", "La tarjeta se retiró antes de guardar")
     try:
-        units = _offered_units(Path(root), info)
+        offered = _offered_save(Path(root), info)
+        units = _units_of(offered)
     except (CardError, OSError) as exc:
         raise CardError("save_changed", "No se pudo comprobar la partida de la tarjeta antes de guardar", str(exc))
     if units != base:
         raise CardError("save_changed", "La partida de la tarjeta cambió desde que se comprobó",
                         f"{len(units)} ranura(s) en la tarjeta; el guardado se preparó sobre {len(base)}")
+    if offered.data is None or offered.why:      # nothing there, or the previous copy in its place
+        return None
+    return hashlib.sha256(offered.data).hexdigest()
 
 
 def _request_base(request: dict) -> Optional[Dict[str, str]]:
@@ -314,17 +332,27 @@ def _request_base(request: dict) -> Optional[Dict[str, str]]:
     return base
 
 
-def _offered_save(mount: Path, info: dict) -> "Tuple[dict, Optional[bytes], Optional[str]]":
+@dataclass(frozen=True)
+class _Offered:
     """What the next launch would be given (`_copy_save_out`): the outcome
-    the launcher is told, the bytes of the envelope to hand out (None when
-    there is none to hand out), and why the previous copy stands in for
-    `save.json`, or None when it does not."""
+    the launcher is told, the bytes of the envelope to hand out and the
+    document they spell (None when there is none to hand out), and why the
+    previous copy stands in for `save.json`, or None when it does not. A
+    single-object save is handed out even when it spells no document."""
+    outcome: dict
+    data: Optional[bytes] = None
+    document: Optional[dict] = None
+    why: Optional[str] = None
+
+
+def _offered_save(mount: Path, info: dict) -> _Offered:
+    """What the next launch would be given, read and checked once."""
     try:
         dir_fd = open_save_dir(mount, info, create=False)
     except FileNotFoundError:
-        return {"present": False}, None, None
+        return _Offered({"present": False})
     except CardError as exc:
-        return {"present": True, "copied": False, "error": exc.to_dict()}, None, None
+        return _Offered({"present": True, "copied": False, "error": exc.to_dict()})
     _, limit = save_bounds(info)
     directory_saves = bool(info.get("saves_directory"))
     try:
@@ -335,29 +363,30 @@ def _offered_save(mount: Path, info: dict) -> "Tuple[dict, Optional[bytes], Opti
         # is not intact falls back to the previous copy (docs/saves.md). An envelope
         # of the other naming generation (docs/game-cards.md) is never handed out, on
         # either path: a game that reads both formats would take it.
-        other = _other_generation(data, info)
-        unusable = data is None or other or (directory_saves and not _is_envelope(data, limit, info))
+        document = _document(data)
+        other = _other_generation(document, info)
+        unusable = data is None or other or (directory_saves and (len(data) > limit or not _is_whole(document, info)))
         why = None
         if unusable:
             # Marked so the game can tell the player it is the previous save.
             previous = _marked_recovered(_read_regular(dir_fd, "save.json.prev", limit + 1), limit, info)
             if previous is None:
                 if other:
-                    return {"present": True, "copied": False,
-                            "error": {"code": "save_other_generation",
-                                      "message": "La partida de la tarjeta no corresponde a este juego",
-                                      "detail": f"save.json es {other}; esta tarjeta guarda {save_format(info)}"}}, None, None
+                    return _Offered({"present": True, "copied": False,
+                                     "error": {"code": "save_other_generation",
+                                               "message": "La partida de la tarjeta no corresponde a este juego",
+                                               "detail": f"save.json es {other}; esta tarjeta guarda {save_format(info)}"}})
                 if data is not None:
-                    return {"present": True, "copied": False,
-                            "error": {"code": "save_damaged", "message": "La partida de la tarjeta está dañada",
-                                      "detail": "save.json no es una partida íntegra y no hay copia anterior válida"}}, None, None
-                return {"present": False}, None, None
+                    return _Offered({"present": True, "copied": False,
+                                     "error": {"code": "save_damaged", "message": "La partida de la tarjeta está dañada",
+                                               "detail": "save.json no es una partida íntegra y no hay copia anterior válida"}})
+                return _Offered({"present": False})
             why = "missing" if data is None else (f"of the other generation ({other})" if other else "not intact")
-            data, recovered = previous, True
+            (data, document), recovered = previous, True
     finally:
         os.close(dir_fd)
     assert data is not None   # read above, or replaced by the previous save
-    return {"present": True, "copied": True, "bytes": len(data), "recovered": recovered}, data, why
+    return _Offered({"present": True, "copied": True, "bytes": len(data), "recovered": recovered}, data, document, why)
 
 
 def _unlink_quiet(dir_fd: int, name: str) -> None:
@@ -445,7 +474,7 @@ def _read_payload_file(request: dict, limit: int) -> object:
 
 
 def _write_save(mounter: Remounts, card: SavedCard, info: dict, data: bytes, generation: int,
-                current_generation: Callable[[], int], *, log: Callable[[str], None]) -> dict:
+                current_generation: Callable[[], int], intact: Optional[str] = None, *, log: Callable[[str], None]) -> dict:
     """The save write protocol (docs/saves.md); every step that can fail reports why.
 
     Names are resolved through a directory descriptor obtained without following
@@ -454,6 +483,10 @@ def _write_save(mounter: Remounts, card: SavedCard, info: dict, data: bytes, gen
     new one replaces it in one rename (R2): the previous envelope is preserved
     as a hard link under save.json.prev first, so no failure at any boundary
     leaves the card without a loadable save.json.
+
+    `intact` is the SHA-256 of the save.json that `_check_base` has just
+    found intact. The current save is read again when it is to become the
+    previous copy, and is checked again unless it is those very bytes.
     """
     if current_generation() != generation:
         raise CardError("card_removed", "La tarjeta se retiró antes de guardar")
@@ -466,7 +499,7 @@ def _write_save(mounter: Remounts, card: SavedCard, info: dict, data: bytes, gen
             # A game's first save makes its directory: a full disk may refuse
             # it here, before there is a file to write.
             store.mkdir(mode=0o700, parents=True, exist_ok=True)
-            return _write_save_files(store, info, data, generation, current_generation, lambda: None, lambda: None)
+            return _write_save_files(store, info, data, generation, current_generation, lambda: None, lambda: None, intact)
         except OSError as exc:
             raise _not_written(exc, on_console=True) from exc
     # Read once: the manager's thread clears it when the card is pulled. The
@@ -498,7 +531,7 @@ def _write_save(mounter: Remounts, card: SavedCard, info: dict, data: bytes, gen
             log(f"could not remount {card.slot} read-only after a failed save: {exc.detail or exc.message}")
 
     try:
-        return _write_save_files(mount, info, data, generation, current_generation, read_only_again, back_to_read_only)
+        return _write_save_files(mount, info, data, generation, current_generation, read_only_again, back_to_read_only, intact)
     except OSError as exc:
         raise _not_written(exc, on_console=False) from exc
 
@@ -514,8 +547,13 @@ def _not_written(exc: OSError, *, on_console: bool) -> CardError:
     return CardError("write_failed", "No se pudo escribir la partida", str(exc))
 
 
+def _is_the_checked(current: Optional[bytes], intact: Optional[str]) -> bool:
+    return current is not None and intact is not None and hashlib.sha256(current).hexdigest() == intact
+
+
 def _write_save_files(mount: Path, info: dict, data: bytes, generation: int, current_generation: Callable[[], int],
-                      read_only_again: Callable[[], None], back_to_read_only: Callable[[], None]) -> dict:
+                      read_only_again: Callable[[], None], back_to_read_only: Callable[[], None],
+                      intact: Optional[str] = None) -> dict:
     """The files of one save under `mount`, a card's mount or a directory of
     the console's save store; the two callables end the card's write window
     and do nothing for the store. What the system refuses is raised as it is
@@ -552,7 +590,8 @@ def _write_save_files(mount: Path, info: dict, data: bytes, generation: int, cur
         if st is not None:
             # Only an intact envelope may become the previous copy; a damaged one
             # is kept aside under its own name and never replaces save.json.prev.
-            keep_as = "save.json.prev" if (statmod.S_ISREG(st.st_mode) and _is_envelope(current, limit, info)) \
+            keep_as = "save.json.prev" if (statmod.S_ISREG(st.st_mode) and (
+                _is_the_checked(current, intact) or _is_envelope(current, limit, info))) \
                 else f"save.json.damaged-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
             if statmod.S_ISREG(st.st_mode):
                 _unlink_quiet(dir_fd, keep_as + ".tmp")

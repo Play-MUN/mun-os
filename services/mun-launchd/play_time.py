@@ -53,7 +53,7 @@ class PlayTime:
         self.games: Dict[str, Dict[str, float]] = {}
         self._session: Optional[str] = None
         self._game = ""
-        self._followed: Optional[str] = None      # the session counted last, also once it is over
+        self._followed: Optional[str] = None  # the session counted last, also once it is over
         self._began = self._seen = self._saved = 0.0
         self._warned = False
         if path is not None:
@@ -92,7 +92,9 @@ class PlayTime:
         """A session's result: one that tells of a save that was kept marks
         its game, for good."""
         saves, entry = result.get("saves") or {}, self.games.get(str(result.get("card_id")))
-        kept = saves.get("synced_at") or any(note.get("code") in SAVE_KEPT for note in saves.get("notes") or ())
+        kept = saves.get("synced_at") or any(
+            note.get("code") in SAVE_KEPT for note in saves.get("notes") or ()
+        )
         if entry is not None and kept and not entry["saved"]:
             entry["saved"] = 1
             self._write()
@@ -105,7 +107,9 @@ class PlayTime:
     def _entry(self) -> Dict[str, float]:
         if self._game not in self.games and len(self.games) >= MAX_GAMES:
             del self.games[min(self.games, key=lambda game: self.games[game]["last"])]
-        return self.games.setdefault(self._game, {"seconds": 0.0, "sessions": 0, "last": self.wall(), "saved": 0})
+        return self.games.setdefault(
+            self._game, {"seconds": 0.0, "sessions": 0, "last": self.wall(), "saved": 0}
+        )
 
     def _load(self, path: Path) -> None:
         try:

@@ -1473,7 +1473,7 @@ class RuntimeProfileTests(unittest.TestCase):
             with self.subTest(profile):
                 props = runtime_profiles.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
                 self.assertIn("PrivateIPC=yes", props, "System V IPC and POSIX message queues end with the session")
-                (shm,) = [p for p in props if p.startswith("TemporaryFileSystem=")]
+                (shm,) = [p for p in props if p.startswith("TemporaryFileSystem=/dev/shm")]
                 path, _, options = shm[len("TemporaryFileSystem="):].partition(":")
                 options = dict(option.partition("=")[::2] for option in options.split(","))
                 self.assertEqual(path, "/dev/shm")
@@ -1482,6 +1482,23 @@ class RuntimeProfileTests(unittest.TestCase):
                 self.assertNotIn("noexec", options, "as the system's own /dev/shm: engines map code from it")
                 (memory,) = [p[len("MemoryMax="):] for p in props if p.startswith("MemoryMax=")]
                 self.assertLess(size(options["size"]), size(memory), "fills up before the session's memory does")
+
+    def test_engines_are_told_that_udev_will_not_announce_a_gamepad_in_every_profile(self):
+        # udev speaks over netlink and the unit has a network namespace of its
+        # own: engines watch /dev/input themselves only when they find the
+        # file of systemd's container interface.
+        for profile in runtime_profiles.PROFILES:
+            with self.subTest(profile):
+                props = runtime_profiles.unit_properties(profile, "s1", Path("/run/mun/launch/s1"))
+                self.assertIn("PrivateNetwork=yes", props)
+                (bound,) = [p for p in props if p.startswith("BindReadOnlyPaths=")]
+                source, _, target = bound[len("BindReadOnlyPaths="):].partition(":")
+                self.assertEqual(target, "/run/host/container-manager")
+                self.assertEqual(Path(source).parent, Path(runtime_profiles.__file__).resolve().parent, "installed beside the module")
+                # Its mount point is the unit's: in the console's own /run/host
+                # the file would tell the system that it runs in a container.
+                (host,) = [p for p in props if p.startswith("TemporaryFileSystem=/run/host:")]
+                self.assertIn("ro", host.partition(":")[2].split(","))
 
     def test_unknown_profile_is_refused_before_a_unit_exists(self):
         with self.assertRaises(RuntimeError):

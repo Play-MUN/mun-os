@@ -27,6 +27,14 @@ CONTENT_MOUNT = Path(os.environ.get("MUN_CONTENT_MOUNT", "/run/mun/card"))
 # Where a game finds its session's endpoint to the front display, when it
 # declares the API and the service gives one (front_display.py).
 GAME_DISPLAY_SOCKET = "/run/mun/display-game.sock"
+# What tells a game's engine that it runs apart from the system: the file of
+# systemd's container interface, in a /run/host only the unit sees. SDL and
+# Godot look for it to decide how to notice a gamepad that arrives while the
+# game runs. Without it they wait for udev to say so over netlink, which
+# never enters the unit's network namespace (PrivateNetwork=); with it they
+# watch /dev/input, which the unit does see.
+CONTAINER_MANAGER = Path(__file__).resolve().parent / "container-manager"
+CONTAINER_MANAGER_DIR = Path("/run/host")
 # Cleanup after a game unit, as a unit of its own (deploy/mun-launch-cleanup@.service)
 # started by the game unit's OnSuccess=/OnFailure=; see unit_properties().
 CLEANUP_UNIT = "mun-launch-cleanup@{sid}.service"
@@ -189,6 +197,10 @@ def unit_properties(profile: Optional[str], sid: str, dest: Path, content: Optio
         # game writes, and gone with the unit's mount namespace; and an IPC
         # namespace of its own, which also brings its own /dev/mqueue.
         "PrivateIPC=yes", f"TemporaryFileSystem=/dev/shm:nosuid,nodev,size={spec['shm_max']},mode=1777",
+        # On a tmpfs of its own: the bind alone would leave the file's mount
+        # point in the console's /run, for the system to find.
+        f"TemporaryFileSystem={CONTAINER_MANAGER_DIR}:ro,nosuid,nodev,noexec,mode=755",
+        f"BindReadOnlyPaths={CONTAINER_MANAGER}:{CONTAINER_MANAGER_DIR / 'container-manager'}",
     ]
     properties += [f"DeviceAllow={device}" for device in spec["devices"]]
     if spec["display"] == "compositor":

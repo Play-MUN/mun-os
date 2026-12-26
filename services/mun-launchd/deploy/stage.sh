@@ -24,6 +24,7 @@ for module in $MODULES; do
 done
 install -m 0755 "$SRC/performance.py" "$DESTDIR$PREFIX/performance.py"
 install -m 0644 "$SRC/README.md" "$DESTDIR$PREFIX/README.md"
+install -m 0644 "$SRC/deploy/container-manager" "$DESTDIR$PREFIX/container-manager"
 install -m 0755 "$SRC/deploy/mun-launch-cleanup" "$DESTDIR/usr/local/libexec/mun-launch-cleanup"
 ln -sf "$PREFIX/performance.py" "$DESTDIR/usr/local/libexec/mun-performance"
 for unit in run-mun-launch.mount mun-shell-restore.service mun-launch-cleanup@.service mun-launchd.service \

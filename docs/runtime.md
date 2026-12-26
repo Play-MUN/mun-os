@@ -54,6 +54,15 @@ stay inserted during play: removing it ends the session.
 
   None of them is on the card: only saves reach it ([saves.md](saves.md)).
 - **Devices.** Only those of its runtime profile (below).
+- **Controllers that come and go.** A controller can be switched off and on
+  again, or connected for the first time, while a game runs. Its device
+  appears in the game's `/dev/input`; udev's announcement over netlink does
+  not reach the game, which has a network namespace of its own. So the
+  console shows each game the file of systemd's container interface,
+  `/run/host/container-manager`, with which SDL 2, SDL 3 and Godot watch
+  `/dev/input` instead of waiting for udev. A game that looks for
+  controllers its own way must watch that directory too, and not a udev
+  monitor.
 - **Command line.** Always the fixed path of the copy; nothing from the
   manifest becomes an argument or a command.
 - **Speed.** The console's CPU and GPU frequency governors at

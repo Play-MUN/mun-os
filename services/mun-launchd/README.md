@@ -159,6 +159,15 @@ also brings its own `/dev/mqueue`. In the system's `/dev/shm` a game's files
 outlived it, counted against no session and readable by the next card's
 game.
 
+The unit also has a `/run/host` of its own with one file,
+`container-manager` (systemd's container interface). SDL and Godot take it
+to mean that udev cannot tell them of a controller that arrives, which is so
+under `PrivateNetwork=yes`, and watch `/dev/input` themselves. Without it a
+controller switched off and on again during a game was back for the console
+and never for the game. The file is on a tmpfs of the unit's so that the
+console's own `/run/host` stays empty: there it would tell the system itself
+that it runs in a container.
+
 ## Game environment
 
 Every variable a game receives is published under its `MUN_` name. For a card

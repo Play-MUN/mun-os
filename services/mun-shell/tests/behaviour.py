@@ -3771,6 +3771,17 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and probes["restart"]["destination"] == "settings" and probes["restart"]["header"] == "Settings"
                       and probes["games"]["destination"] == "games" and probes["games"]["header"] == "Games",
                       {k: (probes[k]["arc"], probes[k]["destination"]) for k in ("power", "restart", "games")})
+        # The arc's contract: Restart is out of sight until the controller is
+        # two steps before it (30 %), clearer one step before (60 %) and
+        # whole under it. The others are always whole.
+        near = {"settled": 0, "settings": 0.3, "power": 0.6, "restart": 1, "games": 0}
+        checks.expect(name, "Restart shows as the controller comes near, and whole only under it; the others always",
+                      all(abs(probes[k]["nodes"]["restart"]["shown"] - v) < 0.001 for k, v in near.items())
+                      and all(n["shown"] == 1 for k in near for key, n in probes[k]["nodes"].items() if key != "restart"),
+                      {k: probes[k]["nodes"]["restart"]["shown"] for k in near})
+        fades = probes["settings"]["fades"]
+        checks.expect(name, "it comes in as a fade, not at once",
+                      fades == sorted(fades) and any(0 < shown < 0.3 for shown in fades[:-1]), fades)
         home, settings, plain = grabs["home"], grabs["settings"], grabs["plain"]
         # The sky is the picture drawn in navy (src/stageimages.cpp, navy()):
         # a ramp from kSkyTop (#0A1630) at the top to kSkyLow (#16305C) at

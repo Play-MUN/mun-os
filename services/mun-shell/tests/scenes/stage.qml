@@ -16,6 +16,8 @@ Stage {
     readonly property var config: CONFIG
     property int frames: 0
     property int next: 0
+    // Every opacity Restart has had on the arc since the probe before.
+    property var fades: null
 
     visibility: Window.Windowed
     width: config.width
@@ -61,8 +63,14 @@ Stage {
         for (const destination of arc.destinations) {
             const node = stage.find(arc, "stageNav-" + destination.key)
             const at = node.mapToItem(null, 0, 0)
-            nodes[destination.key] = { x: at.x, y: at.y, chosen: node.chosen }
+            nodes[destination.key] = { x: at.x, y: at.y, chosen: node.chosen, shown: node.visible ? node.opacity : 0 }
         }
+        const faded = stage.fades || []
+        if (stage.fades === null) {
+            const restart = stage.find(arc, "stageNav-restart")
+            restart.opacityChanged.connect(() => stage.fades.push(restart.opacity))
+        }
+        stage.fades = []
         const settings = stage.find(stage.contentItem, "stageSettings")
         const games = stage.find(stage.contentItem, "stageGames")
         const option = settings.options[settings.optionIndex]
@@ -100,7 +108,7 @@ Stage {
             family: stage.find(stage.contentItem, "stageClock").fontInfo.family,
             backdrop: stage.find(stage.contentItem, "stageBackdrop").status === Image.Ready,
             moon: stage.find(stage.contentItem, "stageMoon").status === Image.Ready,
-            nodes: nodes,
+            nodes: nodes, fades: faded,
             settings: { shown: settings.visible, active: settings.active, level: settings.level, section: settings.sectionKey,
                         sections: settings.sections.map(s => s.key),
                         options: settings.options.map(o => ({ kind: o.kind, label: o.label, value: o.value || "" })),

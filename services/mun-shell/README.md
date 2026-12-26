@@ -433,7 +433,8 @@ designs: the night sky and the horizon, the top bar
 (the console's name; each pad connected, numbered, with its battery when
 the system knows it; the network's state, tonight's moon, the time), the
 navigation arc with its destinations (Games, Universe, Home, Settings,
-Power off and, smaller beside it, Restart) and the buttons' hints. Of its
+Power off and, smaller beside it and out of sight until the controller
+comes near, Restart) and the buttons' hints. Of its
 screens it has Home, Games, Universe, Settings and the questions before
 turning off and restarting. The start-up plays
 over it at the first start of a boot, as over Home.
@@ -460,8 +461,10 @@ the beam goes. Power off and Restart open no screen: A on either asks the
 question, as a moment of its own rather than a box (its icon in the accent,
 «Turn the console off?» or «Restart the console?», and the two answers side
 by side as pills, the one chosen filled with the accent). Restart stands
-right beside Power off, smaller, without its name until the controller is
-on it, and its question starts on Cancel. Home
+right beside Power off, smaller, and is not drawn until the controller comes
+near: at 30 % from Settings, at 60 % from Power off and whole, with its name,
+only under the controller, each a fade of 260 ms (none with reduced motion).
+Its question starts on Cancel. Home
 holds no controller: the A that opens it shows it, the next one is its
 action. B from the screen's first level, or down past its last row, comes
 back to the arc, on the destination open. In Settings the option in focus

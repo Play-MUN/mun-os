@@ -126,7 +126,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / "tools" / "mun-card"))
+sys.path.insert(0, str(HERE))
 
+import home_games  # noqa: E402
 from mun_card import shape, shapetools  # noqa: E402
 from mun_card.source import DirectorySource  # noqa: E402
 
@@ -4407,7 +4409,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     def with_ids(rows):
         return [dict(row, id="studio." + row["edition"][3:]) for row in rows]
     counted = {"locations": ["console", "c1", "usb1"], "packages": with_ids(packages_list)}
-    count = {"id": "studio.northline", "title": "Northline", "seconds": 12300.4, "last": noon, "saved": True}
+    count = {"id": "studio.northline", "title": "Northline", "seconds": 12300.4, "last": noon,
+             "saves": [{"edition": "ed-northline", "where": "console"}]}
     for language, when, action in (("en", " · Last played yesterday · 3 h 25 min in all", "Continue"),
                                    ("es", " · Última vez, ayer · 3 h 25 min en total", "Continuar")):
         name = f"stage-home-continue-{language}"
@@ -4445,7 +4448,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     name = "stage-home-recent"
     before = time.localtime(noon - 60 * 24 * 3600)
     day = time.strftime("%B ", before) + str(before.tm_mday) + ("" if before.tm_year == time.localtime().tm_year else f", {before.tm_year}")
-    counts = [dict(count, id=f"studio.{slug}", title=title, saved=saved, last=noon - 60 * 24 * 3600)
+    counts = [dict(count, id=f"studio.{slug}", title=title, last=noon - 60 * 24 * 3600,
+                   saves=[{"edition": f"ed-{slug}", "where": "console"}] if saved else [])
               for slug, title, saved in (("away", "Away", True), ("zenith", "Zenith", True), ("salt-circuit", "Salt Circuit", False))]
     probes, _, output = world_run(name, [{"wait": 1500, "probe": "home"}], settings=last.format("ed-not-here"),
                                   shelves=dict(counted, packages=with_ids(packages_list) + [
@@ -4501,8 +4505,10 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     ok = len(probes) == 4
     checks.expect(name, "the stage answers every step as a card comes in", ok, output[-900:])
     if ok:
-        checks.expect(name, "Home says that its game is away until its own edition is told",
-                      probes["out"]["home"]["note"] == away and probes["other"]["home"]["note"] == away,
+        checks.expect(name, "Home says that its game is away until its own edition is told, over it as of another copy",
+                      probes["out"]["home"]["note"] == away
+                      and said_of(probes["other"]["home"], "title", "note") == {
+                          "title": "Northline", "note": "The copy you played last is on a microSD that is not inserted."},
                       (probes["out"]["home"], probes["other"]["home"]))
         at = probes["in"]["home"]
         checks.expect(name, "with its edition told, Home has the game at hand: where it is, and Play",
@@ -5094,6 +5100,9 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
     at = (probes.get("home") or {}).get("home") or {}
     checks.expect(name, "a game of the same title and version but another edition is not the last game",
                   at.get("mode") == "new" and at.get("note") == gone_from, at)
+
+    # Which copy of a game Home stands on, and when it offers to continue.
+    home_games.cases(checks, world_run, package, dict(opened, library=None), insertion(903))
 
     # A launch that ended before the game started (its medium taken out
     # while it was prepared) is not the last game played; and a launch or

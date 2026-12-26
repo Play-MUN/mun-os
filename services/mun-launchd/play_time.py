@@ -3,13 +3,19 @@
 One small JSON file, one entry per game (its `card.id`: an update of a game
 goes on with its time):
 
-    {"v": 1, "games": {"mun.collect": {"seconds": 5025, "sessions": 3, "last": 1797214784, "saved": 1}}}
+    {"v": 1, "games": {"mun.collect": {"seconds": 5025, "sessions": 3, "last": 1797214784,
+                                       "saves": [{"edition": "3f…", "where": "console"}]}}}
 
 `seconds` counts while the game runs, from its start to its end: neither its
 preparation nor the return to the menus. `sessions` are the times it was
 started, and `last` when it was last seen running, by the console's clock,
-which may have no battery and proves nothing on its own. `saved` is 1 once a
-session has told that a save of the game was kept.
+which may have no battery and proves nothing on its own.
+
+`saves` are the saves a session has told were kept, the last one last. The time
+is the game's, whichever copy of it was played; a save is not: it belongs to an
+edition and to where that copy saves, the console or one whole card, named by
+its serial (docs/library.md). A file written before they were told apart names
+none (`saved`), and none is made up from it.
 
 It is written when a game ends and every `SAVE_EVERY` seconds while one
 runs, so that a console that loses power loses at most that much of it. It
@@ -22,7 +28,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional
 
 VERSION = 1
 SAVE_EVERY = 300.0
@@ -31,9 +37,25 @@ SAVE_EVERY = 300.0
 MAX_GAMES = 1000
 # The interface is told of the ones played last: a bounded message.
 MAX_TOLD = 200
+# The saves of one game that are told apart: more copies of it than are played.
+# Past them, the one kept longest ago is forgotten.
+MAX_SAVES = 8
 COUNTS = ("seconds", "sessions", "last")
 # What a result's notes say of a save that was kept (docs/runtime.md).
 SAVE_KEPT = ("saved", "saved_earlier")
+
+
+def save_of(said: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The save that a session's result, or this file, speaks of: `edition`,
+    `where` and, for a whole card, its `serial`. None unless it says them all:
+    a save that could be of two copies is of neither."""
+    save: Dict[str, str] = {}
+    for name in ("edition", "where", "serial") if said.get("where") == "card" else ("edition", "where"):
+        value = said.get(name)
+        if not isinstance(value, str) or not value:
+            return None
+        save[name] = value
+    return save if save["where"] in ("console", "card") else None
 
 
 class PlayTime:
@@ -50,7 +72,7 @@ class PlayTime:
         self.path = path
         self.wall = wall
         self.log = log
-        self.games: Dict[str, Dict[str, float]] = {}
+        self.games: Dict[str, Dict[str, Any]] = {}
         self._session: Optional[str] = None
         self._game = ""
         self._followed: Optional[str] = None  # the session counted last, also once it is over
@@ -89,33 +111,43 @@ class PlayTime:
         return {"played": int(self._seen - self._began)} if str(session["id"]) == self._followed else {}
 
     def ended(self, result: Dict[str, Any]) -> None:
-        """A session's result: one that tells of a save that was kept marks
-        its game, for good."""
+        """A session's result: a save it tells was kept is noted, as the save
+        of the copy that was played."""
         saves, entry = result.get("saves") or {}, self.games.get(str(result.get("card_id")))
         kept = saves.get("synced_at") or any(
             note.get("code") in SAVE_KEPT for note in saves.get("notes") or ()
         )
-        if entry is not None and kept and not entry["saved"]:
-            entry["saved"] = 1
-            self._write()
+        save = save_of(result) if kept else None
+        if entry is None or save is None or entry["saves"][-1:] == [save]:
+            return
+        entry["saves"] = ([other for other in entry["saves"] if other != save] + [save])[-MAX_SAVES:]
+        self._write()
 
-    def told(self) -> List[Dict[str, Union[str, int]]]:
+    def told(self) -> List[Dict[str, Any]]:
         """The games as the interface is told of them, the last played first."""
         last = sorted(self.games.items(), key=lambda item: item[1]["last"], reverse=True)[:MAX_TOLD]
-        return [{"id": game, **{name: int(value) for name, value in entry.items()}} for game, entry in last]
+        return [{"id": game, **self._whole(entry)} for game, entry in last]
 
-    def _entry(self) -> Dict[str, float]:
+    @staticmethod
+    def _whole(entry: Dict[str, Any]) -> Dict[str, Any]:
+        """An entry as it is written and told: whole seconds."""
+        return {**{name: int(entry[name]) for name in COUNTS}, "saves": entry["saves"]}
+
+    def _entry(self) -> Dict[str, Any]:
         if self._game not in self.games and len(self.games) >= MAX_GAMES:
             del self.games[min(self.games, key=lambda game: self.games[game]["last"])]
         return self.games.setdefault(
-            self._game, {"seconds": 0.0, "sessions": 0, "last": self.wall(), "saved": 0}
+            self._game, {"seconds": 0.0, "sessions": 0, "last": self.wall(), "saves": []}
         )
 
     def _load(self, path: Path) -> None:
         try:
             kept = json.loads(path.read_text())
             self.games = {
-                game: {**{name: int(entry[name]) for name in COUNTS}, "saved": int(entry.get("saved", 0))}
+                game: {
+                    **{name: int(entry[name]) for name in COUNTS},
+                    "saves": [save for save in map(save_of, entry.get("saves", ())) if save][-MAX_SAVES:],
+                }
                 for game, entry in kept["games"].items()
             }
         except FileNotFoundError:
@@ -134,9 +166,7 @@ class PlayTime:
     def _write(self) -> None:
         if self.path is None:
             return
-        whole = {
-            game: {name: int(value) for name, value in entry.items()} for game, entry in self.games.items()
-        }
+        whole = {game: self._whole(entry) for game, entry in self.games.items()}
         tmp = self.path.with_suffix(".tmp")
         try:
             with open(tmp, "w") as out:

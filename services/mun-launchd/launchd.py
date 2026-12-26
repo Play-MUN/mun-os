@@ -1482,14 +1482,17 @@ def _medium_of(card: Optional[dict]) -> Optional[str]:
 
 def _played(session: dict) -> dict:
     """What a result says of the game that was played besides its id, title
-    and version: where its saves are kept (`where`, "console" or "card"),
-    what holds its package when it is one of the library (`storage`,
-    _storage_of()) and its edition, each only when the session knew it. The shell remembers the
-    game by these (Home), never by what the console holds when the result
-    is read: by then the medium may be another copy, or another edition."""
+    and version: where its saves are kept (`where`, "console" or "card", and
+    which card by its `serial`), what holds its package when it is one of the
+    library (`storage`, _storage_of()) and its edition, each only when the
+    session knew it. The shell remembers the game by these (Home), never by
+    what the console holds when the result is read: by then the medium may be
+    another copy, or another edition."""
     told = {}
     if session.get("where") in ("console", "card"):
         told["where"] = session["where"]
+        if session["where"] == "card" and session.get("serial"):
+            told["serial"] = session["serial"]
     if session.get("storage") in ("console", "removable"):
         told["storage"] = session["storage"]
     if _edition_of(session):

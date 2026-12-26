@@ -167,6 +167,7 @@ set(MUN_QML_FILES
     qml/stage/UniverseLight.qml
     qml/stage/SoftShadow.qml
     qml/stage/HomeScreen.qml
+    qml/stage/HomeGame.qml
     qml/stage/GameWorld.qml
     qml/stage/WorldGlass.qml
     qml/stage/WorldPanel.qml

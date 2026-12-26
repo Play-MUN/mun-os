@@ -954,21 +954,27 @@ releaseChecks();
 savesChecks();
 copiesChecks();
 
-// Home's game (stage/HomeScreen.qml): the edition remembered, where it
-// saves (`where`, as the launcher said of the session). A game of the
-// library saves on the console; a whole card saves on itself. With both
-// at hand Home takes the one that saves where the game did, whatever
-// their order; with only the other, none: the player chooses in Games,
-// and Home never moves a game to another save.
+// Home's game (stage/HomeGame.qml): the edition remembered, where it saves
+// (`where`, as the launcher said of the session). A game of the library saves
+// on the console; a whole card saves on itself. With both at hand Home takes
+// the one that saves where the game did, whatever their order; with only the
+// other, it is another copy, whose save is its own.
 function homeChecks() {
-    const source = qml("stage/HomeScreen.qml");
+    const source = qml("stage/HomeGame.qml");
     const edition = "e".repeat(64);
-    const card = { card: true, key: "card:7", edition: edition, title: "Tower", places: ["removable"] };
-    const packaged = { key: "console/tower.mun", edition: edition, title: "Tower", places: ["console"] };
-    const renamed = { key: "removable/TOWER.mun", edition: edition, title: "Tower", places: ["removable"] };
-    const another = { key: "console/fir.mun", edition: "f".repeat(64), title: "Tower", places: ["console"] };
-    const pick = (last, all) => bind({ last: last, remembered: !!last.title, library: { all: all } },
-                                     handlerText(source, "readonly property var lastHere", 4))();
+    const id = "studio.tower";
+    const card = { card: true, id: id, key: "card:7", edition: edition, title: "Tower", places: ["removable"] };
+    const packaged = { id: id, key: "console/tower.mun", edition: edition, title: "Tower", places: ["console"] };
+    const renamed = { id: id, key: "removable/TOWER.mun", edition: edition, title: "Tower", places: ["removable"] };
+    const another = { id: id, key: "console/fir.mun", edition: "f".repeat(64), title: "Tower", places: ["console"] };
+    // What HomeGame.qml comes to, each value from the ones it reads.
+    const home = (last, games, played = []) => {
+        const scope = { last: last, games: games, played: played, copies: null };
+        const value = (name) => bind(scope, handlerText(source, "readonly property var " + name, 4))();
+        scope.copies = value("copies");
+        return { lastHere: value("lastHere"), recent: value("recent"), unplayed: value("unplayed"), several: value("several") };
+    };
+    const pick = (last, games) => home(last, games).lastHere;
     const fromLibrary = { title: "Tower", edition: edition, where: "console" };
     const fromCard = { title: "Tower", edition: edition, where: "card" };
     for (const all of [[card, packaged], [packaged, card]]) {
@@ -980,7 +986,7 @@ function homeChecks() {
     check("Home: the library's file elsewhere or renamed saves on the console all the same", pick(fromLibrary, [renamed]) === renamed);
     // A card is remembered by its edition, not as one physical card: another
     // card of the same edition is the same game, and its saves are its own.
-    const otherCard = { card: true, key: "card:9", edition: edition, title: "Tower", places: ["removable"] };
+    const otherCard = { card: true, id: id, key: "card:9", edition: edition, title: "Tower", places: ["removable"] };
     check("Home: another whole card of the same edition is taken for it", pick(fromCard, [otherCard]) === otherCard);
     check("Home: the same title of another edition is another game", pick(fromLibrary, [another]) === null);
     check("Home: a game remembered without its edition is asked for", pick({ title: "Tower", edition: "", where: "console" }, [card, packaged]) === null);
@@ -988,13 +994,20 @@ function homeChecks() {
     check("Home: nothing remembered, nothing taken", pick({}, [card, packaged]) === null);
     // Without it, the one played last among those here, as the launcher
     // orders them; not one that is here twice, which is two saves.
-    const tower = { id: "studio.tower", key: "a" }, fir = { id: "studio.fir", key: "b" }, twice = { id: "studio.fir", key: "c" };
-    const recent = (played, all) => bind({ LaunchClient: { played: played.map((id) => ({ id: id })) }, library: { all: all } },
-                                         handlerText(source, "readonly property var recent", 4))();
-    check("Home: the one played last among those here", recent(["studio.away", "studio.fir", "studio.tower"], [tower, fir]) === fir);
-    check("Home: a game here twice is not chosen for the player", recent(["studio.fir", "studio.tower"], [fir, tower, twice]) === tower);
+    const tower = { id: "studio.tower", key: "a", places: ["console"] }, fir = { id: "studio.fir", key: "b", places: ["console"] };
+    const twice = { id: "studio.fir", key: "c", places: ["removable"] }, nameless = { id: "", key: "d", places: ["console"] };
+    const ids = (...names) => names.map((name) => ({ id: name }));
+    check("Home: the one played last among those here", home({}, [tower, fir], ids("studio.away", "studio.fir", "studio.tower")).recent === fir);
+    check("Home: a game here twice is not chosen for the player", home({}, [fir, tower, twice], ids("studio.fir", "studio.tower")).recent === tower);
     check("Home: a game without an identifier is not taken for one that was played",
-          recent(["", "studio.away"], [{ id: "", key: "d" }]) === null);
+          home({}, [nameless], ids("", "studio.away")).recent === null);
+    check("Home: nor is one here twice offered as new, though one of them is on a microSD",
+          home({}, [fir, twice, tower]).unplayed === tower && home({}, [fir, twice]).unplayed === null);
+    check("Home: games without an identifier are each their own", home({}, [nameless, Object.assign({}, nameless, { key: "f" })]).unplayed === nameless);
+    const both = [Object.assign({}, tower, { key: "e" }), tower, fir, twice];
+    check("Home: the copies to choose from are of the one played last, or of the first",
+          home({}, both, ids("studio.fir")).several.map((g) => g.key).join() === "b,c" && home({}, both).several.map((g) => g.key).join() === "e,a");
+    check("Home: with no game there are none to choose from", home({}, [], ids("studio.fir")).several.length === 0);
 }
 homeChecks();
 

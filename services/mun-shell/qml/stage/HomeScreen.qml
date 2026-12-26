@@ -2,16 +2,12 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import MUN.Shell
 
-// Home on the stage, in one of four ways (`mode`):
-//
-// - "resume": a game played before is at hand. The last one that got to
-//   start or, when it is not here, the one played last among those that
-//   are; Continue when it has a save, Play when it has none.
-// - "new": there are games and none has been played: one of them, and a
-//   way to all of them.
-// - "empty": there is no game: what to do about it, Universe's four
-//   covers and the way into it.
-// - "wait": the console has not said yet what it has; nothing is drawn.
+// Home on the stage: the game it stands on, as HomeGame decides it, and its
+// first action. Of a game played before, Continue when a save of that copy is
+// known, Play when none is; of a new one, Play and a way to all the games; of
+// one with several copies here and none known to be the last, the way to Games,
+// to choose. With no game, what to do about it, Universe's four covers and the
+// way into it.
 //
 // When the last game played is not here, a line at the foot says where it
 // is, as far as that is certain.
@@ -30,70 +26,50 @@ Item {
     property bool active: false      // the controller is here
     property int index: 0
 
-    readonly property var last: ShellSettings.lastGame
-    readonly property bool remembered: !!last.title
-    // The game remembered, among those at hand: the same edition, and
-    // nothing less, where it saves (`where`, as the launcher said of its
-    // session). A game of the library saves on the console, from whichever
-    // place its file is in and under whichever name; a whole card saves on
-    // itself. The same edition the other way is another save, chosen in
-    // Games and never by Home.
-    readonly property var lastHere: {
-        if (!remembered || !last.edition || (last.where !== "console" && last.where !== "card"))
-            return null
-        const fromLibrary = last.where === "console"
-        return library.all.find(g => g.edition === last.edition && !g.card === fromLibrary) || null
-    }
-    // The one played last among those at hand, by the launcher's count. A
-    // game here twice (two editions, or on the console and on a card) is
-    // two saves: which one is chosen in Games, never by Home.
-    readonly property var recent: {
-        for (const played of LaunchClient.played) {
-            const here = library.all.filter(g => g.id !== "" && g.id === played.id)
-            if (here.length === 1)
-                return here[0]
-        }
-        return null
-    }
-    // Put in by the player before the console's own.
-    readonly property var unplayed: library.all.find(g => g.places.indexOf("console") < 0) || library.all[0] || null
-    readonly property var game: lastHere || recent || unplayed
-
     // What the console has is known once its services have answered, or did
     // not in a while; and not while the only games there may be are read.
     property bool waited: false
     Timer { interval: 1200; running: true; onTriggered: root.waited = true }
-    readonly property bool known: waited || (CardClient.readerAvailable && LaunchClient.available)
-    readonly property bool reading: CardClient.library.some(row => row.state === "reading")
-    readonly property string mode: lastHere ? "resume" : !known || (!game && reading) ? "wait"
-                                 : recent ? "resume" : game ? "new" : "empty"
+    HomeGame {
+        id: chosenGame
+        games: root.library.all
+        known: root.waited || (CardClient.readerAvailable && LaunchClient.available)
+        reading: CardClient.library.some(row => row.state === "reading")
+    }
+    readonly property string mode: chosenGame.mode
+    readonly property var game: chosenGame.game
 
-    readonly property var record: game ? LaunchClient.played.find(played => played.id === game.id) || null : null
     readonly property string when: {
-        if (mode === "new")
-            return I18n.t("Not played yet", "Aún sin estrenar")
-        if (mode !== "resume" || !record)
+        const record = chosenGame.record
+        if (!titled || (!record && mode === "resume"))
             return ""
+        if (!record)
+            return I18n.t("Not played yet", "Aún sin estrenar")
         const day = I18n.dayAndTime(record.last, host.now), total = I18n.duration(record.seconds)
         return [day !== "" ? I18n.t("Last played " + day, "Última vez, " + day) : "",
                 total !== "" ? I18n.t(total + " in all", total + " en total") : ""].filter(part => part !== "").join(" · ")
     }
-    // Where the last game is, when it is not here and that is certain: on
-    // the microSD it was played from, with none in.
-    readonly property string missing: !remembered || lastHere || mode === "wait" ? ""
-        : last.edition && (last.where === "card" || last.where === "console" && last.storage === "removable"
-                           && CardClient.libraryAvailable && !CardClient.libraryMedium) ? "microsd"
-        : recent && recent.title === last.title ? "" : "unknown"
-    readonly property string note: missing === "microsd"
-        ? I18n.t(last.title + ", your last game, is on a microSD that is not inserted.",
-                 last.title + ", tu último juego, está en una microSD que no está puesta.")
-        : missing === "unknown" ? I18n.t(last.title + ", your last game, is not available.",
-                                         last.title + ", tu último juego, no está disponible.") : ""
+    // Another copy of the last game is not called the last game.
+    readonly property string note: {
+        const title = chosenGame.last.title || "", copy = chosenGame.namesake
+        if (chosenGame.missing === "microsd")
+            return copy ? I18n.t("The copy you played last is on a microSD that is not inserted.",
+                                 "La copia que jugaste la última vez está en una microSD que no está puesta.")
+                        : I18n.t(title + ", your last game, is on a microSD that is not inserted.",
+                                 title + ", tu último juego, está en una microSD que no está puesta.")
+        if (chosenGame.missing === "unknown")
+            return copy ? I18n.t("The copy you played last is not available.",
+                                 "La copia que jugaste la última vez no está disponible.")
+                        : I18n.t(title + ", your last game, is not available.",
+                                 title + ", tu último juego, no está disponible.")
+        return ""
+    }
 
     readonly property var actions: mode === "resume"
-        ? [{ key: "play", label: record && record.saved ? I18n.t("Continue", "Continuar") : I18n.t("Play", "Jugar") }]
+        ? [{ key: "play", label: chosenGame.saved ? I18n.t("Continue", "Continuar") : I18n.t("Play", "Jugar") }]
         : mode === "new" ? [{ key: "play", label: I18n.t("Play", "Jugar") }].concat(library.all.length < 2 ? []
             : [{ key: "games", label: I18n.t("See your " + library.all.length + " games", "Ver tus " + library.all.length + " juegos") }])
+        : mode === "choose" ? [{ key: "games", label: I18n.t("Choose in Games", "Elegir en Juegos") }]
         : mode === "empty" ? [{ key: "universe", label: I18n.t("Enter Universe", "Entrar en Universo") }] : []
     onActionsChanged: index = Math.max(0, Math.min(index, actions.length - 1))
     readonly property int focused: active ? index : chosen ? 0 : -1
@@ -120,7 +96,7 @@ Item {
     }
     function back() { return false }
 
-    readonly property bool titled: mode === "resume" || mode === "new"
+    readonly property bool titled: mode === "resume" || mode === "new" || mode === "choose"
 
     // The game's own world, when it has one and the player wants it whole,
     // is behind Home (Stage.qml, GameWorld), and takes the cover's place.
@@ -130,7 +106,7 @@ Item {
     // come from what draws it: some of it is there; it has nothing to draw.
     property bool worldShown: false
     property bool worldBare: false
-    readonly property var shape: titled && game && ShellSettings.shapeMode === "full" ? game.shape : null
+    readonly property var shape: titled && mode !== "choose" && game && ShellSettings.shapeMode === "full" ? game.shape : null
     readonly property string shapeState: shape ? shape.state || "" : ""
     readonly property bool shapeCopied: (shapeState === "ready" || shapeState === "partial") && !!shape.path
     readonly property var identity: !shapeCopied ? ({}) : game.card ? CardClient.card
@@ -196,7 +172,7 @@ Item {
             Label {
                 id: place
                 objectName: "stageHomePlace"
-                text: root.titled && root.game ? root.game.places.map(p => root.library.placeLabel(p)).join(" · ") : ""
+                text: root.titled && root.game ? chosenGame.places.map(p => root.library.placeLabel(p)).join(" · ") : ""
                 size: 28
                 color: Tokens.origin
             }

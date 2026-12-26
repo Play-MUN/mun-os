@@ -63,7 +63,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `qml/KeyboardLayer.qml` | Text the console asks for (a Wi-Fi passphrase): a field and a keyboard on screen over everything; a controller moves over the keys, a keyboard types straight in (*The network*) |
 | `qml/OrbitalMenu.qml`, `OrbitalNode`, `OrbitalIcon`, `OrbitalFocus`, `src/orbitalcard.*` | The orbital design's menus: the entries as nodes on the orbit's ring with their pills, their icons (each part painted once and moved by a transform), and the entry in focus large at the orbit's centre, the card object among them |
 | `qml/ArcMenu.qml`, `ArcNode`, `DetailPanel`, `OptionRow`, `StatusBar`, `MoonPhase`, `ModalLayer`, `BootLayer`, `UiText`, `MarkText`, `Shadow`, `Material`, `Logo.js` | Components: the arcs and their entries, the panel and its options, the status line, dialogs, the start-up and power-off screen, text and shadows; the MUN logo |
-| `tests/behaviour.py`, `tests/scenes/` | Behaviour regressions run on the compiled binary: offscreen with the software renderer, Home also through OpenGL on Xvfb (*A game's identity*), and the two drawing paths side by side (*On a graphics API*) |
+| `tests/behaviour.py`, `tests/home_games.py` (which copy Home stands on), `tests/scenes/` | Behaviour regressions run on the compiled binary: offscreen with the software renderer, Home also through OpenGL on Xvfb (*A game's identity*), and the two drawing paths side by side (*On a graphics API*) |
 | `tests/displaydevice_test.cpp`, `tests/startupclock_test.cpp`, `tests/playbackhealth_test.cpp`, `tests/pngchunks_test.cpp`, `tests/decodingmarker_test.cpp`, `tests/Makefile` | The display rules on fake sysfs trees and mode lists, the start-up's clock against sounds that stall, crawl, race, go back or recover, the device's health against devices that do, the chunk scan against PNGs that carry too much besides their pixels, and the decoding marker across starts; compiled and run on the host by `make check` |
 | `tests/qml_test.js`, `tests/sources_test.py` | The logic the interface keeps in its QML files (the start-up's wait for the sound, the hand-overs of the screen, turning off, the options that need the launcher, the session's result in English), its own functions run under node against stand-ins, where node is installed; and what the sources and the units promise each other (the unit's memory ceiling, the board's sound file, the quiet retries of the sound device); both run by `make check` |
 | `qml/stage/`, `src/stageimages.*`, `src/arcline.*`, `icons/`, `images/stage/`, `tools/icon_atlas.py` | The stage, the interface the shell starts (*The stage*): its design values, text, icons, top bar, navigation arc and hints, Home, Games, Universe, Settings and the dialogs; the pictures it is given; the icons' SVG sources, the atlas made from them and the tool that makes it |
@@ -477,22 +477,33 @@ Settings (`Panels`): the stage draws it and runs it, with
 its own dialogs (`StageDialog`). Storage and Privacy are listed and say
 "Not available yet". The on-screen keyboard is still Home's.
 
-Home (`HomeScreen`) shows one game and its first action, which A on the arc
-does with Home chosen: the last game that got to start, when it is at hand;
-if not, the one played last among those at hand, by the launcher's count
-([docs/runtime.md](../../docs/runtime.md), "Time played"); if none of them
-was ever played, a new one, one on a microSD before the console's own. A
-game at hand twice (two editions, or in the library and on a card) is two
-saves, and Home never chooses between them: only the last game itself is
-shown then. Under the title are where the game is, when it was played last
-and for how long in all. The action is Continue when a save of the game was
-ever kept, and Play when none was; either starts the game, through its
-world. A new game has a second one, all the games at hand: up from the arc
-goes to the two, left and right between them. When the last game is not at
-hand a line at the foot says so and, when that is certain, that it is on a
-microSD that is not inserted. With no game at all Home says that the
-console is ready to play and what to do about it, with Universe's covers
-and the way into it. Until the console's services have answered and the
+Home shows one game and its first action, which A on the arc does with Home
+chosen. `HomeGame` decides which game and what is known of it; `HomeScreen`
+draws it. It is the last game that got to start, when it is at hand; if not,
+the one played last among those at hand, by the launcher's count
+([docs/runtime.md](../../docs/runtime.md#time-played)); if none of them was
+ever played, a new one, one on a microSD before the console's own. A game at
+hand twice (two editions, or in the library and on a card) is two saves, and
+Home never chooses between them: only the last game itself is shown then. When
+every game at hand is one of those, the action is Choose in Games, which opens
+none of them.
+
+Under the title are where the game is, when it was played last and for how
+long in all, whichever copy it was. The action is Continue only when the
+launcher knows of a save of the copy shown: of its edition, kept where that
+copy saves, which is the console for a game of the library and, for a whole
+card, that card, by its serial. Otherwise it is Play: for another edition,
+for the same one on another card, and on a console updated from one that did
+not tell its saves apart, until the next is kept. The two start the game the
+same way, through its world, and a save that is there is handed to it either
+way. A new game has a second action, all the games at hand: up from the arc
+goes to the two, left and right between them.
+
+When the last game is not at hand a line at the foot says so and, when that is
+certain, that it is on a microSD that is not inserted. With another copy of it
+shown, the line speaks of the copy played last. With no game at all Home says
+that the console is ready to play and what to do about it, with Universe's
+covers and the way into it. Until the console's services have answered and the
 packages of a medium have been read (or 1.2 s, for a service that does not
 answer), Home says nothing.
 

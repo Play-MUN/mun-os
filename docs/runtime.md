@@ -603,7 +603,20 @@ so an update of a game goes on with its time.
 | `seconds` | the time the game has run, from its start to its end: neither its preparation nor the way back to the menus |
 | `sessions` | the times it was started |
 | `last` | when it was last seen running, in calendar time; a console without a battery-backed clock may have it wrong |
-| `saved` | 1 once a session's result has said that a save of the game was kept; 0 until then |
+| `saves` | the saves of the game that a session's result has said were kept, the last one last, at most eight |
+
+The time is the game's, whichever copy of it was played. A save is not: it
+belongs to an edition and to where that copy saves
+([library.md](library.md#saves)), and is named by both, as
+`{"edition", "where": "console"}` for a game of the library, whatever holds its
+file and under whatever name, or `{"edition", "where": "card", "serial"}` for a
+whole card. A result that does not say them all names no save. Nor does a file
+written before they were told apart, which had one `saved` for the game: it
+keeps its time, and its saves are named as they are next kept. No save is
+moved, read or changed for this. The official editions of a title share one
+save, which this does not say: an update of one is told apart like any other
+edition until a save of it is kept. No image ships a catalogue yet, so there
+are none.
 
 It is written when a game ends and every five minutes while one runs, so a
 loss of power takes at most the last five. It holds the 1,000 games played
@@ -613,7 +626,7 @@ The file stays on the console: nothing sends it anywhere and no game is given
 it. *Reset console* deletes it. The interface shows it on Home and as the
 player leaves a game: the snapshot it is sent when it connects has `played`,
 the 200 games played last as `{"id", "seconds", "sessions", "last",
-"saved"}`, the last one first, and a session's result has its own `played`,
+"saves"}`, the last one first, and a session's result has its own `played`,
 the whole seconds its game ran, or none when it never did.
 
 ## Bounds and their reasons

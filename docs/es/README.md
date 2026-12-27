@@ -12,8 +12,8 @@ Las páginas que todavía no tienen traducción enlazan a su original, en inglé
   imagen, arranca la consola, juega, guarda y continúa.
 - [Compatibilidad](compatibility.md): dónde funcionan jugar, hacer tarjetas
   y construir imágenes, y cómo se comprobó.
-- [Correcciones posteriores a la v0.1.0-dev.6](../after-dev6.md) (en
-  inglés): lo que este código corrige y la descarga publicada no tiene.
+- [Qué ha cambiado en la v0.1.0-dev.6.1](../after-dev6.md) (en inglés): lo
+  nuevo desde la v0.1.0-dev.6 y lo que corrige.
 
 ## Guías
 

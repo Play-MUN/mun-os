@@ -16,7 +16,7 @@ number, are the contract: [MUN Shape](../shape.md).
 
 ## Before you start
 
-- The tools and an image that shows MUN Shape: v0.1.0-dev.6, as in
+- The tools and an image that shows MUN Shape: v0.1.0-dev.6 or later, as in
   [getting started](../getting-started.md) (sections 1 to 3), or one built
   from this checkout as in
   [build the image yourself](../getting-started.md#build-the-image-yourself)
@@ -210,7 +210,7 @@ see [MUN Shape in action](see-shape-in-action.md).
 
 ## What you dress, and what stays MUN's
 
-In the default interface of v0.1.0-dev.6, the game's world appears
+In the default interface since v0.1.0-dev.6, the game's world appears
 over the sky when you open the game. The horizon, ground and arc stay
 in place. Your menu sounds play in that world. Dialogs use MUN's sounds.
 MUN controls the text, language, layout, settings and system dialogs.

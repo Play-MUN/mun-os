@@ -21,7 +21,7 @@ cambia en *Settings* › *Language and time* › *Language*
 
 ## Antes de empezar
 
-- Las herramientas y una imagen que muestre MUN Shape: la v0.1.0-dev.6, como
+- Las herramientas y una imagen que muestre MUN Shape: la v0.1.0-dev.6 o una posterior, como
   en [primeros pasos](../getting-started.md) (secciones 1 a 3), o una
   construida desde tu copia del repositorio como en
   [construir la imagen tú mismo](../getting-started.md#construir-la-imagen-tú-mismo)
@@ -222,7 +222,7 @@ También puedes arrancar con la tarjeta en la ranura mediante
 
 ## Lo que vistes y lo que sigue siendo de MUN
 
-En la interfaz predeterminada de la v0.1.0-dev.6, el mundo del juego
+En la interfaz predeterminada desde la v0.1.0-dev.6, el mundo del juego
 aparece sobre el cielo al abrir el juego. El horizonte, el suelo y el arco
 siguen en su lugar. Tus sonidos de menú se oyen en ese mundo. Los diálogos
 usan los sonidos de MUN. MUN controla los textos, el idioma, la disposición

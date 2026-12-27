@@ -1,12 +1,36 @@
-# Corrections after v0.1.0-dev.6
+# What changed in v0.1.0-dev.6.1
 
-The download of [v0.1.0-dev.6](https://github.com/Play-MUN/mun-os/releases/tag/v0.1.0-dev.6)
-and its tag are as they were published. The corrections below came later:
-they are in this repository's source, **not in that download**, and no
-published image has them yet. An image built from this source does
+What is new since
+[v0.1.0-dev.6](https://github.com/Play-MUN/mun-os/releases/tag/v0.1.0-dev.6),
+and what it corrects. The download of v0.1.0-dev.6 and its tag stay as they
+were published. While v0.1.0-dev.6.1 is not on the
+[releases page](https://github.com/Play-MUN/mun-os/releases), only an image
+built from this source has these changes
 ([building an image](../os/README.md)).
 
-| In v0.1.0-dev.6 | Corrected since |
+## New
+
+- **Home is about the player's game.** It shows the last one played, where it
+  is, when it was played last and for how long in all, with *Continue* when
+  there is a save of that copy and *Play* when there is none. Behind it, the
+  game's own world, moving if it moves, or its cover
+  ([MUN Shell](../services/mun-shell/README.md#the-stage)). While Home asks
+  for a controller, that world holds still.
+- **Universe** shows what it will have, a store, a catalog, a place to create
+  and a community. None of it opens yet, and it says so.
+- **Restart** is one step past *Power off* on the arc.
+- **Vulkan 1.3, in beta.** A game of the new profile
+  `linux-arm64-wayland-v0` draws with Vulkan in a window: on MUN Dev, with the
+  board's GPU; in the virtual console, on the processor, which is enough to
+  try it and not to judge its speed ([runtime](runtime.md#runtime-profiles)).
+- **A game keeps its cache.** What an engine of that profile compiles in its
+  first session is there in the next ones ([cache](runtime.md#cache)).
+- **Larger games.** A game's executable may have up to 192 MiB; it was 64
+  ([bounds](runtime.md#bounds-and-their-reasons)).
+
+## Corrected
+
+| In v0.1.0-dev.6 | In v0.1.0-dev.6.1 |
 | --- | --- |
 | On a Mac, the virtual console's intro often plays without its sound | It keeps its sound ([MUN Shell](../services/mun-shell/README.md)) |
 | A game that hangs in a virtual console cannot be left from the keyboard | Home, held for two seconds, leaves it ([the system button](runtime.md#on-a-virtual-console)) |
@@ -24,9 +48,9 @@ published image has them yet. An image built from this source does
 | *Reset settings?* opens on Reset | It opens on Cancel |
 | `./mun get` ends with a command that opens the earlier preview | The command opens the one it installed |
 | Some messages name the launcher, or say what no longer happens | They say what happens, in the player's words |
+| On MUN Dev, a game that is running does not find a controller that goes away and comes back | It finds it, and is driven with it again ([runtime](runtime.md#what-the-game-gets)) |
+| On MUN Dev, a world made of many planes, such as Reef's, is drawn whole, plane over plane, the empty parts included | Only what shows of each plane is drawn ([MUN Shell](../services/mun-shell/README.md)) |
 
-Features still in development are not listed here.
-
-They were checked by the automated tests and most of them, though not the
-last ones, in a virtual console on an Apple silicon Mac. They have not been
-tried on Windows or in a final image.
+They were checked by the automated tests and most of them in a virtual
+console on an Apple silicon Mac. On Windows and Linux they are pending until
+the Hosts workflow has run on the release ([compatibility](compatibility.md)).

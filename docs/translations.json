@@ -13,8 +13,8 @@
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "114bfcdcc6026386db11f545026261960c6d4cd46337159fc377e7cb9b1df9e4"
+      "reviewed": "2026-12-27",
+      "source_sha256": "6a2c6295681705a5c1d58199070432d144d58d8117e85468ed60d4c1876dc497"
     },
     {
       "translation": "SECURITY.es.md",
@@ -27,22 +27,22 @@
       "translation": "docs/es/README.md",
       "source": "docs/README.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "8adde89b38b1c8730a091a06bdac7f39000cf33a792489372e8bcd4da831dbbb"
+      "reviewed": "2026-12-27",
+      "source_sha256": "b309099a7dad28a4ae4b633dae414a82f66600eaa645bb6c77d7029378b8c77b"
     },
     {
       "translation": "docs/es/compatibility.md",
       "source": "docs/compatibility.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "f8010f6f125db59bd13a69ba547ffd358d87b42c8f5efe2eccbd2bae1cbda14e"
+      "reviewed": "2026-12-27",
+      "source_sha256": "05ae7005ea228cc5336eb0b0956cae1816f345bf5b76465341a37cf7f06307a4"
     },
     {
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-12-26",
-      "source_sha256": "db3f7094215165e87dfc22c3806365657e5abdcdf92fb7f0f75fdb343a328380"
+      "reviewed": "2026-12-27",
+      "source_sha256": "48dbca3c4de276253f57aaa0c695fc170b7c883a7c9f79763a616d6451f61602"
     },
     {
       "translation": "docs/es/glossary.md",
@@ -69,15 +69,15 @@
       "translation": "docs/es/guides/see-shape-in-action.md",
       "source": "docs/guides/see-shape-in-action.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "a5a1e29a78ddfc7f7976082d009c5d071f3ceef0ee3ef5f2272ddd5845ab2489"
+      "reviewed": "2026-12-27",
+      "source_sha256": "95cba828ba212178bcab8436329ca7e54fb29a22c20998e9fd2fbe5f59fec910"
     },
     {
       "translation": "docs/es/guides/shape-your-game.md",
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "abd123afa08e2b5b1069a0345a1fc346f7c96b267df7af5807f8de444025c8e6"
+      "reviewed": "2026-12-27",
+      "source_sha256": "b03136c4019394a5613019b2f07c016678598a23b5be7e03d0b5b7887c62cd68"
     },
     {
       "translation": "examples/README.es.md",

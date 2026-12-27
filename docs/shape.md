@@ -1,7 +1,7 @@
 # MUN Shape
 
 MUN Shape (Shape for short) gives a game its own visual identity and
-menu sounds. In v0.1.0-dev.6, open the game in **Games** to see its
+menu sounds. In v0.1.0-dev.6 and later, open the game in **Games** to see its
 world. MUN™ draws the package from data, without running game code.
 
 **Status.** This document describes MUN Shape v1 (`mun-shape/1`) and

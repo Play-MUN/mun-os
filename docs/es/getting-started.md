@@ -44,7 +44,7 @@ más ([abajo](#construir-la-imagen-tú-mismo)).
 Las herramientas son este repositorio. O lo clonas:
 
 ```sh
-git clone --branch v0.1.0-dev.6 https://github.com/Play-MUN/mun-os.git
+git clone --branch v0.1.0-dev.6.1 https://github.com/Play-MUN/mun-os.git
 cd mun-os
 ```
 
@@ -61,13 +61,17 @@ Collect vestido con el ejemplo `sea` de MUN Shape; MUN Collect vestido con
 Reef, el ejemplo del movimiento de MUN Shape; y la MUN Test Card), los
 textos de las licencias y `release.json`, que lista esos archivos con su
 tamaño y su SHA-256. No trae más juegos que estos ejemplos. Estas páginas
-son de la v0.1.0-dev.6; una versión preliminar anterior tiene las páginas de
-su propia etiqueta. Si ya tienes una, lee antes
+son de la v0.1.0-dev.6.1; una versión preliminar anterior tiene las páginas de
+su propia etiqueta. Mientras la v0.1.0-dev.6.1 no esté en la
+[página de versiones](https://github.com/Play-MUN/mun-os/releases), usa la
+v0.1.0-dev.6 con
+[sus propias páginas](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/es/getting-started.md).
+Si ya tienes una versión preliminar, lee antes
 [Si vienes de una versión anterior](#si-vienes-de-una-versión-anterior).
 Pásale a `./mun get` la dirección de su `release.json`:
 
 ```sh
-./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6/release.json
+./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6.1/release.json
 ```
 
 Descarga cada archivo, lo comprueba contra `release.json` e instala la imagen
@@ -88,21 +92,24 @@ una versión de la página de versiones.
 ### Si vienes de una versión anterior
 
 Tus tarjetas y las partidas que guardan sirven tal cual: una partida guardada
-con la v0.1.0-dev.5 continúa en la v0.1.0-dev.6. En la carpeta que ya tienes:
+con la v0.1.0-dev.5 o la v0.1.0-dev.6 continúa en la v0.1.0-dev.6.1. En la
+carpeta que ya tienes:
 
 1. Pon las herramientas en la versión nueva:
 
    ```sh
    git fetch --tags
-   git checkout v0.1.0-dev.6
+   git checkout v0.1.0-dev.6.1
    ```
 
    Si en su lugar desempaquetaste un archivo, desempaqueta el nuevo y copia tu
    carpeta `.local/gamecards` dentro de su `.local`.
 
-2. Instalar una versión nunca sustituye una tarjeta, así que conservarías el
-   Reef anterior. Para tener el de esta versión, cambia el nombre del tuyo
-   **antes** de instalar. Esto no cambia nada si ya hay un `reef-dev5.img`:
+2. Si vienes de la v0.1.0-dev.6, pasa al paso 3: su Reef es el de esta
+   versión. Si vienes de la v0.1.0-dev.5, instalar nunca sustituye una
+   tarjeta, así que conservarías el Reef anterior. Para tener el de esta
+   versión, cambia el nombre del tuyo **antes** de instalar. Esto no cambia
+   nada si ya hay un `reef-dev5.img`:
 
    ```sh
    test -e .local/gamecards/reef-dev5.img || mv -n .local/gamecards/collect-reef.img .local/gamecards/reef-dev5.img
@@ -121,12 +128,12 @@ con la v0.1.0-dev.5 continúa en la v0.1.0-dev.6. En la carpeta que ya tienes:
    `./mun get … --name NAME`):
 
    ```sh
-   ./mun play --build NAME --guest dev6
+   ./mun play --build NAME --guest dev61
    ```
 
-Ese es el `./mun play` de la sección 4: sigue desde ahí. Usa `--guest dev6`
-también en las órdenes de más abajo, y `dev6` donde digan
-`play` (`./mun dev vm dev6 card-attach collect`, `.local/mun/guests/dev6/`).
+Ese es el `./mun play` de la sección 4: sigue desde ahí. Usa `--guest dev61`
+también en las órdenes de más abajo, y `dev61` donde digan
+`play` (`./mun dev vm dev61 card-attach collect`, `.local/mun/guests/dev61/`).
 La consola anterior se queda como estaba, con sus propios ajustes y lo que
 hubiera guardado en la propia consola.
 
@@ -138,16 +145,14 @@ hubiera guardado en la propia consola.
 
 La consola se abre en una ventana, con sonido por la salida del propio
 ordenador (comprobado en macOS por ahora: [compatibilidad](compatibility.md)).
-En un Mac la introducción de la v0.1.0-dev.6 suele reproducirse sin su
-sonido; los menús sí suenan ([corregido después](../after-dev6.md), en
-inglés). La ventana tiene el teclado mientras está delante:
+La ventana tiene el teclado mientras está delante:
 
 | Tecla | En la consola |
 | --- | --- |
 | Flechas | Moverse |
 | Intro (o A) | Elegir, entrar |
 | Esc (o B) | Volver |
-| Inicio (Home), mantenida dos segundos | Salir de un juego, también si no responde (consolas posteriores a v0.1.0-dev.6) |
+| Inicio (Home), mantenida dos segundos | Salir de un juego, también si no responde |
 
 En un portátil Mac, Inicio es **Fn** + flecha izquierda. Lo que el juego no
 hubiera guardado se pierde.
@@ -158,14 +163,19 @@ La primera vez, la consola pide su idioma y si quieres conexión a internet.
 
 ![El primer arranque: ¿Quieres conexión a internet? MUN no necesita conexión para jugar; Sí, y No con el foco](../images/internet.es.jpg)
 
-Después, Inicio, con un arco abajo: **Juegos** (la biblioteca y la tarjeta
-de la ranura), **Universo**, **Inicio**, **Configuración** y **Apagar**, que
+Después, Inicio, que muestra el último juego al que se jugó, o uno nuevo, con
+*Jugar* o *Continuar*; en una consola nueva y sin tarjeta dice que está lista
+para jugar. Abajo, un arco: **Juegos** (la biblioteca y la tarjeta
+de la ranura), **Universo** (lo que vendrá, en construcción), **Inicio**,
+**Configuración** y **Apagar**, que
 apaga la consola limpiamente y cierra la ventana; cerrar tú la ventana es
 desenchufarla. **Reiniciar** está un paso más allá de *Apagar* y aparece al
 acercarte. La línea de arriba dice la red (*Sin conexión*: la consola no
 necesita ninguna), la fase de la luna y la hora.
 
-![Inicio en la consola virtual: el cielo de noche sobre el horizonte, y el arco abajo con Juegos, Universo, Inicio, Configuración y Apagar](../images/home.es.jpg)
+![Inicio en la consola virtual: Reef, el último juego al que se jugó, con Jugar, su mar de coral en movimiento detrás, y el arco abajo con Juegos, Universo, Inicio, Configuración y Apagar](../images/home.es.jpg)
+
+![Universo, en construcción: cuatro portadas, una tienda, un catálogo, un lugar para crear y una comunidad, con la de la tienda enfocada](../images/universe.es.jpg)
 
 *Configuración* tiene *Pantalla* (la resolución, que la ventana sigue),
 *Sonido*, *Mandos*, *Almacenamiento*, *Red*, *Apariencia*, *Privacidad*,
@@ -251,7 +261,7 @@ Instalar una versión nunca sustituye una tarjeta que ya tengas.
 ./mun play --card collect-reef
 ```
 
-![Una prepantalla vestida con Reef: un mar de coral con su portal detrás de la hora, el título y su fila](../images/opening.es.jpg)
+![Una prepantalla vestida con Reef: un mar de coral con su portal abierto bajo la hora, el título y Jugar](../images/opening.es.jpg)
 
 *Configuración* › *Apariencia* › *MUN Shape* (Completo, Solo colores,
 Desactivado) y *Reducir movimiento* cambian cuánto ves.

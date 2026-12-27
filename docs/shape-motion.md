@@ -360,7 +360,7 @@ or a bundle of a build with the player (`./mun dev bundle`) carries MUN
 Collect dressed in the reef, the card `collect-reef`, beside `collect-sea`
 (the `sea` sample, v1): `./mun play --card collect-reef` plays it without
 the card tools. To preview it from source, run
-`./mun dev shape examples/shape/reef --window`. In v0.1.0-dev.6,
+`./mun dev shape examples/shape/reef --window`. In v0.1.0-dev.6 and later,
 finish the welcome screens if needed, open **Games** and select the
 game called **Shape preview** to see its motion
 ([see MUN Shape in action](guides/see-shape-in-action.md)).

@@ -115,8 +115,8 @@ Each image records their exact versions in its `BUILD-INFO.json`. The list is
 a version record, not an ABI promise. In the QEMU development image, OpenGL
 is software rendered; it costs CPU, and a game must pace itself.
 
-**`linux-arm64-wayland-v0`.** Beta: it may change before it is final, and no
-published image or package has it yet. `mun-card create --variant
+**`linux-arm64-wayland-v0`.** Beta, from v0.1.0-dev.6.1 on: it may change
+before it is final. `mun-card create --variant
 game-wayland` makes a package for it. The game draws with Vulkan 1.3 in a window of the session's own
 [compositor](#compositor), a Wayland one. It gets the GPU's render nodes and
 never the display's card. Exactly one Vulkan device is there to be found: the
@@ -502,7 +502,7 @@ the game is over.
 On Home, a game the player closed counts as one that ended by itself: it is
 the last game. A cancelled launch is not, and the last game stays as it was.
 
-This is how it works [after v0.1.0-dev.6](after-dev6.md). In v0.1.0-dev.6 a
+This is how it works from v0.1.0-dev.6.1 on ([what changed](after-dev6.md)). In v0.1.0-dev.6 a
 hold closes the game (`closed_by_player`) from the moment its unit runs, its
 first picture shown or not; the record has no `stopped`; and only a game that
 ended by itself is the last one.
@@ -550,7 +550,7 @@ session's own files are in memory.
 
 | Stage | Written when |
 |---|---|
-| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card), what holds a game of the library (`storage`: `console`, or `removable` for any medium; after v0.1.0-dev.6) and its edition when it is known at the launch |
+| `accepted` | the launch request passed its checks; carries the game's id, title, version and profile, where its saves are kept (`where`: `console` for a game of the library, `card` for a whole card), what holds a game of the library (`storage`: `console`, or `removable` for any medium; from v0.1.0-dev.6.1 on) and its edition when it is known at the launch |
 | `staged` | the entry was copied and verified; the shell is still on screen |
 | `cache` | `linux-arm64-wayland-v0`: whether the game has its [cache](#cache) this time (`kept`) |
 | `shell_stopped` | the shell released the display |
@@ -560,7 +560,7 @@ session's own files are in memory.
 | `running` | the unit is active |
 | `first_image` | the game showed its first picture, where that can be told ([first picture](#first-picture)); carries the seconds since the launch was accepted (`seconds`) and since the game's unit started (`game_seconds`) and, where a compositor reports it, the instants on the console's monotonic clock: presented (`presented`, within `error` seconds), its report begun (`published`) and read by the launcher (`read`) |
 | `result` | the session's result is known; carries its reason and, for the game's own ending, its exit code or signal |
-| `stopped` | [after v0.1.0-dev.6](after-dev6.md): the launcher ended the game (the system button, storage removed, no picture) and its unit is gone; carries the game's exit code or signal, systemd's result for the unit (`unit`) and whether the game had to be killed (`forced`) |
+| `stopped` | from v0.1.0-dev.6.1 on: the launcher ended the game (the system button, storage removed, no picture) and its unit is gone; carries the game's exit code or signal, systemd's result for the unit (`unit`) and whether the game had to be killed (`forced`) |
 | `compositor_closed` | systemd says that the session's compositor has ended |
 | `display_stuck` | it has not ended after the last attempt; `compositor_closed` follows if it ever does |
 | `shell_restored` | the session was cleaned up and the shell started again |

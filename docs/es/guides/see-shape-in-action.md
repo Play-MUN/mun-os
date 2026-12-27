@@ -9,7 +9,7 @@ retirarla y apagar. Para hacer
 un paquete propio, sigue [vestir la consola con tu juego](shape-your-game.md);
 las reglas están en [MUN Shape](../../shape.md), en inglés.
 
-![Una prepantalla vestida con Reef: un mar de coral con su portal detrás de la hora, el título y su fila](../../images/opening.es.jpg)
+![Una prepantalla vestida con Reef: un mar de coral con su portal abierto bajo la hora, el título y Jugar](../../images/opening.es.jpg)
 
 Esta guía cita los menús de la consola en español; la consola pide su idioma
 la primera vez y se cambia después en *Configuración* › *Idioma y hora*
@@ -85,7 +85,7 @@ motion (draft 1)`); las versiones preliminares hasta la v0.1.0-dev.4 no
 reproducen ninguno y muestran un paquete con movimiento con su aspecto v1
 ([MUN Shape motion](../../shape-motion.md#trying-it), en inglés).
 
-Si ninguna lo registra, descarga la v0.1.0-dev.6
+Si ninguna lo registra, descarga la v0.1.0-dev.6 o una posterior
 ([primeros pasos](../getting-started.md#3-la-imagen)) o construye una con
 `./mun dev build`
 ([construir la imagen tú mismo](../getting-started.md#construir-la-imagen-tú-mismo)).

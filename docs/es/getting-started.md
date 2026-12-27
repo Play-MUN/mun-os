@@ -159,7 +159,8 @@ hubiera guardado se pierde.
 
 La primera vez, la consola pide su idioma y si quieres conexión a internet.
 *No* tiene el foco: MUN no necesita conexión para jugar, y
-*Configuración* › *Red* lo cambia después.
+*Configuración* › *Red* lo cambia después. Una última pantalla dice que toca
+jugar: Intro sigue adelante.
 
 ![El primer arranque: ¿Quieres conexión a internet? MUN no necesita conexión para jugar; Sí, y No con el foco](../images/internet.es.jpg)
 

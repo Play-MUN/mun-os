@@ -5548,6 +5548,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       probes["at once"])
         checks.expect(name, "then it says what to do, the whole screen only at the first start",
                       probes["asked"]["plate"] == asked_for and probes["asked"]["whole"] == first, probes["asked"])
+        checks.expect(name, "MUN's name is on the screen once: large at the first start, in the bar after it",
+                      probes["asked"]["marks"] == {"large": first, "bar": not first}, probes["asked"]["marks"])
         checks.expect(name, "a controller there, nothing is asked",
                       not probes["back"]["shown"] and probes["back"]["plate"] is None and probes["back"]["veil"] == 0,
                       probes["back"])
@@ -5556,20 +5558,22 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
 
     # The welcome (qml/stage/Welcome.qml): at a first start, with a controller
     # there, the language is chosen, then whether the console may go online
-    # (No in focus first; B goes back to the language), and the welcome is
-    # over, for good.
+    # (No in focus first; B goes back to the language). A last screen asks
+    # nothing, and A there ends the welcome, for good.
     name = "stage-welcome"
     asked = internet_fake(shell.work / name / "network")
     steps = [{"wait": 600, "controllers": {"known": True, "pads": 1, "keyboards": 0}}, {"wait": 300, "probe": "welcome"},
              {"wait": 50, "key": "right"}, {"wait": 100, "key": "a"}, {"wait": 500, "probe": "asked"},
              {"wait": 50, "key": "b"}, {"wait": 300, "probe": "back"}, {"wait": 50, "key": "a"},
-             {"wait": 300, "key": "left"}, {"wait": 100, "key": "a"}, {"wait": 1500, "probe": "done"},
+             {"wait": 300, "key": "left"}, {"wait": 100, "key": "a"}, {"wait": 500, "probe": "ready"},
+             {"wait": 50, "key": "b"}, {"wait": 300, "probe": "asked again"}, {"wait": 50, "key": "a"},
+             {"wait": 300, "key": "a"}, {"wait": 1500, "probe": "done"},
              {"wait": 300, "key": "right"}, {"wait": 500, "probe": "after"}]
     output = run_stage(shell, name, {"width": 1920, "height": 1080, "steps": steps, "out": str(shell.work / name)},
                        welcome_done=False, settings="", timeout=60, env=path_with(asked.parent))
     probes = {p["label"]: p for p in lines(output, "PROBE")}
     calls = [json.loads(line)["words"] for line in asked.read_text().splitlines()] if asked.exists() else []
-    ok = len(probes) == 5
+    ok = len(probes) == 7
     checks.expect(name, "the stage at its welcome answers every step", ok, output[-600:])
     if ok:
         checks.expect(name, "a first start shows the welcome, nothing chosen yet",
@@ -5580,7 +5584,13 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       and probes["asked"]["welcomeStep"] == "internet" and probes["asked"]["internetChoice"] == "no",
                       probes["asked"])
         checks.expect(name, "B goes back to the language", probes["back"]["welcomeStep"] == "language", probes["back"])
-        checks.expect(name, "Sí taken with A: the internet allowed through the helper, and the welcome is over",
+        checks.expect(name, "Sí taken with A: the last screen, the welcome not over yet",
+                      probes["ready"]["welcome"] and probes["ready"]["welcomeStep"] == "ready"
+                      and not probes["ready"]["welcomed"], probes["ready"])
+        checks.expect(name, "B goes back to the question, its answer kept",
+                      probes["asked again"]["welcomeStep"] == "internet" and probes["asked again"]["internetChoice"] == "yes",
+                      probes["asked again"])
+        checks.expect(name, "A on the last screen: the internet allowed through the helper, and the welcome is over",
                       ["internet", "on"] in calls and ["internet", "off"] not in calls
                       and not probes["done"]["welcome"] and probes["done"]["welcomed"] and probes["done"]["internet"],
                       (calls, probes["done"]))

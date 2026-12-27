@@ -151,7 +151,8 @@ is lost.
 
 The first time, the console asks for its language and whether to use an
 internet connection. *No* is in focus: MUN needs no connection to play, and
-*Settings* › *Network* changes it later.
+*Settings* › *Network* changes it later. A last screen says it is time to
+play: Enter goes on.
 
 ![The first start: Do you want an internet connection? MUN needs no connection to play; Yes, and No in focus](images/internet.en.jpg)
 

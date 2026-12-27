@@ -93,7 +93,10 @@ Stage {
             powered: stage.powered, intro: stage.find(stage.contentItem, "shortIntro") !== null,
             // `plate`: what it says after the first start, once it is asked.
             pairing: (p => ({ shown: p.shown, phase: p.phase, name: p.name, left: p.secondsLeft, address: p.address,
-                              whole: p.shown && p.bilingual, veil: stage.find(p, "stagePairingVeil").opacity,
+                              whole: p.shown && p.bilingual,
+                              marks: { large: stage.find(p, "stagePairingMark").visible,
+                                       bar: stage.find(stage.contentItem, "stageBarMark").visible },
+                              veil: stage.find(p, "stagePairingVeil").opacity,
                               plate: stage.find(p, "stagePairingPlate").up ? [stage.find(p, "stagePairingAsk").text,
                                                                              stage.find(p, "stagePairingHow").text] : null }))(
                 stage.find(stage.contentItem, "stagePairing")),

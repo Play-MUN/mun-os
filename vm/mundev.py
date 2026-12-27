@@ -1233,7 +1233,7 @@ def shell_plays_motion(timeout: float) -> str:
 SHELL_WELCOMED = "grep -qx 'welcomed=on' /var/lib/mun-shell/settings.ini"
 # What this boot's shell says as the welcome ends (qml/stage/Welcome.qml).
 WELCOME_ENDED = ("journalctl -u mun-shell -b --no-pager -o cat | "
-                 "grep -c 'mun-shell: welcome: internet .*; welcomed'")
+                 "grep -c 'mun-shell: welcome: over; welcomed'")
 # When this boot's start-up began (qml/BootLayer.qml) on the guest's
 # monotonic clock, then that clock now: "BEGAN NOW", or only "NOW" before.
 START_UP_BEGAN = ("journalctl -u mun-shell -b --no-pager -o short-monotonic | "
@@ -1256,11 +1256,11 @@ def enter_card_world(guest: str, serial: str, timeout: float) -> None:
     """Take guest `guest`'s shell to the world of the inserted card with
     serial `serial` as a player goes there: through the welcome, which a
     console shows until it is answered, each question with the choice it
-    shows selected (A); then to Games, the arc's first destination, and A
-    on its first tile, the card's (a smoke guest holds no other game). The
-    shell shows a game's MUN Shape identity and motion in its world only
-    (services/mun-shell/qml/stage/GameWorld.qml); whether it plays the
-    motion there is shell_plays_motion's to say. A LabError if the card is
+    shows selected and then its last screen (A); then to Games, the arc's
+    first destination, and A on its first tile, the card's (a smoke guest
+    holds no other game). The shell shows a game's MUN Shape identity and
+    motion in its world only (services/mun-shell/qml/stage/GameWorld.qml);
+    whether it plays the motion there is shell_plays_motion's to say. A LabError if the card is
     not listed, or the welcome not over, within `timeout` seconds."""
     deadline = time.monotonic() + timeout
     listed = vm.guest_command(GUEST_CARD_VALID.replace("SECONDS", str(timeout)).replace("SERIAL", serial),
@@ -1269,7 +1269,7 @@ def enter_card_world(guest: str, serial: str, timeout: float) -> None:
         raise vm.LabError(f"the card is not listed as a game: {listed.stdout.strip()[-300:]}")
     if vm.guest_command(SHELL_WELCOMED, timeout=60).returncode != 0:
         # Until the start-up hands the screen over, A does nothing or ends
-        # it; then each A answers one question. One at a time, the journal
+        # it; then each A answers one screen. One at a time, the journal
         # read after each, so that no A goes on to Home's action.
         while vm.guest_command(WELCOME_ENDED, timeout=60).stdout.strip() in ("", "0"):
             if time.monotonic() >= deadline:

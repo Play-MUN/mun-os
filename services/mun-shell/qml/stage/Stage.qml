@@ -615,6 +615,7 @@ Window {
             id: bar
             objectName: "stageBar"
             visible: !games.worldOpen || !gameWorld.present
+            mark: !pairing.shown || !pairing.bilingual
             anchors.left: parent.left
             anchors.right: parent.right
         }

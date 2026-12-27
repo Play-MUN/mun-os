@@ -17,7 +17,10 @@ import MUN.Shell
 // that then comes back has to answer with A and B as a new one does, and
 // if it does not it is disconnected again, not forgotten.
 //
-// At the first start it takes the screen, over the welcome. From then on it
+// At the first start it takes the screen, over the welcome, and it is the
+// first thing the console says: the player has landed (MUN is the moon, and
+// this landscape its ground), and a controller is the one small step to take.
+// The welcome ends with the giant leap (Welcome.qml). From then on it
 // is a plate at the top, as a notice is (Notices.qml), over what the player
 // left, dimmed: a controller the console knows is asked back, and a new one only
 // needs its cable or its pairing button.
@@ -354,6 +357,15 @@ Rectangle {
 
     // --- At the first start ------------------------------------------------
 
+    // MUN's name large, in place of the bar's (Stage.qml, TopBar.mark).
+    Icon {
+        objectName: "stagePairingMark"
+        visible: root.bilingual
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Tokens.px(118)
+        name: "mun-wordmark"
+        size: 62
+    }
     Column {
         visible: root.bilingual
         anchors.horizontalCenter: parent.horizontalCenter
@@ -364,9 +376,17 @@ Rectangle {
             width: parent.width
             texts: root.phase === "confirming" ? root.both("Press A and B together", "Pulsa A y B a la vez")
                  : root.phase === "pairing" ? root.both("Connecting…", "Conectando…")
-                 : root.both("Connect a controller", "Conecta un mando")
+                 : root.both("You've landed.", "Acabas de alunizar.")
         }
-        Item { width: 1; height: Tokens.px(root.asking ? 84 : 36) }
+        Item { width: 1; height: Tokens.px(root.asking ? 48 : 36) }
+        Lines {
+            objectName: "stagePairingStep"
+            width: parent.width
+            visible: root.asking
+            size: 40
+            texts: root.both("One small step: connect a controller.", "Un pequeño paso: conecta un mando.")
+        }
+        Item { width: 1; height: Tokens.px(64); visible: root.asking }
 
         // The two ways: by cable, and by Bluetooth where there is one.
         Row {

@@ -444,12 +444,15 @@ over it at the first start of a boot, as over Home.
 **The welcome** (`qml/stage/Welcome.qml`) comes after the start-up at the
 console's first start and after a console reset, which removes the
 settings file it is noted in (`interface/welcomed`; Settings' own reset
-keeps it), over the stage's own landscape, with nothing else on it: with
-nothing to drive the console a controller is connected first, by cable or
-by Bluetooth, in both languages, then the language is chosen (left and
+keeps it), over the stage's own landscape, with nothing else on it. It is
+told as a landing on the moon, MUN's name and that landscape's ground: with
+nothing to drive the console, MUN's name large and "You've landed.", and
+the one small step to take, a controller connected by cable or by
+Bluetooth, in both languages; then the language is chosen (left and
 right, A; the languages are the list in `qml/I18n.qml`), then
 whether the console may go online, Yes or No, No in focus first since MUN
-needs no connection to play (B goes back to the language). Nothing
+needs no connection to play; then the giant leap, a last screen that asks
+nothing, where A ends the welcome. B goes back one screen. Nothing
 connects, cable or Wi-Fi, until the answer is Yes (*The network*).
 
 The controller is in one of two places: on the arc, or in the screen above

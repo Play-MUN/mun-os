@@ -9,8 +9,9 @@ import MUN.Shell
 // chosen here, left and right, A to take it; then whether the console may
 // go online at all (services/mun-network: until it is allowed nothing
 // connects, cable or Wi-Fi), No chosen first because MUN needs no
-// connection to play. B goes back to the language. That answer ends the
-// welcome; Settings → Network changes it later.
+// connection to play; Settings → Network changes it later. The last screen
+// asks nothing: after the small step of the first one (Pairing.qml), the
+// giant leap, and A ends the welcome. B goes back one screen.
 //
 // Every key goes here while it is shown (Stage.key()).
 Item {
@@ -20,7 +21,7 @@ Item {
     property bool wanted: false
     property bool covered: false
     readonly property bool shown: wanted
-    // "language", then "internet".
+    // "language", "internet", then "ready".
     property string step: "language"
     property int choice: I18n.languageIndex
     // Yes is 0, No is 1.
@@ -53,6 +54,15 @@ Item {
                 root.step = "internet"
                 console.info("mun-shell: welcome: language " + ShellSettings.language)
             }
+        } else if (root.step === "ready") {
+            if (back) {
+                sound("back")
+                root.step = "internet"
+            } else if (accept) {
+                sound("enter")
+                ShellSettings.welcomed = true
+                console.info("mun-shell: welcome: over; welcomed")
+            }
         } else if (move !== 0) {
             const next = Math.max(0, Math.min(1, internetChoice + move))
             if (next !== internetChoice) {
@@ -66,8 +76,8 @@ Item {
             const yes = internetChoice === 0
             sound("enter")
             NetworkControl.setInternet(yes)
-            ShellSettings.welcomed = true
-            console.info("mun-shell: welcome: internet " + (yes ? "on" : "off") + "; welcomed")
+            root.step = "ready"
+            console.info("mun-shell: welcome: internet " + (yes ? "on" : "off"))
         }
         return true
     }
@@ -179,6 +189,26 @@ Item {
         }
     }
 
+    Column {
+        objectName: "stageWelcomeReady"
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Tokens.px(230)
+        width: Tokens.px(1600)
+        visible: root.shown && !root.covered && root.step === "ready"
+        spacing: Tokens.px(22)
+        LayerTitle {
+            width: parent.width
+            texts: [I18n.t("And now, the giant leap.", "Y ahora, el gran salto.")]
+        }
+        Label {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: I18n.t("Your games are yours again. Let's go!", "Tus juegos son otra vez tuyos. ¡Vamos allá!")
+            size: 38
+        }
+    }
+
     Hints {
         visible: root.shown && !root.covered
         anchors.right: parent.right
@@ -186,6 +216,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Tokens.px(40)
         hints: root.step === "language" ? [{ button: "A", text: "Select · Elegir" }]
-             : [{ button: "B", text: I18n.t("Back", "Atrás") }, { button: "A", text: I18n.t("Select", "Elegir") }]
+             : [{ button: "B", text: I18n.t("Back", "Atrás") },
+                { button: "A", text: root.step === "ready" ? I18n.t("Play", "Jugar") : I18n.t("Select", "Elegir") }]
     }
 }

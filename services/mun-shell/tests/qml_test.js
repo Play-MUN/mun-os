@@ -1087,11 +1087,11 @@ function sessionChecks() {
     check("noteSession: a game of the library is kept as the launcher says: the console, its edition", told === kept(a, "console"), told);
     told = note(ended({ where: "console", storage: "removable", edition: a }));
     check("noteSession: what held its package is kept as the launcher says", told === kept(a, "console", "removable"), told);
-    told = note(ended({ where: "card", serial: "NPT-1", edition: b }));
-    check("noteSession: a whole card is kept as the launcher says: which card, its edition", told === kept(b, "card", "", "NPT-1"), told);
+    told = note(ended({ where: "card", serial: "NPT-game", edition: b }));
+    check("noteSession: a whole card is kept as the launcher says: which card, its edition", told === kept(b, "card", "", "NPT-game"), told);
     told = note(ended({ where: "card", edition: b }));
     check("noteSession: a whole card the launcher does not name is kept without a serial", told === kept(b, "card"), told);
-    told = note(ended({ where: "console", serial: "NPT-1", edition: a }));
+    told = note(ended({ where: "console", serial: "NPT-game", edition: a }));
     check("noteSession: a game of the library is on no card", told === kept(a, "console"), told);
     told = note(ended({ edition: a }));
     check("noteSession: a result that does not say where keeps the title and no edition", told === kept("", ""), told);
@@ -1113,20 +1113,20 @@ function sessionChecks() {
         bind(scope, functionText(source, "returnToWorld", 4))();
         return scope.cardWorld;
     };
-    const cardA = { id: "studio.tower", version: "1.0.0", edition: a, serial: "NPT-1" };
+    const cardA = { id: "studio.tower", version: "1.0.0", edition: a, serial: "NPT-game" };
     check("returnToWorld: back from a whole card, that card held: its world",
-          back(ended({ where: "card", serial: "NPT-1", edition: a }), cardA) === true);
+          back(ended({ where: "card", serial: "NPT-game", edition: a }), cardA) === true);
     check("returnToWorld: back from a whole card, another card of the same edition held: not its world",
-          back(ended({ where: "card", serial: "NPT-2", edition: a }), cardA) === false);
+          back(ended({ where: "card", serial: "NPT-other", edition: a }), cardA) === false);
     check("returnToWorld: a result that does not say which card: no world is taken for it",
           back(ended({ where: "card", edition: a }), cardA) === false
           && back(ended({ where: "card", edition: a }), Object.assign({}, cardA, { serial: undefined })) === false);
     check("returnToWorld: back from the library, a whole card of the same edition held: not its world",
           back(ended({ where: "console", edition: a }), cardA) === false);
     check("returnToWorld: back from a whole card, another edition of its version held: not its world",
-          back(ended({ where: "card", serial: "NPT-1", edition: b }), cardA) === false);
+          back(ended({ where: "card", serial: "NPT-game", edition: b }), cardA) === false);
     check("returnToWorld: a result that does not say its edition: no world is taken for it",
-          back(ended({ where: "card", serial: "NPT-1" }), cardA) === false);
+          back(ended({ where: "card", serial: "NPT-game" }), cardA) === false);
     check("returnToWorld: a result that does not say where: no world", back(ended({ edition: a }), cardA) === false);
 }
 sessionChecks();

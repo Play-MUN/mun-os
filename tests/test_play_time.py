@@ -163,7 +163,7 @@ class TheFile(Kept):
         self.assertEqual((self.path.read_text(), len(self.said)), (before, 1))
 
     ON_CONSOLE = {"edition": "ed-a", "where": "console"}
-    ON_CARD = {"edition": "ed-a", "where": "card", "serial": "NPT-1"}
+    ON_CARD = {"edition": "ed-a", "where": "card", "serial": "NPT-game"}
 
     def played(self, *games):
         counter = self.counter()
@@ -195,7 +195,7 @@ class TheFile(Kept):
 
     def test_a_save_is_of_an_edition_and_of_where_that_copy_saves(self):
         counter = self.played(self.A)
-        others = [self.ON_CARD, dict(self.ON_CARD, serial="NPT-2"), dict(self.ON_CONSOLE, edition="ed-b")]
+        others = [self.ON_CARD, dict(self.ON_CARD, serial="NPT-other"), dict(self.ON_CONSOLE, edition="ed-b")]
         for save in [self.ON_CONSOLE, *others, self.ON_CONSOLE]:
             # What holds the file is not where it saves: moved, the save is the same one.
             counter.ended(dict(save, card_id="org.example.a", storage="removable", saves={"synced_at": 1}))

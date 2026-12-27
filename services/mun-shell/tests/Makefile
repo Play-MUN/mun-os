@@ -1,7 +1,7 @@
 # Host-side checks of the shell's display and gamepad rules, of Shape
-# motion's clock, of the start-up's clock, of the sound device's health, of
+# motion's clock and of what its sprites leave out, of the start-up's clock, of the sound device's health, of
 # the scan of a PNG's chunks and of the marker that guards decoding
-# (src/displaydevice.*, src/gamepadmap.*, src/motionclock.h,
+# (src/displaydevice.*, src/gamepadmap.*, src/motionclock.h, src/spritetrim.h,
 # src/startupclock.h, src/playbackhealth.h, src/pngchunks.h,
 # src/decodingmarker.h), of the name it gives the sound card (src/soundcards.h)
 # and of how it cuts a service's stream into lines (src/lineframes.h):
@@ -17,13 +17,14 @@
 # MUN_REQUIRE_QT is set (tests/ci/check.sh): then its absence fails.
 HOSTCXX ?= c++
 CXXFLAGS = -std=c++20 -O1 -Wall -Wextra -Wpedantic -I../src
-TESTS    = displaydevice_test gamepadmap_test motionclock_test startupclock_test playbackhealth_test \
+TESTS    = displaydevice_test gamepadmap_test motionclock_test spritetrim_test startupclock_test playbackhealth_test \
            pngchunks_test decodingmarker_test soundcards_test lineframes_test
 
 test: $(TESTS)
 	./displaydevice_test
 	./gamepadmap_test
 	./motionclock_test
+	./spritetrim_test
 	./startupclock_test
 	./playbackhealth_test
 	./pngchunks_test
@@ -47,6 +48,9 @@ gamepadmap_test: gamepadmap_test.cpp ../src/gamepadmap.cpp ../src/gamepadmap.h
 
 motionclock_test: motionclock_test.cpp ../src/motionclock.h
 	$(HOSTCXX) $(CXXFLAGS) -o $@ motionclock_test.cpp
+
+spritetrim_test: spritetrim_test.cpp ../src/spritetrim.h
+	$(HOSTCXX) $(CXXFLAGS) -o $@ spritetrim_test.cpp
 
 startupclock_test: startupclock_test.cpp ../src/startupclock.h
 	$(HOSTCXX) $(CXXFLAGS) -o $@ startupclock_test.cpp

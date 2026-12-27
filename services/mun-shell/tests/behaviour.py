@@ -3602,6 +3602,39 @@ def depth_cases(shell: Shell, checks: Checks, exports: Path, packages: Path, out
                   len(common) >= 2 and all(traces["graph"][k] == traces["cpu"][k] for k in common),
                   {k: (traces["graph"].get(k), traces["cpu"].get(k)) for k in common})
 
+    # What is empty of a picture is not drawn on the graphics path: a full
+    # backdrop, a foreground with a 160 x 90 patch in 640 x 360 and a
+    # character of 24 x 24 in its 32 x 32 frame, taken with a pixel more on
+    # each side (src/spritetrim.h). In canvases of 1920 x 1080 at three
+    # pixels each: 1 + 160 x 90 / (640 x 360) + 26 x 26 x 9 / (1920 x 1080).
+    # The software renderer draws it whole: the two pictures are the same.
+    folder = motion_package(packages, "motion-trim", False)
+    document = json.loads((folder / shape.MANIFEST).read_text(encoding="utf-8"))
+    document["scene"]["planes"] = [{"image": "backgrounds/stripes.png", "z": 0.9}, {"image": "backgrounds/patch.png", "z": 0.6}]
+    document["lights"] = {}
+    row = lambda y: bytes(4 * 240) + bytes((90, 160, 60, 255) * 160 if 135 <= y < 225 else 4 * 160) + bytes(4 * 240)
+    (folder / "backgrounds" / "patch.png").write_bytes(shapetools.encode_png(640, 360, [row(y) for y in range(360)], alpha=True))
+    (folder / shape.MANIFEST).write_text(json.dumps(document), encoding="utf-8")
+    trimmed_root = export(exports, insertion(0x90A), folder)["path"]
+    trimmed = json.loads((Path(trimmed_root) / shape.MANIFEST).read_text(encoding="utf-8"))["motion"]
+    with contextlib.nullcontext(False) if shell.platform == "eglfs" else Xvfb() as server:
+        checks.expect("motion-trim", "Xvfb gives the OpenGL path a display (it is required)", server is not None)
+        pictures = {}
+        for route, args in (("opengl", {"display": server.display} if server else {}), ("software", {"software": True})):
+            case = f"motion-trim-{route}"
+            output = shell.run(case, "motion.qml", {"out": str(out_dir), "steps": [
+                {"at": 0, "root": trimmed_root, "motion": trimmed, "still": True, "running": True},
+                {"at": 1500, "grab": case}, {"at": 1600, "probe": "end"}, {"at": 3500, "quit": True}]}, exports=exports, **args)
+            end = {m["label"]: m for m in lines(output, "MOTION")}.get("end", {})
+            grabbed = [g["path"] for g in lines(output, "GRAB") if g["path"]]
+            if grabbed:
+                pictures[route] = read_ppm(Path(grabbed[0]))
+            if route == "opengl":
+                want = 1 + 160 * 90 / (640 * 360) + 26 * 26 * 9 / (1920 * 1080)
+                checks.expect(case, "only what shows of each picture is drawn", abs(end.get("filled", 0) - want) < 1e-5, (end, want))
+        mean, large = difference(pictures["opengl"], pictures["software"]) if len(pictures) == 2 else (255, 1)
+        checks.expect("motion-trim", "and the picture is the one drawn whole", mean < 0.01 and large == 0, (mean, large))
+
     # The reef sample on the graphics path: its things drawn in a few runs,
     # the still frame as the composed way draws it.
     reef = SAMPLES / "reef"

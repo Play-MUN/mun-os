@@ -464,12 +464,15 @@ Window {
     Item {
         id: homeGround
         objectName: "stageHomeGround"
+    // Once the world is whole its three parts stay as they are and are kept
+    // as one picture: a moving world is drawn under one screen, not three.
         readonly property real held: Math.max(0.26, Math.min(0.7, home.reach / Math.max(1, width)))
         anchors.fill: parent
         visible: gameWorld.behind > 0
         Rectangle {
             anchors.fill: parent
             opacity: gameWorld.behind
+        layer.enabled: gameWorld.behind === 1
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: Tokens.withAlpha(Tokens.night, 0.88) }

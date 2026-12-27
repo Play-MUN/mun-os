@@ -43,7 +43,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `src/pngchunks.h`, `src/decodingmarker.h` | What guards the reading of a card's images, in standard C++, checked on the host: the scan of a PNG's chunk headers before any image reader opens the file, and the marker that names the insertion being decoded, with the insertion a start skips for it |
 | `src/soundcards.h` | The name of the system's first sound card, read from `/proc/asound/cards` for Settings › Sound › Output; in standard C++, checked on the host |
 | `src/shapeworld.*`, `src/shapefront.h` | The package's world, prepared and painted on its own thread, and the fronts of its transitions |
-| `src/motionscene.*`, `shaders/sprite.*` | The motion of a `mun-shape/1.1` package (draft, [docs/shape-motion.md](../../docs/shape-motion.md)): its images decoded off the GUI thread, one simulation drawn as one composed image or as scene graph nodes (on a graphics API, every run of things from one image as one node of quads), its reactions to the console's events |
+| `src/motionscene.*`, `src/spritetrim.h`, `shaders/sprite.*` | The motion of a `mun-shape/1.1` package (draft, [docs/shape-motion.md](../../docs/shape-motion.md)): its images decoded off the GUI thread, one simulation drawn as one composed image or as scene graph nodes (on a graphics API, every run of things from one image as one node of quads), its reactions to the console's events |
 | `src/framewatch.*` | The interface's frame and key timings while a world is drawn; the step down when navigation suffers |
 | `src/renderinfo.*` | How the window is drawn: the software renderer or a graphics API, whether that API is accelerated, the renderer and render loop, in the journal |
 | `src/memory.*` | Once the start-up is over, most of the memory the shell frees goes back to the system (glibc's thresholds fixed, then a trim) |
@@ -514,7 +514,10 @@ sounds, no cue). A medium that is the game has it from its own record; for a
 game of the library Home asks for it when its row says there is one
 ([docs/library.md](../../docs/library.md#the-game-shown)). It is there only
 while Home is, and with *MUN Shape* in full. Behind the bar's time and
-network it is darkened too, unless its package's own words are light.
+network it is darkened too, unless its package's own words are light. Once it
+is whole, what darkens it does not change, and is kept as one picture of its
+own (`Stage.qml`), so that a moving world is drawn under one layer the size of
+the screen instead of three.
 
 Any other game has its cover at the right and, blurred over the sky and
 dimmed, behind everything (`image://stage/room/...`, `src/stageimages.cpp`).
@@ -766,7 +769,11 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
     (`MUN_SHELL_MOTION_BACKEND`, laboratory only): `cpu` composes each frame
     into one image at the look's resolution on a worker thread; `graph`
     (the default) puts one scene graph node per thing (on a graphics API,
-    one node per run of things from one image). The journal says the way,
+    one node per run of things from one image). The graph draws of each
+    plane only the parts that are not empty, and a plane that hides what is
+    behind it without blending (`src/spritetrim.h`): what a frame costs the
+    graphics follows what is seen of it, not how many planes a look stacks.
+    The journal says the way,
     the look and the images decoded, and every 10 s the ticks, the frames
     composed, the ticks skipped and the composition times. With
     `MUN_SHELL_MOTION_TRACE` set (laboratory only) it also logs, each second

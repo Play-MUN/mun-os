@@ -102,6 +102,7 @@ qt_add_executable(mun-shell
     src/motionscene.cpp
     src/motionscene.h
     src/motionclock.h
+    src/spritetrim.h
     src/framewatch.cpp
     src/framewatch.h
     src/renderinfo.cpp

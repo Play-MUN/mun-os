@@ -455,6 +455,20 @@ needs no connection to play; then the giant leap, a last screen that asks
 nothing, where A ends the welcome. B goes back one screen. Nothing
 connects, cable or Wi-Fi, until the answer is Yes (*The network*).
 
+The answer is asked of the console once, by that last A, and the welcome is
+over when the console has kept it: an answer changed with B before then
+never leaves the screen, and one changed while the console is still busy
+with the one before goes after it, the last one holding. More than 0.4 s of
+waiting is said (*One moment…*); B still goes back, and any other key does
+nothing. If the console refuses, or has not answered in 15 s, the screen
+says so and offers to try again or to play without a connection, which
+withdraws whatever was allowed. A refused No ends the welcome only if the
+console, asked, says that it may not connect. When it cannot even say that,
+playing without a connection goes to Home with the welcome not over, and
+the shell's next start asks again: a console whose network helper is broken
+still plays. The power going while an answer is being kept has the same
+end: the welcome starts over.
+
 The controller is in one of two places: on the arc, or in the screen above
 it. On the arc, left and right move the controller's place only: the screen
 shown stays, a short beam of the accent under the line follows the place,

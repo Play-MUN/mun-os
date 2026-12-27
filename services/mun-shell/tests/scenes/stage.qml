@@ -103,6 +103,12 @@ Stage {
             welcome: stage.find(stage.contentItem, "stageWelcome").shown,
             welcomeStep: stage.find(stage.contentItem, "stageWelcome").step,
             internetChoice: stage.find(stage.contentItem, "stageWelcome").internetChoice === 0 ? "yes" : "no",
+            // The answer being kept, the wait said, and the choice when it
+            // could not be.
+            keeping: stage.find(stage.contentItem, "stageWelcome").keeping,
+            waiting: stage.find(stage.contentItem, "stageWelcomeWait").visible,
+            failed: stage.find(stage.contentItem, "stageWelcomeFailed").visible
+                ? ["again", "without"][stage.find(stage.contentItem, "stageWelcome").failedChoice] : "",
             welcomed: ShellSettings.welcomed, language: ShellSettings.language, internet: NetworkControl.internet,
             header: stage.find(stage.contentItem, "stageHeader").visible
                 ? stage.find(stage.contentItem, "stageHeader").title : "",
@@ -248,6 +254,8 @@ Stage {
                 for (const name in step.set)
                     stage[name] = step.set[name]
             // What the console's input would report (src/controllers.h).
+            if (step.patience)
+                stage.find(stage.contentItem, "stageWelcome").patience = step.patience
             if (step.controllers)
                 for (const name in step.controllers)
                     Controllers[name] = step.controllers[name]

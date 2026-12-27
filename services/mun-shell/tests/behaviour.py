@@ -447,24 +447,35 @@ else:
     return asked
 
 
-def internet_fake(directory: Path) -> Path:
+def internet_fake(directory: Path, slow: float = 0, refused: dict = None, undone: tuple = (), mute: bool = False,
+                  allowed_before: bool = False) -> Path:
     """A stand-in for sudo that answers as services/mun-network's helper does
     for the welcome (no Wi-Fi adapter; the internet not allowed until it is
-    asked for), refuses any other helper, and records each request to
-    services/mun-network in `directory`/asked.jsonl."""
+    asked for, or from before with `allowed_before`), refuses any other
+    helper, and records each request to services/mun-network in
+    `directory`/asked.jsonl. An answer is applied, then takes `slow` seconds
+    to come back; `refused` says how many of the first requests of a word
+    ("on", "off") fail with nothing applied, `undone` the words that are
+    applied and fail all the same, and `mute` that nothing works, not even
+    the state."""
     directory.mkdir(parents=True, exist_ok=True)
     asked = directory / "asked.jsonl"
     asked.unlink(missing_ok=True)
     allowed = directory / "allowed"
     allowed.unlink(missing_ok=True)
+    if allowed_before:
+        allowed.write_text("")
     (directory / "sudo").write_text(f"""#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 helper, words = sys.argv[2], sys.argv[3:]
 if helper != "/usr/local/libexec/mun-network":
     sys.exit(64)
 with open({str(asked)!r}, "a") as log:
     log.write(json.dumps({{"words": words}}) + "\\n")
 allowed = {str(allowed)!r}
+before = sum(json.loads(line)["words"] == words for line in open({str(asked)!r})) - 1
+if {mute!r} or words[0] == "internet" and before < {refused or {}!r}.get(words[1], 0):
+    sys.exit(1)
 if words == ["state"]:
     print(json.dumps({{"radio": False, "internet": os.path.exists(allowed), "on": False, "running": False,
                       "ssid": "", "name": "", "saved": []}}))
@@ -473,6 +484,10 @@ elif words in (["internet", "on"], ["internet", "off"]):
         open(allowed, "w").close()
     elif os.path.exists(allowed):
         os.unlink(allowed)
+    sys.stdout.flush()
+    time.sleep({slow!r})
+    if words[1] in {tuple(undone)!r}:
+        sys.exit(1)
     print(json.dumps({{"internet": words[1] == "on"}}))
 else:
     sys.exit(64)
@@ -5599,6 +5614,156 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       "welcomed=on" in kept and "language=es" in kept, kept)
         checks.expect(name, "the stage answers the controller after it",
                       probes["after"]["arc"]["current"] != probes["done"]["arc"]["current"], probes["after"]["arc"])
+    welcome_answer_cases(shell, checks)
+
+
+def welcome_answer_cases(shell: Shell, checks: Checks):
+    """What the welcome does with the answer about the internet: the last one
+    given is the one the console keeps, whatever the helper takes to answer
+    or refuses, and the welcome is over only once it is kept."""
+    def key(name, wait=120):
+        return {"wait": wait, "key": name}
+
+    def probe(label, wait=120):
+        return {"wait": wait, "probe": label}
+
+    pad = {"wait": 400, "controllers": {"known": True, "pads": 1, "keyboards": 0}}
+    to_question = [pad, key("a")]
+    yes, no = [key("left"), key("a")], [key("right"), key("a")]
+
+    def play(name, steps, asked, **options):
+        path = {"PATH": str(asked.parent) + os.pathsep + os.environ.get("PATH", "")}
+        output = run_stage(shell, name, {"width": 1920, "height": 1080, "steps": steps, "out": str(shell.work / name)},
+                           welcome_done=False, timeout=40, env=path, **dict({"settings": ""}, **options))
+        probes = {p["label"]: p for p in lines(output, "PROBE")}
+        wanted = [step["probe"] for step in steps if "probe" in step]
+        # A shell killed on purpose stops at the probe that asked for it.
+        whole = bool(probes) if options.get("kill_when") else list(probes) == wanted
+        checks.expect(name, "the welcome answers every step", whole, output[-600:])
+        return probes if whole else None
+
+    def kept(asked):
+        """The requests to change it, in order, and what the console holds."""
+        calls = [json.loads(line)["words"] for line in asked.read_text().splitlines()] if asked.exists() else []
+        return [words[1] for words in calls if words[0] == "internet"], (asked.parent / "allowed").exists()
+
+    # Changed with B before the welcome is left, either way, the helper slow:
+    # the first answer never reaches the console, and A pressed again and
+    # again while it waits asks nothing more.
+    for name, first, last, word in (("stage-welcome-last-no", yes, no, "off"), ("stage-welcome-last-yes", no, yes, "on")):
+        asked = internet_fake(shell.work / name / "network", slow=1.2)
+        probes = play(name, to_question + first + [probe("first"), key("b")] + last
+                      + [key("a"), key("a"), key("a"), probe("waiting", 500), key("a"), probe("over", 1500)], asked)
+        if not probes:
+            continue
+        checks.expect(name, "nothing is over while the console has not answered, and the wait is said",
+                      probes["waiting"]["keeping"] and probes["waiting"]["waiting"] and not probes["waiting"]["welcomed"],
+                      probes["waiting"])
+        checks.expect(name, f"the last answer is the only one asked for ({word}), once, and the welcome is over with it kept",
+                      kept(asked) == ([word], word == "on") and probes["over"]["welcomed"] and not probes["over"]["welcome"],
+                      (kept(asked), probes["over"]))
+        checks.expect(name, "the first answer only leads to the last screen", probes["first"]["welcomeStep"] == "ready"
+                      and not probes["first"]["keeping"], probes["first"])
+
+    # Changed while the first one is being kept: it goes after it.
+    name = "stage-welcome-changed-late"
+    asked = internet_fake(shell.work / name / "network", slow=1.2)
+    probes = play(name, to_question + yes + [key("a"), probe("yes on its way", 200), key("b")] + no
+                  + [key("a"), probe("no waits", 200), probe("over", 3000)], asked)
+    if probes:
+        checks.expect(name, "a No given while a Yes is being kept is asked for after it, and is what holds",
+                      probes["yes on its way"]["keeping"] and not probes["no waits"]["welcomed"]
+                      and kept(asked) == (["on", "off"], False) and probes["over"]["welcomed"],
+                      (kept(asked), probes["over"]))
+
+    # Refused: the welcome is not over, and there are two ways on.
+    name = "stage-welcome-refused-again"
+    asked = internet_fake(shell.work / name / "network", refused={"on": 1})
+    probes = play(name, to_question + yes + [key("a"), probe("refused", 900), key("a"), probe("over", 900)], asked)
+    if probes:
+        checks.expect(name, "a refused Yes is said, the welcome not over, trying again in focus",
+                      probes["refused"]["welcome"] and not probes["refused"]["welcomed"]
+                      and probes["refused"]["failed"] == "again", probes["refused"])
+        checks.expect(name, "trying again asks for the same, and ends the welcome",
+                      kept(asked) == (["on", "on"], True) and probes["over"]["welcomed"], (kept(asked), probes["over"]))
+    name = "stage-welcome-refused-without"
+    asked = internet_fake(shell.work / name / "network", undone=("on",))
+    probes = play(name, to_question + yes + [key("a"), probe("refused", 900), key("right"), key("a"), probe("over", 900)], asked)
+    if probes:
+        checks.expect(name, "playing without a connection withdraws what a failed Yes left allowed",
+                      probes["refused"]["failed"] == "again" and kept(asked) == (["on", "off"], False)
+                      and probes["over"]["welcomed"], (kept(asked), probes["over"]))
+    # A No the console cannot keep, an earlier Yes still in it.
+    name = "stage-welcome-refused-no"
+    asked = internet_fake(shell.work / name / "network", refused={"off": 2}, allowed_before=True)
+    probes = play(name, to_question + [key("a"), key("a"), probe("refused", 900), key("right"), key("a"),
+                                       probe("still", 900), key("b"), probe("back"), key("a"), key("a"),
+                                       probe("over", 900)], asked)
+    if probes:
+        checks.expect(name, "a refused No never ends the welcome while the console may connect",
+                      all(probes[at]["welcome"] and not probes[at]["welcomed"] and probes[at]["failed"]
+                          for at in ("refused", "still")), (probes["refused"], probes["still"]))
+        checks.expect(name, "B goes back to the question, and the No kept at last ends it",
+                      probes["back"]["welcomeStep"] == "internet" and probes["back"]["internetChoice"] == "no"
+                      and kept(asked) == (["off"] * 3, False) and probes["over"]["welcomed"], (kept(asked), probes["over"]))
+    name = "stage-welcome-no-holds"
+    asked = internet_fake(shell.work / name / "network", undone=("off",))
+    probes = play(name, to_question + [key("a"), key("a"), probe("over", 900)], asked)
+    if probes:
+        checks.expect(name, "a No that fails on a console not allowed to connect holds: the welcome is over",
+                      kept(asked) == (["off"], False) and probes["over"]["welcomed"], (kept(asked), probes["over"]))
+
+    # A helper that says nothing at all, and one that takes too long: the
+    # player is never held, and the welcome comes back at the next start.
+    name = "stage-welcome-mute"
+    asked = internet_fake(shell.work / name / "network", mute=True)
+    probes = play(name, to_question + [key("a"), key("a"), probe("refused", 900), key("right"), key("a"),
+                                       probe("home", 900)], asked)
+    if probes:
+        checks.expect(name, "with a helper that answers nothing the player can still play, the welcome not taken for over",
+                      probes["refused"]["failed"] == "again" and not probes["home"]["welcome"]
+                      and not probes["home"]["welcomed"], (probes["refused"], probes["home"]))
+        asked = internet_fake(shell.work / name / "network")
+        probes = play(name, to_question + [probe("asked"), key("a"), key("a"), probe("over", 900)], asked, settings=None)
+        if probes:
+            checks.expect(name, "the next start asks again, and ends it once the helper answers",
+                          probes["asked"]["welcomeStep"] == "internet" and kept(asked) == (["off"], False)
+                          and probes["over"]["welcomed"], (kept(asked), probes["over"]))
+    name = "stage-welcome-too-long"
+    asked = internet_fake(shell.work / name / "network", slow=3)
+    probes = play(name, to_question + [{"wait": 50, "patience": 700}] + yes
+                  + [key("a"), probe("refused", 1000), key("right"), key("a"), probe("home", 1000), probe("later", 5500)], asked)
+    if probes:
+        checks.expect(name, "an answer that does not come is given up in time",
+                      probes["refused"]["failed"] == "again" and not probes["home"]["welcome"]
+                      and not probes["home"]["welcomed"], (probes["refused"], probes["home"]))
+        checks.expect(name, "the Yes that arrives after all is withdrawn: playing without a connection was the last word",
+                      kept(asked) == (["on", "off"], False) and probes["later"]["welcomed"], (kept(asked), probes["later"]))
+
+    # The shell killed while a Yes is being kept, as when the power goes: the
+    # welcome starts over, and a No then withdraws what the Yes left. After
+    # that the console never asks again, nor asks the helper anything.
+    name = "stage-welcome-interrupted"
+    asked = internet_fake(shell.work / name / "network", slow=2)
+    stopped = []
+    probes = play(name, to_question + yes + [key("a"), probe("cut", 500), probe("never", 3000)], asked,
+                  watch=lambda line: stopped.append(1) if any(p["label"] == "cut" for p in lines(line, "PROBE")) else None,
+                  kill_when=lambda: bool(stopped))
+    if probes:
+        checks.expect(name, "cut while the Yes is being kept: the welcome is not over",
+                      list(probes) == ["cut"] and probes["cut"]["keeping"] and kept(asked) == (["on"], True),
+                      (kept(asked), probes))
+        asked = internet_fake(shell.work / name / "network", allowed_before=True)
+        probes = play(name, [pad, probe("again"), key("a"), key("a"), key("a"), probe("over", 900)], asked, settings=None)
+        if probes:
+            checks.expect(name, "the next start asks from the beginning, and the No given then is what holds",
+                          probes["again"]["welcomeStep"] == "language" and probes["again"]["internetChoice"] == "no"
+                          and kept(asked) == (["off"], False) and probes["over"]["welcomed"], (kept(asked), probes["over"]))
+        asked = internet_fake(shell.work / name / "network")
+        probes = play(name, [pad, probe("home", 600)], asked, settings=None)
+        if probes:
+            checks.expect(name, "a console past its welcome starts at Home and leaves the internet as it is",
+                          not probes["home"]["welcome"] and kept(asked) == ([], False), (kept(asked), probes["home"]))
 
 
 def settings_cases(shell: Shell, checks: Checks):

@@ -13,6 +13,11 @@ import MUN.Shell
 // asks nothing: after the small step of the first one (Pairing.qml), the
 // giant leap, and A ends the welcome. B goes back one screen.
 //
+// The answer about the internet stays here until that A: only then is it
+// asked of the helper, once, and the welcome is over when the console has
+// kept it. An answer that did not get there is never taken for given: the
+// player tries again or plays without a connection.
+//
 // Every key goes here while it is shown (Stage.key()).
 Item {
     id: root
@@ -20,21 +25,116 @@ Item {
     // over this one, which has the screen (Pairing.qml).
     property bool wanted: false
     property bool covered: false
-    readonly property bool shown: wanted
-    // "language", "internet", then "ready".
+    readonly property bool shown: wanted && !putOff
+    // "language", "internet", then "ready"; "failed" when the console could
+    // not keep the answer.
     property string step: "language"
     property int choice: I18n.languageIndex
     // Yes is 0, No is 1.
     property int internetChoice: 1
+    // The answer is being kept; which one the last request carried (it may
+    // have been given before a B); and, a No refused, the console's state is
+    // being read, to know whether it holds all the same.
+    property bool keeping: false
+    property int askedChoice: -1
+    property bool reading: false
+    // Kept for longer than a blink: said on the screen.
+    property bool slow: false
+    // Try again is 0, Play without a connection 1.
+    property int failedChoice: 0
+    // How long the console has to keep it, in ms.
+    property int patience: 15000
+    // Left for the games with nothing known to be kept, since the helper
+    // says nothing at all: a console that cannot answer is still one to play
+    // on. The welcome is not over: if the answer is kept after all it ends
+    // there, and if not the shell's next start asks again.
+    property bool putOff: false
     signal sound(string name)
 
     objectName: "stageWelcome"
     visible: veil.opacity > 0
     onShownChanged: {
+        if (!putOff)
+            keeping = false
         if (shown) {
             step = "language"
             internetChoice = 1
         }
+    }
+    onKeepingChanged: slow = false
+
+    // Asks for the answer to be kept. With an earlier request still under
+    // way, its end comes back here (onFinished).
+    function keep() {
+        keeping = true
+        reading = false
+        if (NetworkControl.busy)
+            return
+        askedChoice = internetChoice
+        NetworkControl.setInternet(internetChoice === 0)
+    }
+    function over() {
+        keeping = false
+        console.info("mun-shell: welcome: internet " + (internetChoice === 0 ? "on" : "off"))
+        ShellSettings.welcomed = true
+        console.info("mun-shell: welcome: over; welcomed")
+    }
+    function notKept(why) {
+        console.warn("mun-shell: welcome: internet " + (internetChoice === 0 ? "on" : "off") + " not kept: " + why)
+        keeping = false
+        if (putOff)
+            return
+        step = "failed"
+        sound("error")
+    }
+    // Nothing said by the helper: the player who already chose to play
+    // without a connection goes to play. Only a request still under way is
+    // followed from then on.
+    function unanswered(why) {
+        if (step === "failed" && failedChoice === 1) {
+            console.warn("mun-shell: welcome: put off, to be asked again at the next start: " + why)
+            putOff = true
+            keeping = NetworkControl.busy
+        } else {
+            notKept(why)
+        }
+    }
+    Connections {
+        target: NetworkControl
+        enabled: root.keeping
+        function onFinished(ok, what, code) {
+            if (what !== "internet" || root.askedChoice !== root.internetChoice)
+                root.keep()
+            else if (ok)
+                root.over()
+            else if (root.internetChoice === 1)
+                root.reading = true
+            else
+                root.notKept(NetworkControl.lastError)
+        }
+        // What a refused No left: the console may be not allowed to connect
+        // all the same, and then the answer holds.
+        function onRefreshed(ok) {
+            if (!root.reading)
+                return
+            root.reading = false
+            if (ok && !NetworkControl.internet)
+                root.over()
+            else if (ok || root.putOff)
+                root.notKept(NetworkControl.lastError)
+            else
+                root.unanswered(NetworkControl.lastError)
+        }
+    }
+    Timer {
+        interval: root.patience
+        running: root.keeping && !root.putOff
+        onTriggered: root.unanswered("no answer in " + root.patience + " ms")
+    }
+    Timer {
+        interval: 400
+        running: root.keeping
+        onTriggered: root.slow = true
     }
 
     function key(code, repeated) {
@@ -54,14 +154,26 @@ Item {
                 root.step = "internet"
                 console.info("mun-shell: welcome: language " + ShellSettings.language)
             }
-        } else if (root.step === "ready") {
+        } else if (root.step === "ready" || root.step === "failed") {
+            // While the answer is being kept only B is taken: it goes back
+            // to change it.
             if (back) {
                 sound("back")
+                root.keeping = false
                 root.step = "internet"
+            } else if (root.keeping) {
+                return true
             } else if (accept) {
                 sound("enter")
-                ShellSettings.welcomed = true
-                console.info("mun-shell: welcome: over; welcomed")
+                if (root.step === "failed" && failedChoice === 1)
+                    internetChoice = 1
+                root.keep()
+            } else if (root.step === "failed" && move !== 0) {
+                const next = Math.max(0, Math.min(1, failedChoice + move))
+                if (next !== failedChoice) {
+                    failedChoice = next
+                    sound("move")
+                }
             }
         } else if (move !== 0) {
             const next = Math.max(0, Math.min(1, internetChoice + move))
@@ -73,11 +185,9 @@ Item {
             sound("back")
             root.step = "language"
         } else if (accept) {
-            const yes = internetChoice === 0
             sound("enter")
-            NetworkControl.setInternet(yes)
+            failedChoice = 0
             root.step = "ready"
-            console.info("mun-shell: welcome: internet " + (yes ? "on" : "off"))
         }
         return true
     }
@@ -209,6 +319,50 @@ Item {
         }
     }
 
+    Column {
+        objectName: "stageWelcomeFailed"
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Tokens.px(230)
+        width: Tokens.px(1600)
+        visible: root.shown && !root.covered && root.step === "failed"
+        spacing: Tokens.px(64)
+        Column {
+            width: parent.width
+            spacing: Tokens.px(22)
+            LayerTitle {
+                width: parent.width
+                texts: [I18n.t("Your answer was not saved", "Tu respuesta no se ha guardado")]
+            }
+            Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Tokens.px(1060)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: I18n.t("The console could not change its internet connection.\nMUN needs no connection to play.",
+                             "La consola no pudo cambiar su conexión a internet.\nMUN no necesita conexión para jugar.")
+                size: 28
+                color: Tokens.muted
+            }
+        }
+        Options {
+            anchors.horizontalCenter: parent.horizontalCenter
+            names: [{ key: "again", name: I18n.t("Try again", "Reintentar") },
+                    { key: "without", name: I18n.t("Play without a connection", "Jugar sin conexión") }]
+            chosen: root.failedChoice
+            prefix: "stageWelcome-failed-"
+        }
+    }
+
+    Label {
+        objectName: "stageWelcomeWait"
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Tokens.px(root.step === "failed" ? 640 : 480)
+        visible: root.shown && !root.covered && root.slow
+        text: I18n.t("One moment…", "Un momento…")
+        size: 28
+        color: Tokens.muted
+    }
+
     Hints {
         visible: root.shown && !root.covered
         anchors.right: parent.right
@@ -216,6 +370,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Tokens.px(40)
         hints: root.step === "language" ? [{ button: "A", text: "Select · Elegir" }]
+             : root.slow ? [{ button: "B", text: I18n.t("Back", "Atrás") }]
              : [{ button: "B", text: I18n.t("Back", "Atrás") },
                 { button: "A", text: root.step === "ready" ? I18n.t("Play", "Jugar") : I18n.t("Select", "Elegir") }]
     }

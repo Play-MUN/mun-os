@@ -21,6 +21,10 @@ Item {
     property bool playFocused: false
     property bool starting: false
     property bool covered: false
+    // The world stops where it is, its last picture on screen, and goes on
+    // from there: not while it comes in or leaves, which it does whole.
+    property bool held: false
+    readonly property bool moving: !held || Shape.phase !== "present"
     // The events given to the game's motion (docs/shape-motion.md), the
     // last one and how many: what a check reads.
     property string lastEvent: ""
@@ -56,6 +60,12 @@ Item {
     property bool entered: false
     // How much of a world shown behind a screen is there, 0 to 1.
     readonly property real behind: entered || !drawn ? 0 : Shape.phase === "present" ? 1 : Shape.progress
+    // For the journal, when the world is really seen: its first picture, the
+    // faintest of its fade, and the world whole.
+    readonly property bool seen: drawn && Shape.progress > 0
+    readonly property bool whole: drawn && Shape.phase === "present"
+    onSeenChanged: if (seen) FrameWatch.tellShown("the world's first picture")
+    onWholeChanged: if (whole) FrameWatch.tellShown("the world whole")
     // The identity has nothing to draw: colours or sounds alone.
     readonly property bool bare: Shape.phase !== "none" && !hasMotion && Object.keys(Shape.world).length === 0
 
@@ -140,19 +150,20 @@ Item {
         progress: Shape.progress
         orb: root.orb
         scrimColour: Tokens.night
-        running: visible
+        running: visible && root.moving
         still: ShellSettings.reduceMotion
         frontLight: Shape.glow.valid ? Shape.glow : Shape.ambient.valid ? Shape.ambient : Tokens.glow
         frontAccent: Shape.focus
     }
     MotionScene {
         id: motion
+        objectName: "stageMotion"
         anchors.fill: parent
         source: ({ motion: Shape.motion, root: Shape.root, insertion: Shape.insertion })
         disc: root.orb
         visible: drawn && root.present
         opacity: Shape.phase === "present" ? 1 : Math.min(1, Shape.progress)
-        running: visible
+        running: visible && root.moving
         still: ShellSettings.reduceMotion
     }
     // No ground of the stage's over a game's world: the world fills the

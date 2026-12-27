@@ -147,6 +147,8 @@ Stage {
                          actions: home.actions.map(a => a.label), action: home.action, focused: home.focused,
                          cover: drawn(stage.find(home, "stageHomeCover")), fan: stage.find(home, "stageHomeFan").visible,
                          behind: stage.find(stage.contentItem, "stageWorld").parent.behind,
+                         motion: (m => ({ running: m.running, ticks: m.ticks, steps: m.steps, things: m.things }))(
+                             stage.find(stage.contentItem, "stageMotion")),
                          ground: drawn(stage.find(stage.contentItem, "stageHomeGround").children[2]),
                          room: drawn(stage.find(stage.contentItem, "stageRoom")), last: ShellSettings.lastGame }
             })(),

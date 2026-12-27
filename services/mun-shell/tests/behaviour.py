@@ -4656,6 +4656,46 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                   at.get("mode") == "new" and at.get("title") == "Reef" and at.get("behind") == 1 and not at.get("cover")
                   and not any(m.get("type") == "world" for m in received), (at, received, output[-600:]))
 
+    # With no controller left, the notice that asks for one comes over what the
+    # player left: the world stops where it is, its last picture on screen,
+    # and nothing more is drawn; it goes on from there once a controller is
+    # back. The hold lasts 4.1 s at least, 82 of the scene's steps (20 a
+    # second): a scene that had counted them would jump by as many.
+    name = "stage-home-world-held"
+    away, back = {"known": True, "pads": 0, "keyboards": 0}, {"known": True, "pads": 1, "keyboards": 0}
+    probes, received, output = world_run(
+        name, [{"wait": 300, "controllers": back}, {"wait": 4200, "probe": "first"}, {"wait": 700, "probe": "moving"},
+               {"wait": 50, "controllers": away}, {"wait": 2500, "probe": "held"}, {"wait": 1600, "probe": "still"},
+               {"wait": 50, "controllers": back}, {"wait": 900, "probe": "back"}],
+        first=reef, shelves={"locations": ["console"], "packages": []})
+    ok = len(probes) == 5
+    checks.expect(name, "Home answers every step as the controller goes and comes back", ok, output[-900:])
+    if ok:
+        first, moving, paused, still, after = (probes[k]["home"]["motion"] for k in ("first", "moving", "held", "still", "back"))
+        checks.expect(name, "with a controller the world moves", moving["running"] and moving["ticks"] > first["ticks"]
+                      and moving["steps"] > first["steps"], (first, moving))
+        checks.expect(name, "without one, under the notice, it is still there and stays as it is",
+                      probes["held"]["pairing"]["plate"] is not None and probes["held"]["home"]["behind"] == 1
+                      and not paused["running"] and paused["things"] > 0 and still == paused, (probes["held"]["pairing"], paused, still))
+        checks.expect(name, "and the console draws nothing more (unless the minute changed)",
+                      probes["still"]["frames"] == probes["held"]["frames"] or probes["still"]["clock"] != probes["held"]["clock"],
+                      (probes["held"]["frames"], probes["still"]["frames"]))
+        checks.expect(name, "with one again it goes on from where it was",
+                      probes["back"]["pairing"]["plate"] is None and after["running"] and 0 < after["steps"] - paused["steps"] < 82
+                      and probes["back"]["world"]["events"] == probes["held"]["world"]["events"], (paused, after))
+    name = "stage-home-world-held-start"
+    probes, received, output = world_run(name, [{"wait": 50, "controllers": away}, {"wait": 5200, "probe": "home"}],
+                                         first=reef, shelves={"locations": ["console"], "packages": []})
+    at = probes.get("home") or {}
+    checks.expect(name, "started without a controller, the world comes in whole all the same, and holds under the notice",
+                  bool(at) and at["pairing"]["plate"] is not None and at["home"]["behind"] == 1 and at["home"]["motion"]["ticks"] > 0
+                  and not at["home"]["motion"]["running"], (at.get("pairing"), at.get("home"), output[-600:]))
+    seen = [float(m) for m in re.findall(r"on screen: the world's first picture, at ([\d.]+) s", output)]
+    whole = [float(m) for m in re.findall(r"on screen: the world whole, at ([\d.]+) s", output)]
+    checks.expect(name, "the journal says when it was first on screen, and then when it was whole",
+                  len(seen) == len(whole) == 1 and seen[0] < whole[0] and time.monotonic() - 60 < seen[0] < time.monotonic(),
+                  (seen, whole))
+
     # What the console says by itself (Notices.qml): a microSD put in, once
     # its packages have been read and with how many games it brings; the
     # connection lost, and still lost a moment later; a controller running

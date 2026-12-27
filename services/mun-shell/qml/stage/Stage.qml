@@ -457,22 +457,25 @@ Window {
         playFocused: games.worldOpen && games.worldIndex === 0 && !stage.modal
         starting: stage.starting
         covered: !!stage.modal
+        // Nobody can play: what is seen under the notice that asks for a
+        // controller holds still until one drives the console again.
+        held: pairing.plated
     }
     // Over a world behind Home: night where Home's words and the bar's are,
     // as far as the words come, and the stage's ground with its light. The
     // night ends in a curve: on a light world a straight end is an edge.
+    // Once the world is whole its three parts stay as they are and are kept
+    // as one picture: a moving world is drawn under one screen, not three.
     Item {
         id: homeGround
         objectName: "stageHomeGround"
-    // Once the world is whole its three parts stay as they are and are kept
-    // as one picture: a moving world is drawn under one screen, not three.
         readonly property real held: Math.max(0.26, Math.min(0.7, home.reach / Math.max(1, width)))
         anchors.fill: parent
         visible: gameWorld.behind > 0
+        layer.enabled: gameWorld.behind === 1
         Rectangle {
             anchors.fill: parent
             opacity: gameWorld.behind
-        layer.enabled: gameWorld.behind === 1
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: Tokens.withAlpha(Tokens.night, 0.88) }

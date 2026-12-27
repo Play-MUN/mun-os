@@ -517,7 +517,8 @@ while Home is, and with *MUN Shape* in full. Behind the bar's time and
 network it is darkened too, unless its package's own words are light. Once it
 is whole, what darkens it does not change, and is kept as one picture of its
 own (`Stage.qml`), so that a moving world is drawn under one layer the size of
-the screen instead of three.
+the screen instead of three. While Home asks for a controller the world holds
+its last picture, and goes on from there when one is back.
 
 Any other game has its cover at the right and, blurred over the sky and
 dimmed, behind everything (`image://stage/room/...`, `src/stageimages.cpp`).
@@ -928,7 +929,12 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
 - **The journal** says what was applied, once per identity (`shape for
   insertion …: shape; dressed: entries glass 0.722, …; focus #F2B85C; window
   512x512; sounds back/enter/insert/move; world; arrival tide/tide 3.2 s;
-  cue due`), when it comes in and leaves, and the world's detail level.
+  cue due`), when it comes in and leaves, and the world's detail level. It
+  also says when the world was given to the display: `on screen: the world's
+  first picture, at S s` for the faintest picture of its fade, and `on
+  screen: the world whole` when it has come in. `S` is the kernel's monotonic
+  clock, the one of `journalctl -o short-monotonic`; the picture is lit at
+  the display's next refresh.
   With `MUN_SHELL_TIMING=FILE` (laboratory only), the interface's frame and
   key timings go to that file, with the long frames while the interface
   moves (100 ms or more between two frames of the same motion: stutters,
@@ -1301,7 +1307,7 @@ again, not forgotten. A controller or keyboard on a cable makes the
 layer go at once. At the first start it takes the whole screen, in both
 languages, and shows the two ways, the cable and the controller's pairing
 button. From then on it is a plate at the top, as a notice is, over what
-the player left, dimmed, and comes 1.2 s later, so that a controller that connects
+the player left, dimmed (a game's moving world holds still under it), and comes 1.2 s later, so that a controller that connects
 by itself is not asked for: with one paired it asks for that one back
 (its center button) and says how to connect a new one; with none, only
 how to connect one. Without Bluetooth it names only the cable. The

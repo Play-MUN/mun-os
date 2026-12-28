@@ -263,7 +263,8 @@ QtObject {
     }
 
     // A session that ended as the player meant it to, with nothing to tell
-    // of it but the game and its save: it needs no answer.
+    // of it but how long it was played: it needs no answer. That a game
+    // saved is the game's to say.
     function endedWell(result) {
         const saves = result.saves, notes = saves && saves.notes && typeof saves.notes.length === "number" ? saves.notes : []
         for (let n = 0; n < notes.length; ++n)
@@ -271,14 +272,6 @@ QtObject {
                 return false
         return (result.reason === "closed_by_player" || result.reason === "exited" && !result.code)
             && !!result.title && (!saves || saves.ok === true) && platformText(result.platform) === ""
-    }
-    // ... and that says of a save that was kept.
-    function saveKept(saves) {
-        const notes = saves && saves.notes && typeof saves.notes.length === "number" ? saves.notes : []
-        for (let n = 0; n < notes.length; ++n)
-            if (notes[n].code === "saved")
-                return true
-        return !!saves && !!saves.synced_at
     }
     // When something was, in seconds since 1970, as said on `now`: "today,
     // 18:40", "yesterday", or the day. "" for a day to come: a console

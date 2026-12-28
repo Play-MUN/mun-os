@@ -357,13 +357,14 @@ Rectangle {
 
     // --- At the first start ------------------------------------------------
 
-    // MUN's name large, in place of the bar's (Stage.qml, TopBar.mark).
+    // MUN's name large, in place of the bar's (Stage.qml, TopBar.mark): its
+    // letters in the middle, and the mark beside them.
     Icon {
         objectName: "stagePairingMark"
         visible: root.bilingual
         anchors.horizontalCenter: parent.horizontalCenter
         y: Tokens.px(118)
-        name: "mun-wordmark"
+        name: "mun-wordmark-centred"
         size: 62
     }
     Column {

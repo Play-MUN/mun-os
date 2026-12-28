@@ -140,8 +140,8 @@ Window {
     readonly property bool starting: LaunchClient.requestPending || (LaunchClient.available && LaunchClient.state !== "idle")
 
     // How a game's session ended, once it has. One that ended as the player
-    // meant it to, in a notice, or not at all when there is nothing to say
-    // of it but its name; any other in a dialog, when no other dialog is,
+    // meant it to, in a notice with how long it was played, or not at all
+    // under a minute; any other in a dialog, when no other dialog is,
     // and acknowledged only when the player has seen it.
     function resultKey(result) {
         const copy = Object.assign({}, result)
@@ -164,16 +164,14 @@ Window {
         if (I18n.endedWell(result)) {
             if (notices.notice && notices.notice.resultKey === key)
                 return
-            const played = I18n.duration(result.played), saved = I18n.saveKept(result.saves)
+            const played = I18n.duration(result.played)
             if (modal)
                 modal = null
-            if (!saved && played === "") {
+            if (played === "") {
                 LaunchClient.acknowledge()
                 return
             }
-            notices.say({ icon: "row-play", resultKey: key,
-                          text: result.title + (saved ? " · " + I18n.t("Game saved", "Partida guardada") : ""),
-                          detail: played !== "" ? I18n.t(played + " played", played + " de juego") : "",
+            notices.say({ icon: "row-play", resultKey: key, text: result.title, detail: I18n.t(played + " played", played + " de juego"),
                           done: () => { if (resultKey(LaunchClient.lastResult) === key) LaunchClient.acknowledge() } })
             return
         }

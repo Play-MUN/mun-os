@@ -4329,8 +4329,8 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
                       sorted(at["world"]["dashboard"]) == ["stageArc", "stageBar", "stageHints"], at["world"])
 
     # Back from a session: the game is still held, and the stage starts in
-    # its world, a notice saying it was saved and how long it was played,
-    # with nothing to answer; B then returns to its cover. The launcher is
+    # its world, a notice saying how long it was played, and nothing of its
+    # save, with nothing to answer; B then returns to its cover. The launcher is
     # told that it was seen once the notice has gone.
     name = "stage-world-return"
     probes, received, output = world_run(
@@ -4348,7 +4348,7 @@ def stage_cases(shell: Shell, checks: Checks, exports: Path):
         checks.expect(name, "after a session the stage is in the game's world, saying how the session ended",
                       at["world"]["open"] and at["world"]["title"] == "Northline" and at["destination"] == "games"
                       and at["zone"] == "content" and at["dialog"] is None
-                      and at["notice"] == {"icon": "row-play", "text": "Northline · Game saved", "detail": "42 min played"}
+                      and at["notice"] == {"icon": "row-play", "text": "Northline", "detail": "42 min played"}
                       and probes["seen"]["notice"] is None and probes["seen"]["world"]["open"]
                       and not any(m.get("type") == "release" for m in received[:1]), (at["world"], at["dialog"], at["notice"]))
         checks.expect(name, "the launcher is told once that it was seen",

@@ -321,7 +321,7 @@ function i18n(spanish) {
     const object = { spanish: spanish, notAvailable: spanish ? "No disponible todavía" : "Not available yet",
                      ShellSettings: { clockFormat: "24h" } };
     for (const name of ["t", "clock", "errorTexts", "errorText", "cardError", "packageError", "launchError", "busyTexts", "releaseError",
-                        "sessionTitle", "sessionText", "saveNote", "savesText", "platformText", "endedWell", "saveKept", "duration", "dayAndTime"])
+                        "sessionTitle", "sessionText", "saveNote", "savesText", "platformText", "endedWell", "duration", "dayAndTime"])
         object[name] = bind(object, functionText(source, name, 4));
     return object;
 }
@@ -1053,9 +1053,6 @@ function playedChecks() {
                         { saves: { ok: false, notes: [] } }, { saves: { ok: true, notes: [{ code: "save_unconfirmed" }] } },
                         { saves: { ok: true, notes: [{ code: "a_note_of_tomorrow" }] } }, { platform: { ok: false, code: "timeout", message: "words" } }])
         check("a session with something to tell is asked about: " + JSON.stringify(more), !well(more));
-    check("a save is said to be kept only when a note, or its time, says so",
-          say.saveKept({ ok: true, notes: [{ code: "saved" }] }) && say.saveKept({ ok: true, synced_at: 1797214000 })
-          && !say.saveKept({ ok: true, notes: [{ code: "no_save_asked" }] }) && !say.saveKept({ ok: true, notes: [] }) && !say.saveKept(undefined));
 }
 playedChecks();
 

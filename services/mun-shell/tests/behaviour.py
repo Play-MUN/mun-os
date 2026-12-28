@@ -448,7 +448,7 @@ else:
 
 
 def internet_fake(directory: Path, slow: float = 0, refused: dict = None, undone: tuple = (), mute: bool = False,
-                  allowed_before: bool = False) -> Path:
+                  allowed_before: bool = False, state_slow: float = 0) -> Path:
     """A stand-in for sudo that answers as services/mun-network's helper does
     for the welcome (no Wi-Fi adapter; the internet not allowed until it is
     asked for, or from before with `allowed_before`), refuses any other
@@ -457,7 +457,8 @@ def internet_fake(directory: Path, slow: float = 0, refused: dict = None, undone
     to come back; `refused` says how many of the first requests of a word
     ("on", "off") fail with nothing applied, `undone` the words that are
     applied and fail all the same, and `mute` that nothing works, not even
-    the state."""
+    the state. The state is read, then takes `state_slow` seconds to come
+    back."""
     directory.mkdir(parents=True, exist_ok=True)
     asked = directory / "asked.jsonl"
     asked.unlink(missing_ok=True)
@@ -477,7 +478,9 @@ before = sum(json.loads(line)["words"] == words for line in open({str(asked)!r})
 if {mute!r} or words[0] == "internet" and before < {refused or {}!r}.get(words[1], 0):
     sys.exit(1)
 if words == ["state"]:
-    print(json.dumps({{"radio": False, "internet": os.path.exists(allowed), "on": False, "running": False,
+    holds = os.path.exists(allowed)
+    time.sleep({state_slow!r})
+    print(json.dumps({{"radio": False, "internet": holds, "on": False, "running": False,
                       "ssid": "", "name": "", "saved": []}}))
 elif words in (["internet", "on"], ["internet", "off"]):
     if words[1] == "on":
@@ -5712,6 +5715,23 @@ def welcome_answer_cases(shell: Shell, checks: Checks):
     if probes:
         checks.expect(name, "a No that fails on a console not allowed to connect holds: the welcome is over",
                       kept(asked) == (["off"], False) and probes["over"]["welcomed"], (kept(asked), probes["over"]))
+
+    # The state read after the first refused No is still on its way when a Yes
+    # that fails leaves the console allowed to connect and the second No is
+    # refused too: it is older than both, and says nothing of what they left.
+    name = "stage-welcome-old-state"
+    asked = internet_fake(shell.work / name / "network", refused={"off": 2}, undone=("on",), state_slow=2.5)
+    probes = play(name, to_question + [key("a"), key("a"), key("b", 400), key("left"), key("a"), key("a"),
+                                       probe("refused", 400), key("right"), key("a"), probe("still", 6000),
+                                       key("a"), probe("over", 900)], asked)
+    if probes:
+        checks.expect(name, "a state read before the last request never ends the welcome",
+                      probes["refused"]["failed"] == "again" and probes["still"]["failed"] == "without"
+                      and probes["still"]["welcome"] and not probes["still"]["welcomed"],
+                      (probes["refused"], probes["still"]))
+        checks.expect(name, "the No kept at last ends it",
+                      kept(asked) == (["off", "on", "off", "off"], False) and probes["over"]["welcomed"],
+                      (kept(asked), probes["over"]))
 
     # A helper that says nothing at all, and one that takes too long: the
     # player is never held, and the welcome comes back at the next start.

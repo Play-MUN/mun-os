@@ -16,7 +16,9 @@ import MUN.Shell
 // The answer about the internet stays here until that A: only then is it
 // asked of the helper, once, and the welcome is over when the console has
 // kept it. An answer that did not get there is never taken for given: the
-// player tries again or plays without a connection.
+// player tries again or plays without a connection; and when it is a No that
+// is not known to be kept, goes Home knowing that, to be asked again at the
+// next start.
 //
 // Every key goes here while it is shown (Stage.key()).
 Item {
@@ -40,14 +42,17 @@ Item {
     property bool reading: false
     // Kept for longer than a blink: said on the screen.
     property bool slow: false
-    // Try again is 0, Play without a connection 1.
+    // What was not kept is a No: the console may still be allowed to connect.
+    property bool unconfirmed: false
+    // The ways on from there, and the one in focus.
+    readonly property var failedWays: ["again", unconfirmed ? "unsaved" : "without"]
     property int failedChoice: 0
     // How long the console has to keep it, in ms.
     property int patience: 15000
-    // Left for the games with nothing known to be kept, since the helper
-    // says nothing at all: a console that cannot answer is still one to play
-    // on. The welcome is not over: if the answer is kept after all it ends
-    // there, and if not the shell's next start asks again.
+    // Left for Home with the answer not known to be kept: a console whose
+    // network service is broken is still one to play on. The welcome is not
+    // over: if the answer is kept after all it ends there, and if not the
+    // shell's next start asks again.
     property bool putOff: false
     signal sound(string name)
 
@@ -84,20 +89,16 @@ Item {
         keeping = false
         if (putOff)
             return
+        unconfirmed = internetChoice === 1
+        failedChoice = 0
         step = "failed"
         sound("error")
     }
-    // Nothing said by the helper: the player who already chose to play
-    // without a connection goes to play. Only a request still under way is
-    // followed from then on.
-    function unanswered(why) {
-        if (step === "failed" && failedChoice === 1) {
-            console.warn("mun-shell: welcome: put off, to be asked again at the next start: " + why)
-            putOff = true
-            keeping = NetworkControl.busy
-        } else {
-            notKept(why)
-        }
+    // To Home. Only a request still under way is followed from then on.
+    function leaveUnsaved() {
+        console.warn("mun-shell: welcome: put off, to be asked again at the next start")
+        putOff = true
+        keeping = NetworkControl.busy
     }
     Connections {
         target: NetworkControl
@@ -120,16 +121,14 @@ Item {
             root.reading = false
             if (ok && !NetworkControl.internet)
                 root.over()
-            else if (ok || root.putOff)
-                root.notKept(NetworkControl.lastError)
             else
-                root.unanswered(NetworkControl.lastError)
+                root.notKept(NetworkControl.lastError)
         }
     }
     Timer {
         interval: root.patience
         running: root.keeping && !root.putOff
-        onTriggered: root.unanswered("no answer in " + root.patience + " ms")
+        onTriggered: root.notKept("no answer in " + root.patience + " ms")
     }
     Timer {
         interval: 400
@@ -165,7 +164,12 @@ Item {
                 return true
             } else if (accept) {
                 sound("enter")
-                if (root.step === "failed" && failedChoice === 1)
+                const way = root.step === "failed" ? failedWays[failedChoice] : ""
+                if (way === "unsaved") {
+                    root.leaveUnsaved()
+                    return true
+                }
+                if (way === "without")
                     internetChoice = 1
                 root.keep()
             } else if (root.step === "failed" && move !== 0) {
@@ -186,7 +190,6 @@ Item {
             root.step = "language"
         } else if (accept) {
             sound("enter")
-            failedChoice = 0
             root.step = "ready"
         }
         return true
@@ -338,7 +341,10 @@ Item {
                 width: Tokens.px(1060)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: I18n.t("The console could not change its internet connection.\nMUN needs no connection to play.",
+                text: root.unconfirmed
+                    ? I18n.t("The console could not confirm that the internet is off.\nThe earlier permission may still be in force.\nYou can play all the same. It will ask you again the next time it starts.",
+                             "La consola no pudo confirmar que internet esté desactivado.\nEl permiso anterior podría seguir vigente.\nPuedes jugar igualmente. Te lo volverá a preguntar la próxima vez que se encienda.")
+                    : I18n.t("The console could not change its internet connection.\nMUN needs no connection to play.",
                              "La consola no pudo cambiar su conexión a internet.\nMUN no necesita conexión para jugar.")
                 size: 28
                 color: Tokens.muted
@@ -347,7 +353,8 @@ Item {
         Options {
             anchors.horizontalCenter: parent.horizontalCenter
             names: [{ key: "again", name: I18n.t("Try again", "Reintentar") },
-                    { key: "without", name: I18n.t("Play without a connection", "Jugar sin conexión") }]
+                    root.unconfirmed ? { key: "unsaved", name: I18n.t("Go to Home without saving", "Ir a Inicio sin guardar") }
+                                     : { key: "without", name: I18n.t("Play without a connection", "Jugar sin conexión") }]
             chosen: root.failedChoice
             prefix: "stageWelcome-failed-"
         }

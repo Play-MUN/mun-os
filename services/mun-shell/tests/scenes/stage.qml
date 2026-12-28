@@ -57,6 +57,14 @@ Stage {
         return found
     }
 
+    // The ways on the welcome shows when the answer could not be kept.
+    function failedWays() {
+        if (!stage.find(stage.contentItem, "stageWelcomeFailed").visible)
+            return []
+        return ["again", "without", "unsaved"].map(key => ({ key: key, option: stage.find(stage.contentItem, "stageWelcome-failed-" + key) }))
+            .filter(way => way.option).map(way => ({ key: way.key, chosen: way.option.chosen }))
+    }
+
     function probe(label) {
         const arc = stage.find(stage.contentItem, "stageArc")
         const nodes = {}
@@ -107,8 +115,8 @@ Stage {
             // could not be.
             keeping: stage.find(stage.contentItem, "stageWelcome").keeping,
             waiting: stage.find(stage.contentItem, "stageWelcomeWait").visible,
-            failed: stage.find(stage.contentItem, "stageWelcomeFailed").visible
-                ? ["again", "without"][stage.find(stage.contentItem, "stageWelcome").failedChoice] : "",
+            failed: (stage.failedWays().find(way => way.chosen) || { key: "" }).key,
+            failedWays: stage.failedWays().map(way => way.key),
             welcomed: ShellSettings.welcomed, language: ShellSettings.language, internet: NetworkControl.internet,
             header: stage.find(stage.contentItem, "stageHeader").visible
                 ? stage.find(stage.contentItem, "stageHeader").title : "",

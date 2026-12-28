@@ -17,8 +17,8 @@ import MUN.Shell
 // asked of the helper, once, and the welcome is over when the console has
 // kept it. An answer that did not get there is never taken for given: the
 // player tries again or plays without a connection; and when it is a No that
-// is not known to be kept, goes Home knowing that, to be asked again at the
-// next start.
+// is not known to be kept, goes Home knowing that, to be asked again when
+// the console next starts.
 //
 // Every key goes here while it is shown (Stage.key()).
 Item {
@@ -52,8 +52,9 @@ Item {
     // Left for Home with the answer not known to be kept: a console whose
     // network service is broken is still one to play on. The welcome is not
     // over: if the answer is kept after all it ends there, and if not the
-    // shell's next start asks again.
-    property bool putOff: false
+    // next boot asks again. The shell starts anew after every game, in the
+    // same boot: that is why SystemInfo keeps it.
+    property bool putOff: SystemInfo.welcomeDeferred()
     signal sound(string name)
 
     objectName: "stageWelcome"
@@ -96,7 +97,8 @@ Item {
     }
     // To Home. Only a request still under way is followed from then on.
     function leaveUnsaved() {
-        console.warn("mun-shell: welcome: put off, to be asked again at the next start")
+        console.warn("mun-shell: welcome: put off, to be asked again at the next boot")
+        SystemInfo.deferWelcome()
         putOff = true
         keeping = NetworkControl.busy
     }

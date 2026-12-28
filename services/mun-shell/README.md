@@ -466,11 +466,13 @@ connection, which withdraws whatever was allowed. A refused No ends the
 welcome only if the console, asked, says that it may not connect. Otherwise
 the screen says that the earlier permission may still be in force, and the
 other way on is *Go to Home without saving*: it waits for nothing, and the
-welcome is not over, so the shell's next start asks again. A console whose
-network service is broken still plays. A withdrawal still under way is
-followed to its end, and ends the welcome if it is kept. The power going
-while an answer is being kept has the same end as leaving without saving:
-the welcome starts over.
+welcome is not over, so the next boot asks again. Until then a marker in
+the runtime directory (`welcome-deferred`) keeps it off the screen when the
+shell starts anew, as it does after every game. A console whose network
+service is broken still plays. A withdrawal still under way is followed to
+its end, and ends the welcome if it is kept. The power going while an
+answer is being kept has the same end as leaving without saving: the
+welcome starts over.
 
 The controller is in one of two places: on the arc, or in the screen above
 it. On the arc, left and right move the controller's place only: the screen

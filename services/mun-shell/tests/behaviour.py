@@ -5647,7 +5647,7 @@ def internet_kept(asked: Path):
 def welcome_unsaved_cases(shell: Shell, checks: Checks):
     """A No the console is not known to keep: the player is told that it may
     still be allowed to connect and goes Home at the first press, however the
-    network service fails, and the welcome is left for the next start."""
+    network service fails, and the welcome is left for the next boot."""
     def key(name, wait=120):
         return {"wait": wait, "key": name}
 
@@ -5675,11 +5675,18 @@ def welcome_unsaved_cases(shell: Shell, checks: Checks):
                       and not probes["refused"]["welcomed"], probes["refused"])
         checks.expect(name, "one press is Home, asking for nothing more, the welcome not over and the permission as it was",
                       at_home(probes) and internet_kept(asked) == (["off"], True), (internet_kept(asked), probes["home"]))
-        # The next start, the service answering again.
+        # The launcher starts a fresh shell after a game in the same boot.
+        probes = welcome_run(shell, checks, name, [pad, probe("home", 250)], asked, settings=None)
+        if probes:
+            checks.expect(name, "after a game it is still Home, nothing asked of the player or the console",
+                          at_home(probes) and internet_kept(asked) == (["off"], True), probes["home"])
+        # The next boot, the service answering again: a fresh runtime
+        # directory, the settings kept.
+        (shell.work / name / "runtime").rename(shell.work / name / "runtime-before")
         asked = internet_fake(shell.work / name / "network", allowed_before=True)
         probes = welcome_run(shell, checks, name, [pad, probe("again", 120)] + say_no[1:] + [probe("over")], asked, settings=None)
         if probes:
-            checks.expect(name, "the next start asks again, and the No kept then ends the welcome",
+            checks.expect(name, "the next boot asks again, and the No kept then ends the welcome",
                           probes["again"]["welcomeStep"] == "language" and probes["over"]["welcomed"]
                           and internet_kept(asked) == (["off"], False), (internet_kept(asked), probes))
 
@@ -5814,7 +5821,7 @@ def welcome_answer_cases(shell: Shell, checks: Checks):
                       (kept(asked), probes["over"]))
 
     # A helper that says nothing at all, and one that takes too long: the
-    # player is never held, and the welcome comes back at the next start.
+    # player is never held, and the welcome comes back at the next boot.
     name = "stage-welcome-mute"
     asked = internet_fake(shell.work / name / "network", mute=True)
     probes = play(name, to_question + [key("a"), key("a"), probe("refused", 900), key("right"), key("a"),
@@ -5824,9 +5831,11 @@ def welcome_answer_cases(shell: Shell, checks: Checks):
                       probes["refused"]["failed"] == "again" and not probes["home"]["welcome"]
                       and not probes["home"]["welcomed"], (probes["refused"], probes["home"]))
         asked = internet_fake(shell.work / name / "network")
+        # The next boot: a fresh runtime directory, the settings kept.
+        (shell.work / name / "runtime").rename(shell.work / name / "runtime-before")
         probes = play(name, to_question + [probe("asked"), key("a"), key("a"), probe("over", 900)], asked, settings=None)
         if probes:
-            checks.expect(name, "the next start asks again, and ends it once the helper answers",
+            checks.expect(name, "the next boot asks again, and ends it once the helper answers",
                           probes["asked"]["welcomeStep"] == "internet" and kept(asked) == (["off"], False)
                           and probes["over"]["welcomed"], (kept(asked), probes["over"]))
     name = "stage-welcome-too-long"

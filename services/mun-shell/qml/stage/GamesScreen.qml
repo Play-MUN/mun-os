@@ -371,13 +371,13 @@ Item {
                                      serial: where === "card" ? String(result.serial || "") : "",
                                      storage: String(result.storage || "") }, session)
     }
-    // Play, or an option of the game's menu (`entry`, "" for Play), in the world.
+    // Play, or an option of the game's menu (`entry`, "" for Play), in the
+    // world. It has no sound of its own: what is heard next is the game.
     function launch(entry) {
         if (!playable || LaunchClient.requestPending || LaunchClient.releasePending) {
             unavailable()
             return
         }
-        sound("launch")
         LaunchClient.launch(CardClient.card.slot, CardClient.card.serial, CardClient.info.version, entry || "")
     }
     // Eject safely: the medium in the reader is let go, and its world with it.

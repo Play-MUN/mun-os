@@ -192,8 +192,8 @@ SystemSounds::SystemSounds(QObject *parent)
     // Filled now and never again: the menus' three, the console's events
     // (at the menus' level: one set, mastered to sit together) and the
     // start-up's.
-    m_sounds.reserve(14);
-    for (const char *name : {"move", "enter", "back", "launch", "game_return", "shape_exit", "eject", "shutdown",
+    m_sounds.reserve(13);
+    for (const char *name : {"move", "enter", "back", "game_return", "shape_exit", "eject", "shutdown",
                              "success", "warning", "error", "controller_connect", "controller_disconnect"})
         load(QString::fromLatin1(name), kMenuGain);
     loadFile(QStringLiteral("startup"), startupSoundPath(), kStartupGain, kStartupMaxBytes);

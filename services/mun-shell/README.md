@@ -68,7 +68,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `tests/qml_test.js`, `tests/sources_test.py` | The logic the interface keeps in its QML files (the start-up's wait for the sound, the hand-overs of the screen, turning off, the options that need the launcher, the session's result in English), its own functions run under node against stand-ins, where node is installed; and what the sources and the units promise each other (the unit's memory ceiling, the board's sound file, the quiet retries of the sound device); both run by `make check` |
 | `qml/stage/`, `src/stageimages.*`, `src/arcline.*`, `icons/`, `images/stage/`, `tools/icon_atlas.py` | The stage, the interface the shell starts (*The stage*): its design values, text, icons, top bar, navigation arc and hints, Home, Games, Universe, Settings and the dialogs; the pictures it is given; the icons' SVG sources, the atlas made from them and the tool that makes it |
 | `fonts/` | Archivo, Michroma and Outfit, compiled in, with their licences |
-| `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`launch.wav`, `game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`); the start-up's sound is not among them: the image carries it (`/usr/share/mun-shell/startup.wav`, `MUN_SHELL_STARTUP_SOUND`) |
+| `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`); the start-up's sound is not among them: the image carries it (`/usr/share/mun-shell/startup.wav`, `MUN_SHELL_STARTUP_SOUND`) |
 | `startup.wav` | The start-up's sound (16-bit 48 kHz stereo PCM), not compiled in: the image build installs it as `/usr/share/mun-shell/startup.wav`, under its own terms (`NAME-AND-LOGO.txt`) |
 | `deploy/mun-shell.service` | systemd unit on tty1 as user `mun-shell` with the display (DRM) and evdev environment and the state directory |
 | `deploy/mun-shell.sudoers` | Allows that user exactly the words of five root helpers: `mun-power`, `mun-reset`, `mun-time`, `mun-network` and `mun-bluetooth` |
@@ -1352,7 +1352,7 @@ Settings › Controllers.
 ## Sounds
 
 Moving the focus or changing a choice plays `move`, going in or running an
-action `enter` (Play plays `launch` instead, and Reset settings `success`),
+action `enter` (Reset settings plays `success` instead, and Play nothing),
 going back or closing a dialog `back`: only when a key or the pointer
 changed something. The console's own events have theirs: `game_return`
 when a game's result is first shown, `shape_exit` as Shape leaves, `eject`

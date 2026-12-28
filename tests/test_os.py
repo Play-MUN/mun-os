@@ -425,7 +425,7 @@ class ShellTests(unittest.TestCase):
         # no place in the console.
         sounds = sorted((self.SHELL / "sounds").glob("*.wav"))
         menus = {"move", "enter", "back"}
-        events = {"launch", "game_return", "shape_exit", "eject", "shutdown", "success", "warning", "error",
+        events = {"game_return", "shape_exit", "eject", "shutdown", "success", "warning", "error",
                   "controller_connect", "controller_disconnect"}
         self.assertEqual({p.stem for p in sounds}, menus | events,
                          "the start-up's sound is not in the source: the image carries it")

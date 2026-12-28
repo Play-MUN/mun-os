@@ -201,7 +201,6 @@ qt_add_qml_module(mun-shell
         sounds/move.wav
         sounds/enter.wav
         sounds/back.wav
-        sounds/launch.wav
         sounds/game_return.wav
         sounds/shape_exit.wav
         sounds/eject.wav

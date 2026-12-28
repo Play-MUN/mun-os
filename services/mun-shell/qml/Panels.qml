@@ -31,6 +31,7 @@ QtObject {
     // answer they do nothing: the option then says why, and what the player
     // can do if the launcher does not come back by itself.
     function needsLauncher(option, play) {
+        option.play = play === true
         if (!LaunchClient.available)
             option.note = play ? t("The console cannot start a game right now. If this does not pass by itself, turn the console off and on again.",
                                    "La consola no puede iniciar un juego ahora mismo. Si no se resuelve sola, apágala y vuelve a encenderla.")
@@ -82,7 +83,7 @@ QtObject {
             const info = CardClient.info
             const options = []
             if (info.kind === "game")
-                options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", "launch"), true))
+                options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", ""), true))
             options.push(needsLauncher(action(t("Eject safely", "Retirar con seguridad"),
                                               LaunchClient.releasePending ? t("Ejecting…", "Retirando…")
                                               : LaunchClient.available ? "" : shell.launchBlocker, shell.eject), false))
@@ -156,7 +157,7 @@ QtObject {
             if (shell.cardMode === "valid") {
                 const options = []
                 if (info.kind === "game")
-                    options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", "launch"), true))
+                    options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", ""), true))
                 options.push(action(t("Back to games", "Volver a los juegos"), LaunchClient.releasePending ? "…" : "", shell.leaveGame, "", "back"))
                 return {
                     kicker: kicker, title: info.title || "",
@@ -231,14 +232,14 @@ QtObject {
                 title: t("Universe", "Universo"),
                 text: shell.hasGame ? t("Right now you have " + title + " at hand.", "Ahora mismo tienes a mano " + title + ".")
                                     : t("Nothing here yet.", "Todavía no hay nada aquí."),
-                options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", "launch"), true)] : []
+                options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", ""), true)] : []
             }
         return {
             kicker: t("MY GAMES", "MIS JUEGOS"),
             title: t("My games", "Mis juegos"),
             text: shell.hasGame ? t("Right now you have " + title + " at hand.", "Ahora mismo tienes a mano " + title + ".")
                                 : t("There are no games on the console.", "No hay ningún juego en la consola."),
-            options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", "launch"), true)] : []
+            options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", ""), true)] : []
         }
     }
 

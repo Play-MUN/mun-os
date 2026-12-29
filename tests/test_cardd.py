@@ -757,6 +757,27 @@ class StageCopyIsWhole(unittest.TestCase):
                 self.copy()
         self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
 
+    def test_an_entry_of_exactly_the_limit_is_copied_and_one_byte_more_is_not(self):
+        with patch.object(cardd, "STAGE_MAX_BYTES", len(self.entry)):
+            self.assertEqual(self.copy()["size"], len(self.entry))
+            (self.dest / "game").unlink()
+            (self.src / "game").write_bytes(self.entry + b"\0")
+            with self.assertRaises(CardError) as refused:
+                self.copy()
+        self.assertEqual(refused.exception.code, "entry_too_large")
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [])
+
+    def test_what_was_read_of_the_entry_is_given_back_as_the_copy_grows(self):
+        # The service pays for the pages it reads and for the copy: after each chunk, none read so far is kept.
+        given = []
+        with patch.object(cardd.os, "posix_fadvise", lambda fd, start, length, advice: given.append((start, length, advice)),
+                          create=True), patch.object(cardd.os, "POSIX_FADV_DONTNEED", 4, create=True):
+            self.copy()
+        chunk = 1 << 20
+        ends = [min(end, len(self.entry)) for end in range(chunk, len(self.entry) + chunk, chunk)]
+        self.assertEqual(given, [(0, end, 4) for end in ends])
+        self.assertEqual((self.dest / "game").read_bytes(), self.entry)
+
 
 def game_info(**over):
     info = {"id": "mun.collect", "title": "MUN Collect", "version": "0.1.0", "kind": "game", "arch": "aarch64",
@@ -1417,6 +1438,55 @@ class DirectorySaveCardTests(unittest.TestCase):
         self.assertTrue(self.save_files({"save-0000.sav": b"two"})["ok"])
         self.assertEqual((self.save_dir() / "save.json.prev").read_bytes(), first, "the valid previous copy stays")
         self.assertTrue(list(self.save_dir().glob("save.json.damaged-*")), "the damaged one is kept aside")
+
+    def counted_checks(self):
+        """The envelope's whole check, counting how often it runs."""
+        real, ran = card_saves.envelope_problem, []
+
+        def check(*args):
+            ran.append(args)
+            return real(*args)
+        return patch.object(card_saves, "envelope_problem", check), ran
+
+    def test_the_save_that_is_replaced_is_checked_once(self):
+        self.assertTrue(self.save_files({"save-0000.sav": b"one"})["ok"])
+        first = (self.save_dir() / "save.json").read_bytes()
+        base = card_saves._offered_units(self.tmp / "cards" / "c1", self.info)     # the launcher's question, before
+        counting, ran = self.counted_checks()
+        with counting:
+            self.assertTrue(self.save_files({"save-0000.sav": b"two"}, base=base)["ok"])
+        self.assertEqual(len(ran) - 1, 1, "save_files asks once itself; the save, once")
+        self.assertEqual((self.save_dir() / "save.json.prev").read_bytes(), first)
+
+    def test_a_save_that_changed_after_it_was_checked_is_checked_again(self):
+        """Between the check of the base and the write: what becomes the
+        previous copy is what is there then, and only if it is intact."""
+        self.assertTrue(self.save_files({"save-0000.sav": b"one"})["ok"])
+        first = (self.save_dir() / "save.json").read_bytes()
+        (self.save_dir() / "save.json.prev").write_bytes(first)
+        document = json.loads(first); document["payload"]["files"][0]["sha256"] = "0" * 64
+        damaged = json.dumps(document).encode()
+        real = cardd._check_base
+
+        def then_damaged(*args):
+            found = real(*args)
+            (self.save_dir() / "save.json").write_bytes(damaged)
+            return found
+        with patch.object(cardd, "_check_base", then_damaged):
+            self.assertTrue(self.save_files({"save-0000.sav": b"two"})["ok"])
+        self.assertEqual((self.save_dir() / "save.json.prev").read_bytes(), first, "the valid previous copy stays")
+        aside, = self.save_dir().glob("save.json.damaged-*")
+        self.assertEqual(aside.read_bytes(), damaged)
+
+    def test_the_previous_copy_never_vouches_for_the_save_it_stood_in_for(self):
+        self.assertTrue(self.save_files({"save-0000.sav": b"one"})["ok"])
+        first = (self.save_dir() / "save.json").read_bytes()
+        (self.save_dir() / "save.json").write_bytes(b"not json")
+        (self.save_dir() / "save.json.prev").write_bytes(first)
+        card = next(iter(self.h.manager.cards.values()))
+        units = card_saves._offered_units(self.tmp / "cards" / "c1", self.info)
+        self.assertEqual(list(units), ["save-0000.sav"], "the previous copy is what the launch is given")
+        self.assertIsNone(card_saves._check_base(card, self.info, units))
 
     def test_restore_falls_back_to_the_previous_copy_or_reports_damage(self):
         self.assertTrue(self.save_files({"save-0000.sav": b"one"})["ok"])

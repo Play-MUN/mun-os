@@ -43,6 +43,9 @@ class StagingTests(unittest.TestCase):
                          "mun-launch-cleanup@.service", "mun-launchd.service"):
                 self.assertTrue((dest / "etc/systemd/system" / unit).is_file(), unit)
             self.assertTrue(os.access(dest / "usr/local/libexec/mun-launch-cleanup", os.X_OK))
+            # What every game's unit binds (runtime_profiles.py): with no such
+            # file no game would start; empty, it would name nobody.
+            self.assertTrue((dest / "opt/mun/launchd/container-manager").read_text().strip())
             users = (dest / "usr/lib/sysusers.d/mun-launchd.conf").read_text()
             self.assertIn('u mun-game - "MUN game sessions" /nonexistent /usr/sbin/nologin', users)
             # The groups exist; the game user is a member of none (each

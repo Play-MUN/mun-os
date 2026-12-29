@@ -7,11 +7,14 @@ independiente en desarrollo: se conecta a tu tele y tus juegos se quedan en
 ella para jugar sin conexión. Ya puedes probarlo en tu ordenador, como una
 consola virtual.
 
-> **La v0.1.0-dev.6 es una versión preliminar de desarrollo:** una imagen
-> ARM64 experimental para una consola virtual, no la consola en sí.
+> **Estas páginas describen la v0.1.0-dev.6.1**, una versión preliminar de
+> desarrollo: una imagen ARM64 experimental para una consola virtual, no la
+> consola en sí. Hasta que esté en la
+> [página de versiones](https://github.com/Play-MUN/mun-os/releases), usa
+> [la v0.1.0-dev.6 con sus propias instrucciones](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/es/getting-started.md).
 > [Lo que funciona y lo que todavía no](#lo-que-funciona-hoy-y-lo-que-todavía-no).
 
-![MUN OS v0.1.0-dev.6 en la consola virtual: Reef, el ejemplo del movimiento de MUN Shape, un mar de coral con su portal detrás de la hora y la fila de abajo: Jugar y Retirar con seguridad](docs/images/opening.es.jpg)
+![MUN OS v0.1.0-dev.6.1 en la consola virtual: Reef, el ejemplo del movimiento de MUN Shape, un mar de coral en movimiento con su portal abierto, la hora arriba y Jugar abajo](docs/images/opening.es.jpg)
 
 - **[Prueba MUN OS](docs/es/getting-started.md).** Descarga la versión
   preliminar y arranca la consola virtual, sin compilar: necesitas Python y
@@ -42,12 +45,15 @@ reparar y que además es un kit de desarrollo.
 
 ## Lo que funciona hoy, y lo que todavía no
 
-MUN OS v0.1.0-dev.6 es una versión preliminar de desarrollo. Este código
-incluye además [correcciones posteriores](docs/after-dev6.md) (en inglés),
-que su descarga no tiene. En la consola virtual:
+MUN OS v0.1.0-dev.6.1 es una versión preliminar de desarrollo
+([qué ha cambiado desde la v0.1.0-dev.6](docs/after-dev6.md), en inglés). En
+la consola virtual:
 
-- **Inicio** aparece tras una breve introducción, con un arco de navegación
-  con Juegos, Universo, Inicio, Configuración y Apagar. En Configuración
+- **Inicio** aparece tras una breve introducción con el último juego al que
+  se jugó: dónde está, cuándo se jugó por última vez y cuánto tiempo en
+  total, su propio mundo o su portada detrás, y *Jugar* o *Continuar*. Un
+  arco de navegación lleva a Juegos, Universo, Inicio, Configuración, Apagar
+  y Reiniciar. En Configuración
   puedes ajustar la pantalla, el sonido, la red, los mandos, el idioma
   (español o inglés), la hora, la apariencia y las opciones del sistema. Las
   secciones *Almacenamiento* y *Privacidad* aparecen en la lista y dicen
@@ -64,7 +70,10 @@ que su descarga no tiene. En la consola virtual:
 - **Los juegos se ejecutan aislados**, se validan antes de que se ejecute
   nada suyo y devuelven la consola terminen como terminen; el botón del
   sistema de la consola termina un juego en cualquier momento. Los juegos
-  hechos con SDL u OpenGL arrancan en la resolución de la consola.
+  hechos con SDL u OpenGL arrancan en la resolución de la consola. En beta, un
+  juego puede dibujar con [Vulkan 1.3](docs/runtime.md#runtime-profiles) (en
+  inglés) en una ventana propia, y puede encontrar la próxima vez lo que
+  compiló, si la consola tiene sitio para ello.
 - **MUN Shape v1:** un paquete declarativo de recursos que trae un juego (una
   paleta, un mundo detrás de su prepantalla, transiciones y sonidos) y que la
   consola dibuja con su propio código; nada de él se ejecuta. MUN conserva la
@@ -81,16 +90,17 @@ que su descarga no tiene. En la consola virtual:
 
 | Inicio | Configuración |
 | --- | --- |
-| ![Inicio en la consola virtual: el cielo de noche sobre el horizonte, y el arco abajo con Juegos, Universo, Inicio, Configuración y Apagar](docs/images/home.es.jpg) | ![Configuración en la consola virtual, en Pantalla: las secciones a la izquierda y los ajustes de la pantalla a la derecha](docs/images/settings.es.jpg) |
+| ![Inicio en la consola virtual: Reef, el último juego al que se jugó, con Jugar, su mar de coral en movimiento detrás, y el arco abajo con Juegos, Universo, Inicio, Configuración y Apagar](docs/images/home.es.jpg) | ![Configuración en la consola virtual, en Pantalla: las secciones a la izquierda y los ajustes de la pantalla a la derecha](docs/images/settings.es.jpg) |
 
 Son capturas de la consola virtual
 ([de dónde sale cada imagen](docs/images/README.md), en inglés); la de
 arriba es la prepantalla de Reef, el ejemplo del movimiento de MUN Shape.
 
 **MUN Dev** es el perfil experimental para la Radxa Dragon Q6A. Admite
-1080p a 60 Hz por HDMI, sonido, mandos Bluetooth y una biblioteca en
-microSD. La imagen la construyes tú. La [guía de MUN Dev](docs/es/mun-dev.md)
-recoge las pruebas en la placa y sus resultados.
+1080p a 60 Hz por HDMI, sonido, mandos Bluetooth, una biblioteca en
+microSD y juegos dibujados por su GPU con Vulkan. La imagen la construyes tú.
+La [guía de MUN Dev](docs/es/mun-dev.md) recoge las pruebas en la placa y sus
+resultados.
 
 La imagen incluye el servicio de **[3MB1](docs/front-display.md)**
 (en inglés), la pantalla frontal opcional, y las escenas propias de la
@@ -103,8 +113,9 @@ suyo con su API. El servicio solo arranca si está presente el dispositivo
 SPI; la imagen de la Q6A activa SPI 12 para él. La consola virtual
 funciona sin el panel.
 
-**Siguen en desarrollo** las actualizaciones de juegos y del sistema,
-Universo y la consola montada. Consulta los planes
+**Siguen en desarrollo** las actualizaciones de juegos y del sistema, la
+consola montada y Universo, que enseña lo que tendrá: una tienda, un catálogo,
+un lugar para crear y una comunidad. Consulta los planes
 en [Arquitectura](docs/architecture.md) (en inglés).
 
 ## Abierto, y hacia dónde va

@@ -1,0 +1,20 @@
+# Games' cache volume (game_cache.py, docs/runtime.md: Cache): once it is
+# mounted, its loop device is told to take no discard. A discard would punch
+# holes in the image, and the volume would then grow into the space for saves.
+# The device is found by the image behind it. A mount takes any free device, so
+# var-lib-mun-cache.mount wants this unit at every mount, and it ends with the
+# mount. The console's other file systems are trimmed as before.
+[Unit]
+Description=MUN games' cache volume (keep its blocks allocated)
+DefaultDependencies=no
+ConditionPathIsMountPoint=/var/lib/mun/cache
+BindsTo=var-lib-mun-cache.mount
+After=var-lib-mun-cache.mount
+# The periodic trim discards on every mounted file system that takes it.
+Before=fstrim.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -B /opt/mun/launchd/game_cache.py hold

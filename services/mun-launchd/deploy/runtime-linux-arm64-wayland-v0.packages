@@ -1,0 +1,16 @@
+# System libraries the console promises a game on the provisional
+# linux-arm64-wayland-v0 profile (docs/runtime.md). The image build lists them
+# in os/mkosi/mkosi.conf and records their installed versions in BUILD-INFO.
+# The Vulkan driver behind the loader is the console's own business: each
+# image profile brings the one its graphics hardware has.
+libc6
+libgcc-s1
+libstdc++6
+libvulkan1
+libwayland-client0
+libwayland-cursor0
+libxkbcommon0
+libudev1
+libasound2t64
+libsdl2-2.0-0
+libopenal1

@@ -72,7 +72,7 @@ public:
     QString lastError() const { return m_lastError; }
 
     // Reads the state again (not while a request is under way: it reads it
-    // when it ends).
+    // when it ends). Asked for during a read, it reads once more after it.
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void scan();
     // `passphrase` empty: an open network, or one already chosen.
@@ -87,6 +87,10 @@ signals:
     // A request ended: ok, what it was ("join", "forget", "wifi",
     // "internet") and the helper's exit status.
     void finished(bool ok, const QString &what, int code);
+    // refresh() ended, the one that follows every request too: `ok`, the
+    // properties are the system's, read after it was last called; if not,
+    // the helper did not say and they are what they were.
+    void refreshed(bool ok);
 
 private:
     // Runs the helper with `words`, `input` on its standard input; `done`
@@ -95,7 +99,8 @@ private:
     void run(const QStringList &words, const QByteArray &input,
              std::function<void(int code, const QByteArray &out, const QString &err)> done);
     void request(const QString &what, const QStringList &words, const QByteArray &input);
-    void readState(const QByteArray &json);
+    // False, and nothing changed, if `json` is not a state.
+    bool readState(const QByteArray &json);
 
     bool m_available = false;
     bool m_radio = false;
@@ -109,6 +114,7 @@ private:
     bool m_scanning = false;
     bool m_busy = false;
     bool m_reading = false;
+    bool m_readAgain = false;
     int m_lastCode = 0;
     QString m_lastError;
 };

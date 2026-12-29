@@ -1390,6 +1390,58 @@ class GamePlayed(unittest.TestCase):
                 drive(pl, due + 60, due + 64)
                 self.assertEqual((lit(bus), pl.panel.state), (before + 1, "off"), "then care sweeps, as in the menu")
 
+    def crossings(self, frames):
+        """Sweeps seen from the left edge to the right one: the column (Care's columns) reaches both."""
+        xs, seen, last = PanelCareSweep.columns(frames), 0, None
+        step = (W + 40) / (POLICY["sweep_time"] * panel.FPS)
+        for x in xs:
+            if x > W - 1 - step - 1 and last is not None and last < x:
+                seen += 1
+            last = x
+        return seen
+
+    def test_the_farewell_of_a_long_game_is_not_delayed_and_the_sweep_it_cuts_short_is_still_seen_once(self):
+        # The sweep came due three times over while the game ran. As it ends, care begins; the farewell takes the
+        # panel 50 ms later.
+        pl, bus = player(self, saver="")
+        pl.tick(self.T)
+        pl.game("s1", True, self.T + 10)
+        end = self.T + 3 * self.EVERY + 100
+        drive(pl, end - 1, end)
+        pl.game("s1", False, end)
+        begun = drive(pl, end, end + 0.05)
+        self.assertEqual((pl.content.kind, self.crossings(begun)), ("care", 0), "care has begun, nothing has crossed")
+        self.assertTrue(pl.play("loading", "s1", end + 0.05)["shown"])
+        self.assertEqual((pl.content.kind, pl.shown), ("scene", pl.content.frame(0)), "the farewell's first frame, at once")
+        after = drive(pl, end + 0.05, end + 10)
+        self.assertEqual((self.crossings(after), pl.panel.state), (1, "off"), "once it is over, one sweep crosses whole")
+        self.assertEqual(self.crossings(drive(pl, end + 10, end + 60)), 0, "one, however many were missed")
+        self.assertEqual(self.crossings(drive(pl, end + self.EVERY - 60, end + self.EVERY)), 0)
+        self.assertEqual(self.crossings(drive(pl, end + self.EVERY, end + self.EVERY + 10)), 1, "the next, sweep_every later")
+
+    def test_one_cut_short_by_the_players_off_wakes_nothing_and_waits_for_on(self):
+        pl, bus = player(self, saver="")
+        pl.tick(self.T)
+        due = self.T + self.EVERY
+        drive(pl, due, due + 0.3)
+        self.assertEqual(pl.content.kind, "care")
+        pl.user_off(due + 0.3)
+        before = lit(bus)
+        drive(pl, due + 0.3, due + 30)
+        self.assertEqual((lit(bus), pl.panel.state), (before, "off"), "the player's Off is never woken")
+        pl.enable(due + 30)
+        self.assertEqual(self.crossings(drive(pl, due + 30, due + 40)), 1)
+
+    def test_a_sweep_asked_for_as_decoration_does_not_stand_for_cares(self):
+        pl, _ = player(self, saver="")
+        pl.tick(self.T)
+        due = self.T + self.EVERY
+        pl.hold("still", "dash", due - 6)
+        drive(pl, due - 6, due - 5)
+        self.assertEqual(pl.request_sweep(due - 5), {"swept": True})
+        self.assertEqual(self.crossings(drive(pl, due - 5, due - 1)), 1)
+        self.assertEqual(self.crossings(drive(pl, due - 1, due + 5)), 1, "care's own, at its time")
+
     def test_a_restart_of_the_service_during_the_game_still_knows_it(self):
         marker = self.marker()
         pl, _ = player(self, saver="", game_marker=marker)

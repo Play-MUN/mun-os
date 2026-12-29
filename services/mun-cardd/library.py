@@ -29,7 +29,7 @@ import re
 import stat
 import threading
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Protocol, Set, Tuple
 
 from mun_card import package as game_package
 
@@ -118,6 +118,18 @@ def save_namespace(trust: str, title: str, edition: str) -> str:
     return f"local/{title}/{edition[:32]}"
 
 
+class WorldCopy(Protocol):
+    """The copy of one package's MUN Shape (cardd.PackageShape), made by a
+    thread of its own from `start` on, which ends by calling what it was
+    given with `{"record", "notes", "seconds"}`; `cancel` ends it sooner."""
+
+    cancel: threading.Event
+    done: threading.Event
+    published: Optional[Path]
+
+    def start(self, on_done: Callable[[dict], None]) -> None: ...
+
+
 class Package:
     def __init__(self, location: str, path: Path, size: int, mtime_ns: int):
         self.location = location
@@ -130,6 +142,9 @@ class Package:
         self.trust = "local"
         self.error: Optional[dict] = None
         self.cover = ""                  # the exported cover's path, for the shell
+        # Its MUN Shape (docs/shape.md): None when it has none, or a record
+        # with `state`: "available", or that of its copy (Library.show).
+        self.shape: Optional[dict] = None
 
     @property
     def key(self) -> str:
@@ -146,7 +161,7 @@ class Package:
                 "id": info.get("id"), "title": info.get("title"), "version": info.get("version"),
                 "kind": info.get("kind"), "runnable": bool(info.get("runnable")),
                 "edition": self.edition, "trust": self.trust, "cover": self.cover,
-                "error": published_error(self.error)}
+                "shape": self.shape, "error": published_error(self.error)}
 
 
 class Library:
@@ -155,7 +170,9 @@ class Library:
 
     def __init__(self, locations: Dict[str, Path], catalogue: Dict[str, dict], export_root: Path,
                  read: Callable[[Path], dict], schedule: Callable[[Callable[[], None]], None],
-                 changed: Callable[[], None], log: Callable[[str], None], group: Optional[int] = None):
+                 changed: Callable[[], None], log: Callable[[str], None], group: Optional[int] = None,
+                 world: Optional[Callable[[Package], WorldCopy]] = None,
+                 remove: Callable[[Path], None] = lambda path: None):
         self.locations = dict(locations)          # name → directory; media come and go (add/remove)
         self.catalogue = catalogue
         self.export_root = export_root
@@ -164,7 +181,7 @@ class Library:
         # without reading it again, so the covers written after a restart,
         # the old ones gone, must not answer to the old names.
         self._run = os.urandom(4).hex()
-        self.read = read                          # (image path) → {"info", "edition"}; raises CardError
+        self.read = read                          # (image path) → {"info", "edition", "shape"}; raises CardError
         self.schedule = schedule
         self.changed = changed
         self.log = log
@@ -174,6 +191,16 @@ class Library:
         self._working = False
         self._said: set = set()
         self._told = 0                            # how many times the library has been told (parts)
+        # The one game shown without being opened (show): its package, and
+        # the copy of its MUN Shape once that has begun.
+        self.world = world                        # (package) → its copy, not started; None: no game is shown
+        self.remove = remove                      # deletes a copy's folder
+        self.shown: Optional[Package] = None
+        self._copy: Optional[WorldCopy] = None
+        # The copy being made, also one nobody waits for any more, and its
+        # package, whose file is open until it ends; then `closed` is told.
+        self._making: Optional[Tuple[Package, WorldCopy]] = None
+        self.closed: Callable[[], None] = lambda: None
 
     # --- locations -----------------------------------------------------------
     def add_location(self, name: str, directory: Path) -> None:
@@ -270,15 +297,85 @@ class Library:
         self.packages.pop(package.key, None)
         if package in self._queue:
             self._queue.remove(package)
+        if package is self.shown:
+            self.hide()
         if package.cover:
             try:
                 os.unlink(package.cover)
             except OSError:
                 pass
 
+    # --- the game shown ------------------------------------------------------
+    def show(self, package: Package) -> bool:
+        """Copy out a listed package's MUN Shape, for the shell to draw the
+        game's world without the game being opened: Home does, for the game
+        played last. One game at a time: the one shown before goes. False
+        when there is nothing to show; already shown, nothing is done again."""
+        if self.world is None or package.shape is None or self.packages.get(package.key) is not package:
+            return False
+        if package is self.shown:
+            return True
+        self.hide()
+        self.shown = package
+        package.shape = {"state": "preparing"}
+        self.changed()
+        self._work()
+        return True
+
+    def hide(self) -> None:
+        """Nothing is shown any more: the copy is ended, or deleted."""
+        package, self.shown = self.shown, None
+        copy, self._copy = self._copy, None
+        if copy is not None:
+            copy.cancel.set()
+            # One still being made is deleted when it ends (_show_done).
+            if self._making is None and copy.published is not None:
+                self.remove(copy.published)
+        if package is not None and self.packages.get(package.key) is package:
+            package.shape = {"state": "available"}
+            self.changed()
+
+    def copying(self, location: str) -> bool:
+        """Whether a file of `location` is open for the copy of its world."""
+        return self._making is not None and self._making[0].location == location
+
+    def stop(self, wait: float) -> None:
+        """At service stop: end the copy being made and wait for it, bounded."""
+        making = self._making
+        self.hide()
+        if making is not None:
+            making[1].done.wait(wait)
+
+    def _show_done(self, package: Package, copy: WorldCopy, outcome: dict) -> None:
+        self._working, self._making = False, None
+        if self._copy is copy:
+            record = outcome["record"]
+            package.shape = record
+            self.log(f"library: {package.key}: its world, {record['state']}"
+                     + (f", {record['files']} files, {record['bytes']} bytes" if record.get("path") else "")
+                     + f" in {outcome['seconds']:.2f}s"
+                     + "".join(f"; {note['code']}" for note in outcome["notes"]))
+            self.changed()
+        elif copy.published is not None:
+            self.remove(copy.published)
+        self.closed()
+        self._work()
+
     # --- reading -------------------------------------------------------------
     def _work(self) -> None:
-        if self._working or not self._queue:
+        """One file at a time is open, whatever it is for."""
+        if self._working:
+            return
+        if self.world is not None and self.shown is not None and self._copy is None:
+            package, copy = self.shown, self.world(self.shown)
+            self._copy, self._working, self._making = copy, True, (package, copy)
+            try:
+                copy.start(lambda outcome: self.schedule(lambda: self._show_done(package, copy, outcome)))
+            except RuntimeError as exc:           # no thread to be had
+                self._show_done(package, copy, {"record": {"state": "unused"}, "seconds": 0.0,
+                                                "notes": [{"code": "shape_export_failed", "detail": str(exc)}]})
+            return
+        if not self._queue:
             return
         package = self._queue.pop(0)
         self._working = True
@@ -312,6 +409,7 @@ class Library:
                 package.info, package.edition = info, outcome["edition"]
                 package.trust = trust_of(self.catalogue, info, package.edition)
                 package.cover = self._export_cover(package, cover)
+                package.shape = {"state": "available"} if outcome.get("shape") and self.world is not None else None
                 package.state = "valid"
                 self.log(f"library: {package.key}: {info.get('id')} {info.get('version')}, edition "
                          f"{package.edition[:16]}, {package.trust}")

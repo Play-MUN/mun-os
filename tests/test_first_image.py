@@ -13,8 +13,9 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import display_hold  # noqa: E402
 import launchd  # noqa: E402
+import runtime_profiles  # noqa: E402
 from launch_record import LaunchRecord  # noqa: E402
-from launchd import FIRST_IMAGE_TIMEOUT  # noqa: E402
+from first_image import FIRST_IMAGE_TIMEOUT  # noqa: E402
 from test_launchd import FakeDRM, Harness, game_card  # noqa: E402
 
 REQUEST = {"slot": "c1", "serial": "NPT-game", "version": "0.1.0"}
@@ -75,7 +76,7 @@ class TheDisplay(unittest.TestCase):
 
 
 class InTheLauncher(unittest.TestCase):
-    def launch(self, profile=launchd.GL_PROFILE, master_after_stop=None):
+    def launch(self, profile=runtime_profiles.GL_PROFILE, master_after_stop=None):
         """A game of `profile` just started (state: starting), at t = 100."""
         card = game_card()
         card["info"]["profile"] = profile
@@ -170,7 +171,7 @@ class InTheLauncher(unittest.TestCase):
         self.assertEqual(h.result()["reason"], "failed")
 
     def test_a_framebuffer_game_is_never_bounded(self):
-        h = self.launch(launchd.FRAMEBUFFER_PROFILE)
+        h = self.launch(runtime_profiles.FRAMEBUFFER_PROFILE)
         h.advance(0.5)
         self.assertIsNone(h.m.session.get("image_deadline"))
         h.advance(FIRST_IMAGE_TIMEOUT * 10)
@@ -208,8 +209,9 @@ class InTheLauncher(unittest.TestCase):
         self.assertEqual(FIRST_IMAGE_TIMEOUT, 3 * 40.0)
 
     def test_each_profile_says_whether_its_first_picture_can_be_told(self):
-        self.assertEqual({name: profile["first_image"] for name, profile in launchd.PROFILES.items()},
-                         {launchd.FRAMEBUFFER_PROFILE: False, launchd.GL_PROFILE: True})
+        self.assertEqual({name: runtime_profiles.sees_first_image(name) for name in runtime_profiles.PROFILES},
+                         {"linux-arm64-v0": False, "linux-arm64-gl-v0": True, "linux-arm64-wayland-v0": True})
+        self.assertFalse(runtime_profiles.sees_first_image(None), "a card that names none is a framebuffer game")
 
 
 if __name__ == "__main__":

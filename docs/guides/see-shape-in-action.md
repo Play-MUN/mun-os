@@ -9,7 +9,7 @@ off. To make a package
 of your own, follow [dress the console in your game](shape-your-game.md);
 the rules are in [MUN Shape](../shape.md).
 
-![A pre-screen dressed in Reef: a coral sea with its portal behind the time, the title and its row](../images/opening.en.jpg)
+![A pre-screen dressed in Reef: a coral sea with its portal open under the time, the title and Play](../images/opening.en.jpg)
 
 ## What a dressed card holds
 
@@ -76,7 +76,7 @@ plays the draft of Shape motion (`shape mun-shape/1 with motion (draft
 motion in its v1 look
 ([MUN Shape motion](../shape-motion.md#trying-it)).
 
-If none records it, get v0.1.0-dev.6
+If none records it, get v0.1.0-dev.6 or later
 ([getting started](../getting-started.md#3-the-image)) or build one with
 `./mun dev build`
 ([build the image yourself](../getting-started.md#build-the-image-yourself)).
@@ -112,7 +112,7 @@ If none records it, get v0.1.0-dev.6
    an animation.
 
 5. **Come back.** When the game ends, the world is already in place: a short
-   fade, no arrival, even under the *Session ended* dialog.
+   fade, no arrival, and nothing to answer after a normal exit.
 
 6. **Eject safely** (*Eject safely* on its row). The world leaves with its
    out transition once the console has released the card; the window then

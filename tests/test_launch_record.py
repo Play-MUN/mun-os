@@ -240,7 +240,7 @@ class WhatALaterLauncherFinds(Recorded):
     def test_the_session_this_launcher_took_over_stays_open(self):
         sid = self.cut_short("boot-1")
         later = self.record("boot-1")
-        self.assertEqual(later.close_unfinished(keep=sid), {})
+        self.assertEqual(later.close_unfinished(keep={sid}), {})
         self.assertEqual(list(later.unfinished()), [sid])
 
     def test_a_finished_session_is_not_touched(self):

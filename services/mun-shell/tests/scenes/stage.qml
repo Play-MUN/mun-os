@@ -16,6 +16,8 @@ Stage {
     readonly property var config: CONFIG
     property int frames: 0
     property int next: 0
+    // Every opacity Restart has had on the arc since the probe before.
+    property var fades: null
 
     visibility: Window.Windowed
     width: config.width
@@ -55,14 +57,28 @@ Stage {
         return found
     }
 
+    // The ways on the welcome shows when the answer could not be kept.
+    function failedWays() {
+        if (!stage.find(stage.contentItem, "stageWelcomeFailed").visible)
+            return []
+        return ["again", "without", "unsaved"].map(key => ({ key: key, option: stage.find(stage.contentItem, "stageWelcome-failed-" + key) }))
+            .filter(way => way.option).map(way => ({ key: way.key, chosen: way.option.chosen }))
+    }
+
     function probe(label) {
         const arc = stage.find(stage.contentItem, "stageArc")
         const nodes = {}
         for (const destination of arc.destinations) {
             const node = stage.find(arc, "stageNav-" + destination.key)
             const at = node.mapToItem(null, 0, 0)
-            nodes[destination.key] = { x: at.x, y: at.y, chosen: node.chosen }
+            nodes[destination.key] = { x: at.x, y: at.y, chosen: node.chosen, shown: node.visible ? node.opacity : 0 }
         }
+        const faded = stage.fades || []
+        if (stage.fades === null) {
+            const restart = stage.find(arc, "stageNav-restart")
+            restart.opacityChanged.connect(() => stage.fades.push(restart.opacity))
+        }
+        stage.fades = []
         const settings = stage.find(stage.contentItem, "stageSettings")
         const games = stage.find(stage.contentItem, "stageGames")
         const option = settings.options[settings.optionIndex]
@@ -83,11 +99,24 @@ Stage {
                 return { shown: stage.find(stage.contentItem, "stagePads").visible, batteries: batteries }
             })(),
             powered: stage.powered, intro: stage.find(stage.contentItem, "shortIntro") !== null,
-            pairing: (p => ({ shown: p.shown, phase: p.phase, name: p.name, left: p.secondsLeft, address: p.address }))(
+            // `plate`: what it says after the first start, once it is asked.
+            pairing: (p => ({ shown: p.shown, phase: p.phase, name: p.name, left: p.secondsLeft, address: p.address,
+                              whole: p.shown && p.bilingual,
+                              marks: { large: stage.find(p, "stagePairingMark").visible,
+                                       bar: stage.find(stage.contentItem, "stageBarMark").visible },
+                              veil: stage.find(p, "stagePairingVeil").opacity,
+                              plate: stage.find(p, "stagePairingPlate").up ? [stage.find(p, "stagePairingAsk").text,
+                                                                             stage.find(p, "stagePairingHow").text] : null }))(
                 stage.find(stage.contentItem, "stagePairing")),
             welcome: stage.find(stage.contentItem, "stageWelcome").shown,
             welcomeStep: stage.find(stage.contentItem, "stageWelcome").step,
             internetChoice: stage.find(stage.contentItem, "stageWelcome").internetChoice === 0 ? "yes" : "no",
+            // The answer being kept, the wait said, and the choice when it
+            // could not be.
+            keeping: stage.find(stage.contentItem, "stageWelcome").keeping,
+            waiting: stage.find(stage.contentItem, "stageWelcomeWait").visible,
+            failed: (stage.failedWays().find(way => way.chosen) || { key: "" }).key,
+            failedWays: stage.failedWays().map(way => way.key),
             welcomed: ShellSettings.welcomed, language: ShellSettings.language, internet: NetworkControl.internet,
             header: stage.find(stage.contentItem, "stageHeader").visible
                 ? stage.find(stage.contentItem, "stageHeader").title : "",
@@ -96,7 +125,7 @@ Stage {
             family: stage.find(stage.contentItem, "stageClock").fontInfo.family,
             backdrop: stage.find(stage.contentItem, "stageBackdrop").status === Image.Ready,
             moon: stage.find(stage.contentItem, "stageMoon").status === Image.Ready,
-            nodes: nodes,
+            nodes: nodes, fades: faded,
             settings: { shown: settings.visible, active: settings.active, level: settings.level, section: settings.sectionKey,
                         sections: settings.sections.map(s => s.key),
                         options: settings.options.map(o => ({ kind: o.kind, label: o.label, value: o.value || "" })),
@@ -113,21 +142,41 @@ Stage {
                      more: (m => ({ shown: m.visible, selected: m.selected, place: m.place }))(
                          stage.find(games, "stageMoreGames")) },
             universe: (u => ({ shown: u.visible, active: u.active, index: u.index, parts: u.parts.map(p => p.title),
-                               intro: stage.find(u, "stageUniverseIntro").text }))(
+                               state: stage.find(u, "stageUniverseState").text, text: stage.find(u, "stageUniverseText").text,
+                               // The pictures that show at the right, by their part.
+                               pictures: u.parts.map(p => p.key)
+                                   .filter(key => stage.find(stage.contentItem, "stageScene-" + key).opacity > 0) }))(
                 stage.find(stage.contentItem, "stageUniverse")),
+            notice: (n => n.shown ? { text: stage.find(n, "stageNoticeText").text, detail: stage.find(n, "stageNoticeDetail").text,
+                                      icon: n.notice.icon } : null)(stage.find(stage.contentItem, "stageNotices")),
+            // Where the notice's plate and the time in a game's world are, top and foot.
+            tops: ["stageNotice", "stageWorldClockGlass"].map(name => stage.find(stage.contentItem, name)).map(
+                item => (at => [at.y, at.y + item.height])(item.mapToItem(stage.contentItem, 0, 0))),
+            badge: (h => h.visible ? h.badge : "")(stage.find(stage.contentItem, "stageHeader")),
             hints: stage.find(stage.contentItem, "stageHints") ? stage.find(stage.contentItem, "stageHints").hints.map(h => h.button) : [],
             starting: stage.starting,
             home: (() => {
-                const home = stage.find(stage.contentItem, "stageHome"), panel = stage.find(stage.contentItem, "stageHomePanel")
-                return { shown: home.visible, chosen: home.chosen, mode: home.mode, title: panel.title, origin: panel.origin,
-                         note: home.note, action: home.action, last: ShellSettings.lastGame }
+                const home = stage.find(stage.contentItem, "stageHome")
+                const words = name => (label => label.visible ? label.text : "")(stage.find(home, "stageHome" + name))
+                const drawn = image => image.visible && image.opacity > 0 && image.status === Image.Ready
+                return { shown: home.visible, chosen: home.chosen, active: home.active, mode: home.mode, eyebrow: words("Eyebrow"),
+                         title: words("Title"), place: words("Place"), when: words("When"), note: words("Note"),
+                         actions: home.actions.map(a => a.label), action: home.action, focused: home.focused,
+                         cover: drawn(stage.find(home, "stageHomeCover")), fan: stage.find(home, "stageHomeFan").visible,
+                         behind: stage.find(stage.contentItem, "stageWorld").parent.behind,
+                         motion: (m => ({ running: m.running, ticks: m.ticks, steps: m.steps, things: m.things }))(
+                             stage.find(stage.contentItem, "stageMotion")),
+                         ground: drawn(stage.find(stage.contentItem, "stageHomeGround").children[2]),
+                         room: drawn(stage.find(stage.contentItem, "stageRoom")), last: ShellSettings.lastGame }
             })(),
             world: (() => {
                 const panel = stage.find(stage.contentItem, "stageWorldPanel")
                 const cover = stage.find(panel, "stageWorldCover")
                 return { open: games.worldOpen, index: games.worldIndex, title: panel.visible ? panel.title : "",
+                         titleCut: stage.find(panel, "stageWorldTitle").truncated,
                          actions: games.worldOpen ? games.worldActions.map(a => a.label) : [],
                          drawn: stage.find(stage.contentItem, "stageWorld").parent.drawn, phase: Shape.phase, source: Shape.source,
+                         sounds: SystemSounds.gameSounds,
                          detail: stage.find(stage.contentItem, "stageWorld").detail,
                          event: stage.find(stage.contentItem, "stageWorld").parent.lastEvent,
                          events: stage.find(stage.contentItem, "stageWorld").parent.events,
@@ -213,9 +262,14 @@ Stage {
                 for (const name in step.set)
                     stage[name] = step.set[name]
             // What the console's input would report (src/controllers.h).
+            if (step.patience)
+                stage.find(stage.contentItem, "stageWelcome").patience = step.patience
             if (step.controllers)
                 for (const name in step.controllers)
                     Controllers[name] = step.controllers[name]
+            // Whether the console is connected, as the notices see it.
+            if (step.online !== undefined)
+                stage.find(stage.contentItem, "stageNotices").online = step.online
             if (step.load !== undefined)
                 load.busy = step.load
             if (step.probe)

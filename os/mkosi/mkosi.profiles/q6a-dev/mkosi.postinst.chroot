@@ -48,3 +48,13 @@ for unit in alsa-restore.service alsa-state.service; do
 done
 echo "q6a-dev: alsa-restore and alsa-state masked"
 
+
+# Vulkan: Turnip, whole, and no other driver, or a game could be given one that
+# is not the GPU.
+drivers="$(ls /usr/share/vulkan/icd.d /etc/vulkan/icd.d 2>/dev/null | grep '\.json$' || true)"
+case "$drivers" in
+    freedreno_icd.*.json) [ "$(echo "$drivers" | wc -l)" = 1 ] ;;
+    *) false ;;
+esac || { echo "q6a-dev: the Vulkan drivers are not Turnip alone: ${drivers:-none}" >&2; exit 1; }
+missing="$(ldd /usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so | grep 'not found' || true)"
+[ -z "$missing" ] || { echo "q6a-dev: Turnip needs libraries the image lacks:" >&2; echo "$missing" >&2; exit 1; }

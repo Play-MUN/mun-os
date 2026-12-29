@@ -29,7 +29,10 @@ inserta MUN Collect, lo juega y sale, retira la tarjeta y apaga, y otra vez
 con la tarjeta vestida con Reef, cuyo movimiento debe reproducir el shell. Se
 ejecuta sobre los archivos de cada versión preliminar, desde un borrador de
 la versión, antes de publicarlos, y las notas de esa versión dan el
-resultado: la v0.1.0-dev.6 pasó en los cinco ([su ejecución](https://github.com/Play-MUN/mun-os/actions/runs/50836996392)). En
+resultado: la v0.1.0-dev.6 pasó en los cinco ([su ejecución](https://github.com/Play-MUN/mun-os/actions/runs/50836996392)).
+**La v0.1.0-dev.6.1 está pendiente** en todos los ordenadores de la tabla
+hasta que el flujo se ejecute sobre sus archivos; no hereda ningún resultado
+anterior. En
 Windows comprueba además el canal de control de la consola: sus pruebas,
 tres arranques seguidos y otra cuenta rechazada mientras el usuario de la
 consola se conecta; y una carpeta de perfil con acentos y espacios en el

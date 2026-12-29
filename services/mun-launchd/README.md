@@ -39,7 +39,7 @@ saves: [docs/saves.md](../../docs/saves.md).
 3. It creates `/run/mun/launch/<sid>/` (root:mun-game 0750, `work/`
    owned by the game user) and asks cardd, over the root-only control socket,
    to copy the entry there. cardd reads the file from its private mount
-   (regular file only, ≤ 64 MiB, no symlinks, and it must start as a
+   (regular file only, ≤ 192 MiB, no symlinks, and it must start as a
    little-endian 64-bit ELF for AArch64; anything else is `entry_not_executable`
    and nothing is copied), writes `game.part`, and only when complete makes it
    `0555` and renames it to `game`. If the card goes away during the copy,
@@ -64,7 +64,8 @@ saves: [docs/saves.md](../../docs/saves.md).
    a directory save's last write if there is one, removes the session
    directory and starts the shell. The shell reads `/run/mun/launch/last-result.json` at start
    or receives the result over the socket a moment later; either way it skips
-   the splash and shows what happened until the player acknowledges. The
+   the splash. It acknowledges a normal result by itself; a problem stays in
+   a dialog until the player answers. The
    acknowledgement is persisted by launchd; if launchd was down at that moment
    the shell repeats it on reconnection, so the same result is never shown twice.
    A failed staging (bad entry, card gone) never stops the shell: the result
@@ -73,6 +74,37 @@ saves: [docs/saves.md](../../docs/saves.md).
 A `linux-arm64-gl-v0` game's first picture is noted in the launch record
 (`first_image`), and a session that has shown none 120 s after its unit
 started ends as `no_image` ([runtime](../../docs/runtime.md#first-picture)).
+So does a `linux-arm64-wayland-v0` game's, by the time its compositor reports.
+
+For a `linux-arm64-wayland-v0` game there are two steps more. Its cache is
+looked at while the dashboard is still on screen, on a thread of its own and
+for at most 5 s. And between the shell's stop and the game's start the launcher
+starts the session's compositor and waits for its picture and for its answer to
+a connection of the launcher's own; at the end it stops
+it after the game, and the shell comes back only once systemd says that it has
+ended ([runtime](../../docs/runtime.md#compositor)). While the player waits for
+one of these the launcher looks every 0.1 s instead of 0.5 s.
+
+## The code
+
+`launchd.py` has the socket, the session's states and their order. What each
+step does is in a module of its own, which does not know the session's states:
+
+| Module | Answers |
+| --- | --- |
+| `runtime_profiles.py` | what a profile grants, tells its games and needs of the console |
+| `session_display.py` | the display of one session, the same steps for the three kinds: read, take, ready, first picture, lost, close |
+| `display_hold.py` | the display's mode, kept from the shell to a game or a compositor |
+| `session_compositor.py` | the session's compositor: its unit, its two reports, its opening and its certain end; and, at the launcher's start, the end of those an earlier one left |
+| `lifeline.py` | that the compositor answers a client, and the instant it fell, by a connection of the launcher's own |
+| `first_image.py` | whether the game has shown a picture, when, and whether its time is over |
+| `game_end.py` | why a session whose game ended by itself ended |
+| `gpu_fault.py` | whether the kernel says the GPU failed under this game |
+| `lost_games.py` | the games an earlier launcher left running that this one cannot take up: their end, asked for until systemd confirms it |
+| `shell_control.py` | stopping the shell, starting it and knowing that it is back |
+| `game_cache.py` | the game's cache for this launch, and the volume of all of them |
+| `card_link.py`, `save_gate.py`, `directory_saves.py`, `save_units.py`, `launch_frames.py` | the card service, a game's saves and the messages' bounds |
+| `preflight.py`, `system_button.py`, `launch_record.py`, `play_time.py`, `front_display.py`, `performance.py` | what refuses a launch, the button that leaves a game, the record of launches, how long each game has been played, the front display, the processors' and the GPU's speed |
 
 From the moment a launch is accepted until the shell is back, the launcher
 reads the system button (`system_button.py`): held for a second, it cancels
@@ -86,6 +118,8 @@ Each of these steps leaves a line in the launch record
 (`launch_record.py`, `/var/lib/mun/launchd/launches.jsonl`), synced to
 permanent storage before the next step: after a loss of power it is the only
 trace of how far a launch got ([runtime](../../docs/runtime.md#launch-record)).
+Beside it, `play-time.json` holds how long each game has been played
+([runtime](../../docs/runtime.md#time-played)).
 The unit's `StateDirectory=` is the one place outside `/run/mun` the
 launcher may write.
 
@@ -100,28 +134,40 @@ DRM class (card and render nodes), the ALSA class and evdev, groups `video`,
 `render`, `audio`, `input`, 2 GiB and 64 tasks, and sets
 `SDL_VIDEODRIVER=kmsdrm`, `SDL_AUDIODRIVER=alsa`, `ALSOFT_DRIVERS=alsa` so
 SDL and OpenAL Soft do not probe display and sound servers the console does
-not run. Every game receives `MUN_RUNTIME_PROFILE`.
+not run. `linux-arm64-wayland-v0` (beta) grants the GPU's render nodes, never the
+display's card, with ALSA and evdev, the groups `render`, `audio` and `input`,
+2 GiB and 128 tasks, a cache between sessions and the socket of its
+compositor. The table is `PROFILES` in `runtime_profiles.py`. Every game receives `MUN_RUNTIME_PROFILE`.
 
 The game user is a member of no device group: systemd gives a unit every
 group its user belongs to, so a membership would reach every game whatever
 its profile. Each profile names its groups itself (`SupplementaryGroups=`),
 and `deploy/sysusers.conf` only creates the user and makes sure the four
-groups exist. The image installs the system libraries the GL profile
-promises and records their versions in its BUILD-INFO.
+groups exist. The image installs the system libraries the GL and Wayland
+profiles promise and records their versions in its BUILD-INFO.
 
-Input devices are allowed for reading only (`char-input r`) in both
-profiles. An event written to an input device is delivered to the whole
+Input devices are allowed for reading only (`char-input r`) in every
+profile. An event written to an input device is delivered to the whole
 console as if a key had been pressed, so a game with write access could type
 on the console's keyboard. Reading, and grabbing a device, need no write
 access; force feedback and keyboard LEDs do, and games do not get them.
 
 Shared memory and IPC are the session's own: the unit has a tmpfs of its
 own on `/dev/shm` (`TemporaryFileSystem=`, mode 1777, `nosuid,nodev`, 128 MiB
-for `linux-arm64-v0` and 512 MiB for `linux-arm64-gl-v0`, charged to the
+for `linux-arm64-v0` and 512 MiB for the others, charged to the
 unit's memory) and an IPC namespace of its own (`PrivateIPC=yes`), which
 also brings its own `/dev/mqueue`. In the system's `/dev/shm` a game's files
 outlived it, counted against no session and readable by the next card's
 game.
+
+The unit also has a `/run/host` of its own with one file,
+`container-manager` (systemd's container interface). SDL and Godot take it
+to mean that udev cannot tell them of a controller that arrives, which is so
+under `PrivateNetwork=yes`, and watch `/dev/input` themselves. Without it a
+controller switched off and on again during a game was back for the console
+and never for the game. The file is on a tmpfs of the unit's so that the
+console's own `/run/host` stays empty: there it would tell the system itself
+that it runs in a container.
 
 ## Game environment
 
@@ -170,6 +216,12 @@ game's own read-only mount.
   also for a game adopted after a launcher restart (the grace starts at
   adoption). The service never assumes a card is still present without cardd
   saying so.
+- `systemctl stop --no-block` only asks for the end, here and with the system
+  button. Until systemd says that the unit is inactive or failed, with no job
+  waiting, the session keeps its directory, the clocks and the display, in the
+  state `stopping`. A request that systemd refused or did not answer is made
+  again every five seconds, unless the unit is stopping or has a job already.
+  The session is closed once, for the reason it was stopped.
 - Continuity on reconnection is proven by cardd's insertion token stored in
   the session, never by the slot (which restarts at `c1`). If the token
   differs because cardd itself restarted, the same serial, card id and content
@@ -216,8 +268,12 @@ game's own read-only mount.
 - Every game unit carries `OnSuccess=` and `OnFailure=`
   `mun-launch-cleanup@<sid>.service`: whenever the unit stops (exit 0,
   stop, crash, kill, non-zero exit), systemd itself starts that oneshot unit,
-  which removes the staged copy and, if no launcher is active and no other
-  game unit runs, starts the shell. No dependency on launchd being alive. It
+  which removes the staged copy and, if no launcher is active, no other
+  game unit is left and the display is free, starts the shell. Anything else,
+  a question systemd does not answer included, it leaves to the restore unit:
+  its own time is 10 s for everything, and its questions add up to less. Should
+  it fail or be killed all the same, its `OnFailure=` asks for that unit.
+  No dependency on launchd being alive. It
   is a unit of its own, in the host's mount namespace, not an
   `ExecStopPost=` of the game unit: every process of the game unit gets its
   `MountImages=`, and while the card service holds the card read-write for
@@ -227,7 +283,13 @@ game's own read-only mount.
   `Result` is now only the game's.
 - `mun-launchd.service` has `Restart=always`, one second apart, no start
   limit (`StartLimitIntervalSec=0`) and `OnFailure=` the restore unit, which
-  starts the shell if no game unit is running. With the default limit a
+  ends a compositor whose session is over, waits until the display is free
+  (the launcher's own rule, [runtime](../../docs/runtime.md#compositor)) and
+  starts the shell if no game unit is left. It asks once a second, 5 s at most
+  for each question, for as long as systemd does not say who has the console;
+  the journal says what it waits for, at once and every sixty looks
+  (`journalctl -u mun-shell-restore`). It leaves the shell to a launcher that
+  is back. With the default limit a
   launcher that failed quickly a few times stayed failed until the next
   boot. Each failed run still passes through the failed state before it
   restarts, which is what triggers `OnFailure=`.
@@ -236,14 +298,29 @@ game's own read-only mount.
   scheduled step, a tick): its traceback goes to the journal once and the
   launcher goes on supervising. The shell is answered `launcher_error` for
   a `launch` or a `release` that failed so (`launch_result {accepted:
-  false}`, `released {ok: false}`), a game `save_failed`. Only a launcher
-  that cannot wait for events at all ends, and is restarted.
+  false}`, `released {ok: false}`), a game `save_failed`. A tick that
+  systemd does not tell how the game is ends nothing: the next one asks again.
+  Only a launcher that cannot wait for events at all ends, and is restarted;
+  and one that at its start is not told which games there are, which then
+  leaves everything as it found it for the next.
 - On start, launchd reconciles: an active game unit with a `session.json` is
-  adopted and supervised to its end; stale units are stopped and stale session
-  directories removed and reported as an `interrupted` result, so a player who
-  pressed Play just before the launcher died is told instead of silently
-  getting the shell back; if nothing is running the shell is started.
-  The record is the session as the launcher knows it, the card's identity
+  adopted and supervised to its end; stale session directories are removed and
+  reported as an `interrupted` result, so a player who pressed Play just
+  before the launcher died is told instead of silently getting the shell back;
+  if nothing is running the shell is started.
+- A game that is still there and cannot be adopted, its record missing,
+  unreadable or with neither the `serial` nor the `card_id` of a game, is ended
+  (`lost_games.py`). `systemctl stop --no-block` only asks for it, so nothing
+  is given back on the request: until systemd says that the unit is inactive or
+  failed, with no job waiting, its directory, the clocks,
+  its compositor and its place in the launch record stay as they were, the
+  launcher's state is `stopping` and a `launch`, a `select` or a `release` is
+  refused. The launcher serves its clients meanwhile and looks at every tick; a
+  question without an answer is asked again a second later, the request to stop
+  every five, and the journal says what is waited for. Then the session is
+  closed as `interrupted`, or keeps the result it already had, with what that
+  says of its saves; its compositor is ended after it, and the shell started.
+- That record is the session as the launcher knows it, the card's identity
   included: written when the unit starts and written anew, whole or not
   at all, whenever the session learns its card's edition (from an
   `edition` event or a snapshot of its own insertion) or is re-verified on
@@ -472,8 +549,8 @@ service). Per session:
   at `STALE_PAYLOADS_MAX` of them or at the bound, until they can be
   (`save_failed`, nothing sent, tried again at each save point). The
   bound is what the launch store has room for (*Where the executable
-  crosses*): one tmpfs of 128 MiB holds the staged executable (at most
-  64 MiB), the game's working directory and the session's directory,
+  crosses*): one tmpfs of 256 MiB holds the staged executable (at most
+  192 MiB), the game's working directory and the session's directory,
   and a payload of the largest save a card may declare (8 MiB) is about
   10.7 MiB. The record and four payloads are 53.4 MiB; with the largest
   executable, 117.4 MiB, which leaves the game's directory 10.6 MiB,
@@ -554,8 +631,9 @@ shell words the notes under the result line, in the danger colour when
 `ok` is false. `message` says the same in a sentence for the journal.
 
 `launchd.py release <serial>` is the safe-removal CLI used by the laboratory tool: it
-refuses with `in_use` while a session uses that card, otherwise asks the card
-service to release it and prints the JSON reply. It releases whatever card
+refuses with `in_use` while a session uses that card, or a game whose package
+is on that medium, otherwise asks the card service to release it and prints
+the JSON reply. It releases whatever card
 of that serial is in the reader when the request is handled;
 `--insertion <token>` (as `cards` prints it) limits it to that insertion, as
 the shell's own requests are (`release {serial, insertion}`).
@@ -570,7 +648,7 @@ unplugging it.
 
 cardd's mounts live in its private mount namespace; launchd never sees them.
 The copy is the only thing that crosses, into `/run/mun/launch`, an
-exec-capable tmpfs (`run-mun-launch.mount`, 128 MiB, `nosuid,nodev`)
+exec-capable tmpfs (`run-mun-launch.mount`, 256 MiB, `nosuid,nodev`)
 shared by both services because plain directories under `/run/mun` are
 the same tmpfs in every namespace. `/run` itself stays `noexec`.
 
@@ -605,8 +683,9 @@ Two ways, the same files. A MUN OS image build (`os/`) runs
 helper, the exec tmpfs, the cleanup and restore units, the launcher unit and
 `mun-performance` with its unit (started only by the launcher),
 and `deploy/sysusers.conf` (the `mun-game` user and the groups the profiles name). Its
-runtime packages and the GL profile's libraries (`deploy/packages`,
-`deploy/runtime-linux-arm64-gl-v0.packages`) are in `os/mkosi/mkosi.conf`
+runtime packages and the libraries of the GL and Wayland profiles
+(`deploy/packages`, `deploy/runtime-linux-arm64-gl-v0.packages`,
+`deploy/runtime-linux-arm64-wayland-v0.packages`) are in `os/mkosi/mkosi.conf`
 and in the image's BUILD-INFO.
 
 ## Operate

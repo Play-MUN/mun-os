@@ -137,7 +137,7 @@ class IconAtlasTests(unittest.TestCase):
         self.assertEqual({name: entry["sha256"] for name, entry in index.items()}, icons,
                          "run tools/icon_atlas.py after changing an icon")
         # Every icon the stage names exists.
-        named = set(re.findall(r'"((?:nav|set)-[a-z]+|mun-wordmark)"', "".join(
+        named = set(re.findall(r'"((?:nav|set)-[a-z]+|mun-wordmark(?:-[a-z]+)?)"', "".join(
             path.read_text(encoding="utf-8") for path in (SHELL / "qml" / "stage").glob("*.qml"))))
         self.assertTrue(named, "the stage names its icons")
         self.assertLessEqual(named, set(index), "an icon the stage names is not in the atlas")

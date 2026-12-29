@@ -53,6 +53,12 @@ constexpr int kMotionMaxSide = 2048;
 // 16-bit indices (4 vertices a quad).
 constexpr size_t kMaxDrawItems = 8192;
 constexpr size_t kMaxRunQuads = 65536 / 4 - 1;
+// A plane is drawn as the cells of this many pixels a side in which it has
+// something, joined into at most kMaxPlaneBoxes boxes; and the frames whose
+// box is remembered, at most (past them a frame is drawn whole).
+constexpr int kPlaneCell = 8;
+constexpr size_t kMaxPlaneBoxes = 256;
+constexpr qsizetype kMaxFrameBoxes = 16384;
 
 // The marker that names the insertion whose motion is being decoded (Shape
 // reads it at start): in the runtime directory, which outlives the shell's
@@ -256,6 +262,10 @@ public:
         const auto *that = static_cast<const SpriteMaterial *>(other);
         return texture == that->texture ? 0 : texture < that->texture ? -1 : 1;
     }
+    // Drawn with nothing of what is under it showing: the renderer then
+    // draws it first and leaves out what it covers.
+    bool hides() const { return !flags().testFlag(Blending); }
+    void setHides(bool hides) { setFlag(Blending, !hides); }
     QSGTexture *texture = nullptr;    // the root's
 };
 
@@ -314,12 +324,79 @@ const QSGGeometry::AttributeSet &spriteAttributes()
     return set;
 }
 
+spritetrim::Image pixelsOf(const QImage &image)
+{
+    return {reinterpret_cast<const std::uint32_t *>(image.constBits()), int(image.bytesPerLine() / 4), image.width(),
+            image.height()};
+}
+
+// The frame of a sheet a thing shows, as a key.
+struct FrameKey {
+    int image;
+    spritetrim::Box part;
+    bool operator==(const FrameKey &) const = default;
+};
+size_t qHash(const FrameKey &key, size_t seed = 0)
+{
+    return qHashMulti(seed, key.image, key.part.x, key.part.y, key.part.width, key.part.height);
+}
+
 class BatchRoot : public QSGNode {
 public:
     ~BatchRoot() override { qDeleteAll(textures); }
     std::shared_ptr<std::vector<QImage>> source;
     QHash<int, QSGTexture *> textures;
     std::vector<QSGGeometryNode *> runs;
+    // The quads of the run being gathered, kept for its memory.
+    std::vector<SpriteVertex> vertices;
+    qreal filled = 0;      // canvas pixels its quads cover, since updateBatches set it to 0
+
+    // What shows of the part of its image a thing is drawn from: looked for
+    // the first time that part is drawn, and remembered. A pixel more on
+    // each side, for things turned or drawn at a size of their own.
+    spritetrim::Box shownIn(const DrawItem &item)
+    {
+        const spritetrim::Box part{qRound(item.source.x()), qRound(item.source.y()), qRound(item.source.width()),
+                                   qRound(item.source.height())};
+        const FrameKey key{item.image, part};
+        const auto known = frames.constFind(key);
+        if (known != frames.cend())
+            return *known;
+        if (frames.size() >= kMaxFrameBoxes)
+            return part;
+        const spritetrim::Box shown = spritetrim::shown(pixelsOf((*source)[size_t(item.image)]), part, 1);
+        frames.insert(key, shown);
+        return shown;
+    }
+
+    // The quad of `box`, a part of what `item` is drawn from, where it falls
+    // in the item's place: mirrored within it, then turned about its centre.
+    void addQuad(const DrawItem &item, const spritetrim::Box &box, const QSizeF &size, const QRectF &sub)
+    {
+        const qreal across = item.target.width() / item.source.width(), down = item.target.height() / item.source.height();
+        const qreal left = (box.x - item.source.x()) * across, right = left + box.width * across;
+        const qreal top = (box.y - item.source.y()) * down, bottom = top + box.height * down;
+        const qreal hw = item.target.width() / 2, hh = item.target.height() / 2;
+        const float u0 = float(sub.x() + box.x / size.width() * sub.width());
+        const float u1 = float(sub.x() + (box.x + box.width) / size.width() * sub.width());
+        const float v0 = float(sub.y() + box.y / size.height() * sub.height());
+        const float v1 = float(sub.y() + (box.y + box.height) / size.height() * sub.height());
+        const QPointF c = item.target.center();
+        const qreal a = item.rotation * M_PI / 180, cs = std::cos(a), sn = std::sin(a);
+        const qreal side = item.mirror ? -1 : 1;
+        const auto corner = [&](qreal x, qreal y, float u, float v) {
+            const qreal dx = side * (x - hw), dy = y - hh;
+            vertices.push_back({float(c.x() + dx * cs - dy * sn), float(c.y() + dx * sn + dy * cs), u, v, float(item.opacity)});
+        };
+        corner(left, top, u0, v0);
+        corner(right, top, u1, v0);
+        corner(right, bottom, u1, v1);
+        corner(left, bottom, u0, v1);
+        filled += (right - left) * (bottom - top);
+    }
+
+private:
+    QHash<FrameKey, spritetrim::Box> frames;
 };
 
 class FrameRoot : public QSGNode {
@@ -511,6 +588,7 @@ void MotionScene::reload()
     };
     for (const QVariant &plane : m_motion.value("planes").toList())
         want(plane.toMap().value("image"));
+    const int planes = int(names.size());      // the planes' images are the first
     const QVariantMap sheets = m_motion.value("sheets").toMap();
     for (const QVariant &sheet : sheets)
         want(sheet.toMap().value("image"));
@@ -536,10 +614,12 @@ void MotionScene::reload()
             return;
         }
     }
+    const int reach = m_motion.value("look").toMap().value("sampling").toString() == QLatin1String("nearest") ? 0 : 1;
     const quint64 generation = m_generation;
     QPointer<MotionScene> self(this);
-    m_loader = std::thread([self, generation, root, names, marker] {
+    m_loader = std::thread([self, generation, root, names, marker, planes, reach] {
         auto images = std::make_shared<std::vector<QImage>>();
+        PlaneShapes shapes;
         QString failure;
         qint64 bytes = 0;
         for (const QString &name : names) {
@@ -589,13 +669,17 @@ void MotionScene::reload()
                 failure = QStringLiteral("its images decode to more than %1 bytes").arg(kMotionDecodedMaxBytes);
                 break;
             }
+            if (const int index = int(images->size()); index < planes) {
+                const spritetrim::Image pixels = pixelsOf(image);
+                shapes.insert(index, {spritetrim::pieces(pixels, kPlaneCell, reach, kMaxPlaneBoxes), spritetrim::opaque(pixels)});
+            }
             images->push_back(image);
         }
         if (!marker.isEmpty())
             QFile::remove(marker);
-        QMetaObject::invokeMethod(self, [self, generation, images, failure] {
+        QMetaObject::invokeMethod(self, [self, generation, images, shapes, failure] {
             if (self)
-                self->loaded(generation, images, failure);
+                self->loaded(generation, images, shapes, failure);
         }, Qt::QueuedConnection);
     });
 }
@@ -607,7 +691,8 @@ void MotionScene::fail(const QString &why)
     emit drawnChanged();
 }
 
-void MotionScene::loaded(quint64 generation, std::shared_ptr<std::vector<QImage>> images, const QString &failure)
+void MotionScene::loaded(quint64 generation, std::shared_ptr<std::vector<QImage>> images, const PlaneShapes &shapes,
+                         const QString &failure)
 {
     if (generation != m_generation)
         return;
@@ -630,6 +715,7 @@ void MotionScene::loaded(quint64 generation, std::shared_ptr<std::vector<QImage>
     {
         std::lock_guard<std::mutex> lock(m_mutex);   // the composer reads them
         m_images = images;
+        m_planeShapes = shapes;
         build();
     }
     qint64 bytes = 0;
@@ -2094,14 +2180,20 @@ QSGNode *MotionScene::updateBatches(QSGNode *old)
         return root;
     m_itemsDirty = false;
     const auto filtering = m_nearest ? QSGTexture::Nearest : QSGTexture::Linear;
+    // A plane drawn whole, by the boxes of it that show; anything else, by
+    // the one of its frame.
+    const auto planeOf = [&](const DrawItem &item) -> const PlaneShape * {
+        const auto shape = m_planeShapes.constFind(item.image);
+        const bool whole = shape != m_planeShapes.cend() && item.rotation == 0
+                           && item.source.size() == QSizeF((*m_images)[size_t(item.image)].size());
+        return whole ? &*shape : nullptr;
+    };
+    root->filled = 0;
     size_t run = 0;
     for (size_t i = 0; i < m_items.size();) {
         const int image = m_items[i].image;
-        size_t end = i + 1;
-        while (end < m_items.size() && m_items[end].image == image && end - i < kMaxRunQuads)
-            ++end;
         if (image < 0 || image >= int(m_images->size())) {
-            i = end;
+            ++i;
             continue;
         }
         QSGTexture *&texture = root->textures[image];
@@ -2110,6 +2202,29 @@ QSGNode *MotionScene::updateBatches(QSGNode *old)
             texture->setFiltering(filtering);
             texture->setMipmapFiltering(QSGTexture::None);
         }
+        const QSizeF size = texture->textureSize();
+        const QRectF sub = texture->normalizedTextureSubRect();
+        // A run: things of one image, one after the other, that all hide
+        // what is under them or none does.
+        const auto hides = [&](const DrawItem &item) {
+            const PlaneShape *plane = planeOf(item);
+            return plane && plane->opaque && item.opacity >= 1;
+        };
+        const bool opaque = hides(m_items[i]);
+        root->vertices.clear();
+        for (; i < m_items.size() && m_items[i].image == image && hides(m_items[i]) == opaque
+               && root->vertices.size() / 4 + kMaxPlaneBoxes <= kMaxRunQuads; ++i) {
+            const DrawItem &item = m_items[i];
+            if (const PlaneShape *plane = planeOf(item)) {
+                for (const spritetrim::Box &box : plane->boxes)
+                    root->addQuad(item, box, size, sub);
+            } else if (const spritetrim::Box box = root->shownIn(item); box.width > 0) {
+                root->addQuad(item, box, size, sub);
+            }
+        }
+        const int quads = int(root->vertices.size() / 4);
+        if (quads == 0)
+            continue;
         // A node joins the tree with its material and geometry set up:
         // Qt Quick's renderers visit it as soon as it is added.
         const bool fresh = run >= root->runs.size();
@@ -2122,37 +2237,17 @@ QSGNode *MotionScene::updateBatches(QSGNode *old)
             node->geometry()->setDrawingMode(QSGGeometry::DrawTriangles);
             node->setFlags(QSGNode::OwnsGeometry | QSGNode::OwnsMaterial);
         }
-        if (material->texture != texture) {
+        if (material->texture != texture || material->hides() != opaque) {
             material->texture = texture;
+            material->setHides(opaque);
             node->markDirty(QSGNode::DirtyMaterial);
         }
-        const int quads = int(end - i);
         QSGGeometry *geometry = node->geometry();
         if (geometry->vertexCount() != quads * 4)
             geometry->allocate(quads * 4, quads * 6);
-        auto *vertex = static_cast<SpriteVertex *>(geometry->vertexData());
+        std::memcpy(geometry->vertexData(), root->vertices.data(), root->vertices.size() * sizeof(SpriteVertex));
         quint16 *index = geometry->indexDataAsUShort();
-        const QSizeF size = texture->textureSize();
-        const QRectF sub = texture->normalizedTextureSubRect();
         for (int q = 0; q < quads; ++q) {
-            const DrawItem &item = m_items[i + size_t(q)];
-            float u0 = float(sub.x() + item.source.left() / size.width() * sub.width());
-            float u1 = float(sub.x() + item.source.right() / size.width() * sub.width());
-            const float v0 = float(sub.y() + item.source.top() / size.height() * sub.height());
-            const float v1 = float(sub.y() + item.source.bottom() / size.height() * sub.height());
-            if (item.mirror)
-                std::swap(u0, u1);
-            // corners, turned about the target's centre
-            const QPointF c = item.target.center();
-            const qreal hw = item.target.width() / 2, hh = item.target.height() / 2;
-            const qreal a = item.rotation * M_PI / 180, cs = std::cos(a), sn = std::sin(a);
-            auto corner = [&](qreal dx, qreal dy, float u, float v) {
-                return SpriteVertex{float(c.x() + dx * cs - dy * sn), float(c.y() + dx * sn + dy * cs), u, v, float(item.opacity)};
-            };
-            vertex[q * 4 + 0] = corner(-hw, -hh, u0, v0);
-            vertex[q * 4 + 1] = corner(hw, -hh, u1, v0);
-            vertex[q * 4 + 2] = corner(hw, hh, u1, v1);
-            vertex[q * 4 + 3] = corner(-hw, hh, u0, v1);
             const quint16 b = quint16(q * 4);
             const quint16 corners[6] = {b, quint16(b + 1), quint16(b + 2), b, quint16(b + 2), quint16(b + 3)};
             std::memcpy(index + q * 6, corners, sizeof corners);
@@ -2163,9 +2258,9 @@ QSGNode *MotionScene::updateBatches(QSGNode *old)
             root->runs.push_back(node);
         }
         ++run;
-        i = end;
     }
     m_runs = int(run);
+    m_filled = root->filled / (kCanvasWidth * kCanvasHeight);
     // the runs this frame does not use draw nothing
     for (size_t r = run; r < root->runs.size(); ++r) {
         QSGGeometry *geometry = root->runs[r]->geometry();

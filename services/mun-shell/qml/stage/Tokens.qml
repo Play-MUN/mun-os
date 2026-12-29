@@ -17,7 +17,7 @@ QtObject {
     // Where a game is kept, under its title: sampled from the design.
     readonly property color origin: "#E3C58E"
     // How opaque the dark plates are over the sky or a game's world (the
-    // game's panel, the search field, Universe's cards): enough for their
+    // game's panel, the search field): enough for their
     // text, little enough that what is behind them still shows.
     readonly property real plate: 0.5
     readonly property real plateFocused: 0.65

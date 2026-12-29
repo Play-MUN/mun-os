@@ -1,0 +1,68 @@
+# The compositor of one game's session: Weston's kiosk shell with the console's
+# module, started and stopped by the launcher (services/mun-launchd) for a
+# game of the profile linux-arm64-wayland-v0. %i is the session. Nothing
+# enables it and it never restarts: a compositor that ends ends its session.
+[Unit]
+Description=MUN game compositor (session %i)
+Documentation=file:///usr/share/doc/mun-compositor/README.md
+After=systemd-udevd.service mun-shell.service
+# One of them has the display. The launcher and mun-shell-restore.service wait
+# for this unit's end before they ask for the shell; this is for whatever else
+# starts it: the shell comes back to a display that this has let go of.
+Conflicts=mun-shell.service
+
+[Service]
+Type=exec
+User=mun-compositor
+# The game's group, the only one that can reach the socket: the runtime
+# directory is 0750 and the socket 0770 (UMask=). The game cannot write in the
+# directory, so what the launcher reads there is the compositor's own word.
+Group=mun-game
+SupplementaryGroups=video render input
+UMask=0007
+RuntimeDirectory=mun-compositor/%i
+RuntimeDirectoryMode=0750
+# The reports outlive a compositor that fails: the launcher reads them once
+# more, then cleans the directory (systemctl clean).
+RuntimeDirectoryPreserve=yes
+Environment=XDG_RUNTIME_DIR=/run/mun-compositor/%i
+Environment=MUN_SESSION=%i
+# gl: the board's GPU puts the pictures together, or the compositor does not
+# start. A profile without a GPU says pixman in a drop-in.
+Environment=MUN_COMPOSITOR_RENDERER=gl
+# Devices are opened as they are: the launcher has already stopped whoever had
+# the display, and the first to open its card is its master, with no
+# privilege. There is no session manager on the console to ask.
+Environment=LIBSEAT_BACKEND=noop
+# Its few shaders are not worth a directory of their own.
+Environment=MESA_SHADER_CACHE_DISABLE=true
+# --current-mode: the mode the display is in, which is the player's choice
+# (Settings, Resolution): the launcher keeps it from the shell to the game.
+ExecStart=/usr/lib/mun/weston/bin/weston --config=/usr/lib/mun/weston/weston.ini --socket=wayland-0 --renderer=${MUN_COMPOSITOR_RENDERER} --current-mode
+Restart=no
+# A compositor that does not answer is killed; the launcher waits for that.
+TimeoutStopSec=5
+
+# A ceiling, far above what the kiosk with one full-screen client holds:
+# only a fault reaches it, and it ends the session, not the console.
+MemoryMax=512M
+TasksMax=64
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+# Netlink: udev's events, a display or a keyboard plugged in during a game.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=char-drm rw
+DeviceAllow=char-input rw
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes

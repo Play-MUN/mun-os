@@ -528,6 +528,11 @@ Item {
         closeModal()
         host.powerOff()
     }
+    function askRestart() { openModal(panels.restart()) }
+    function restart() {
+        closeModal()
+        host.restart()
+    }
     Connections {
         target: PowerControl
         // On success the system goes down; a failure is explained.
@@ -538,6 +543,7 @@ Item {
             root.sound("error")
             root.openModal(PowerControl.lastAction === "reset"
                            ? panels.resetConsoleRefused(PowerControl.lastStatus, PowerControl.lastError)
+                           : PowerControl.lastAction === "restart" ? panels.restartFailed(PowerControl.lastError)
                            : panels.powerOffFailed(PowerControl.lastError))
         }
     }

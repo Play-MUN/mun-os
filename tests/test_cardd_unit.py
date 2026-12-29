@@ -62,7 +62,8 @@ class CardServiceBoundsTests(unittest.TestCase):
     """The unit's memory and task bounds against what the service was
     measured to need (services/mun-cardd/README.md): in a QEMU image guest,
     170 MiB at most, for the largest valid directory save written over an
-    earlier one while eight clients left 16 MiB unread; four tasks."""
+    earlier one while eight clients left 16 MiB unread; four tasks. The copy of
+    the running game's executable is charged to the service on top of that."""
 
     MEASURED_MEMORY = 170 * MIB
     MEASURED_TASKS = 4
@@ -70,8 +71,11 @@ class CardServiceBoundsTests(unittest.TestCase):
     def test_no_valid_save_is_slowed_or_cut_by_the_bounds(self):
         service = dict(unit_file("mun-cardd.service")["Service"])
         high, top = size(service["MemoryHigh"]), size(service["MemoryMax"])
-        self.assertGreaterEqual(high, self.MEASURED_MEMORY * 3 // 2, "half again above the measured peak")
+        import cardd
+        copy = cardd.STAGE_MAX_BYTES
+        self.assertGreaterEqual(high, copy + self.MEASURED_MEMORY, "the largest save beside the largest executable")
         self.assertGreater(top, high, "MemoryMax ends a runaway service only past MemoryHigh")
+        self.assertGreaterEqual(top, copy + self.MEASURED_MEMORY * 3 // 2, "half again above the measured peak")
         self.assertGreaterEqual(int(service["TasksMax"]), 8 * self.MEASURED_TASKS)
 
     def test_the_bounds_measured_with_are_the_service_s_own(self):

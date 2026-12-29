@@ -234,7 +234,8 @@ def download(entry: Dict[str, object], directory: Path, opener: Callable = urlli
 def collect(info: dict, out: Path, fetch_files: bool = True, get: Optional[Callable[[str], dict]] = None,
             opener: Callable = urllib.request.urlopen, report: Callable[[str], None] = print) -> dict:
     """Resolve every package of `info` (a BUILD-INFO) to its source and, with
-    `fetch_files`, download them under `out`; writes out/SOURCES.json."""
+    `fetch_files`, download them under `out`; writes out/SOURCES.json, which
+    also names the upstream archives the build compiled (`archives`)."""
     get = get or (lambda url: fetch_json(url, opener))
     sources: Dict[Tuple[str, str], List[str]] = {}
     using = built_using(info, opener)
@@ -253,7 +254,7 @@ def collect(info: dict, out: Path, fetch_files: bool = True, get: Optional[Calla
             report(f"{source} {version}: {len(listed)} files" + (f", {fetched} fetched" if fetched else ", present"))
         records.append({"source": source, "version": version, "binaries": sorted(built), "files": listed})
     manifest = {"format": FORMAT, "build_id": info.get("build_id"), "snapshot": (info.get("debian") or {}).get("snapshot"),
-                "sources": records}
+                "sources": records, "archives": info.get("pinned_sources") or []}
     out.mkdir(parents=True, exist_ok=True)
     (out / "SOURCES.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return manifest

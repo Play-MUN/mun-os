@@ -5,6 +5,9 @@
 # whether or not the launcher is alive.
 [Unit]
 Description=Clean up after game session %i
+# However it fails, killed at its limit included, the way back to the shell is
+# still seen to. With a launcher there that unit does nothing.
+OnFailure=mun-shell-restore.service
 
 [Service]
 Type=oneshot

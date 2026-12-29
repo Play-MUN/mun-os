@@ -114,7 +114,7 @@ class ValidatorTests(unittest.TestCase):
             "cover-too-big": "cover_too_large", "cover-not-png": "cover_invalid",
             "game-without-entry": "manifest_field",
         }
-        self.assertEqual(set(expected) | {"valid", "game", "game-bad-entry", "game-gl", "cover-near-limit", "full"}, set(image.VARIANTS))
+        self.assertEqual(set(expected) | {"valid", "game", "game-bad-entry", "game-gl", "game-wayland", "cover-near-limit", "full"}, set(image.VARIANTS))
         for variant, code in expected.items():
             with self.assertRaises(CardError, msg=variant) as ctx:
                 validate_card(DirectorySource(self.staged(variant)))
@@ -278,6 +278,29 @@ class ValidatorTests(unittest.TestCase):
         with self.assertRaises(CardError):
             image.populate(tmp / "nogl", "game-gl")
         self.assertEqual(info.access, "copy", "no access field: the default")
+
+    def test_the_wayland_variant_differs_from_the_gl_one_in_its_profile_alone(self):
+        # docs/runtime.md: the profile decides how a game is run, never what its package may carry.
+        tmp = Path(tempfile.mkdtemp(prefix="mun-wl-")); self.addCleanup(shutil.rmtree, tmp, True)
+        fake = tmp / "engine"; fake.write_bytes(b"\x7fELF fake"); fake.chmod(0o755)
+        data = tmp / "data"; data.mkdir(); (data / "game.pck").write_bytes(b"pck")
+        saves = {"directory": "saves", "units": ["*.sav"], "checks": ["any"], "max_bytes": 65536}
+        for extra in ({}, {"access": "mount"}, {"content_dir": data}, {"content_dir": data, "saves": saves}):
+            with self.subTest(**extra):
+                manifests = {}
+                for variant in ("game-gl", "game-wayland"):
+                    staging = Path(tempfile.mkdtemp(dir=tmp))
+                    image.populate(staging, variant, game_binary=fake, **extra)
+                    manifests[variant] = (staging / MANIFEST).read_text()
+                    info = validate_card(DirectorySource(staging))
+                    self.assertEqual(info.access, "mount" if extra else "copy")
+                    self.assertEqual((staging / "content" / "game.pck").exists(), "content_dir" in extra)
+                self.assertEqual(info.profile, "linux-arm64-wayland-v0")
+                self.assertEqual(manifests["game-gl"].replace('"linux-arm64-gl-v0"', '"linux-arm64-wayland-v0"'),
+                                 manifests["game-wayland"])
+        with self.assertRaises(CardError) as refused:
+            image.populate(Path(tempfile.mkdtemp(dir=tmp)), "game-wayland")
+        self.assertEqual((refused.exception.code, "game-wayland" in str(refused.exception)), ("game_binary_missing", True))
 
     def test_a_card_can_have_its_own_identifier_and_version(self):
         # What the Game Card guide asks an author to choose; the console's own

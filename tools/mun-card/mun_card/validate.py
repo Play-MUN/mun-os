@@ -21,7 +21,9 @@ KINDS = ("test", "game")
 ARCHITECTURES = ("aarch64",)
 # linux-arm64-gl-v0 is provisional (docs/runtime.md): measured in QEMU guests
 # only, not yet qualified on the official hardware.
-PROFILES = ("linux-arm64-v0", "linux-arm64-gl-v0")
+# linux-arm64-wayland-v0 is in beta (docs/runtime.md, "Compositor"): a console
+# image without the session compositor refuses it before anything starts.
+PROFILES = ("linux-arm64-v0", "linux-arm64-gl-v0", "linux-arm64-wayland-v0")
 # How a game reaches its content during play (docs/runtime.md): `copy` stages the
 # entry alone into RAM (docs/runtime.md); `mount` additionally gives the unit a
 # read-only view of content.root. Default copy, as before.

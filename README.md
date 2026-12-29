@@ -6,11 +6,13 @@ MUN OS is the open operating system of MUN, an independent video game console
 in development: it plugs into your TV, and your games stay on it to play
 offline. You can try it on your computer today, as a virtual console.
 
-> **v0.1.0-dev.6 is a development preview:** an experimental ARM64 image for
-> a virtual console, not the console itself.
+> **These pages describe v0.1.0-dev.6.1**, a development preview: an
+> experimental ARM64 image for a virtual console, not the console itself.
+> Until it is on the [releases page](https://github.com/Play-MUN/mun-os/releases), use
+> [v0.1.0-dev.6 with its own instructions](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/getting-started.md).
 > [What works and what does not yet](#what-works-today-and-what-does-not-yet).
 
-![MUN OS v0.1.0-dev.6 in the virtual console: Reef, the example of MUN Shape's motion, a coral sea with its portal behind the time and the row at the foot: Play and Eject safely](docs/images/opening.en.jpg)
+![MUN OS v0.1.0-dev.6.1 in the virtual console: Reef, the example of MUN Shape's motion, a moving coral sea with its portal open, the time above it and Play at the foot](docs/images/opening.en.jpg)
 
 - **[Try MUN OS](docs/getting-started.md).** Download the preview and start
   the virtual console, without compiling: you need Python and QEMU
@@ -40,12 +42,14 @@ that is also a dev kit.
 
 ## What works today, and what does not yet
 
-MUN OS v0.1.0-dev.6 is a development preview. This source also has
-[corrections made after it](docs/after-dev6.md), which its download does not
-have. In the virtual console:
+MUN OS v0.1.0-dev.6.1 is a development preview
+([what changed since v0.1.0-dev.6](docs/after-dev6.md)). In the virtual
+console:
 
-- **Home** opens after a short intro, with a navigation arc for Games,
-  Universe, Home, Settings and Power off. Settings covers the display,
+- **Home** opens after a short intro on the last game played: where it is,
+  when it was played last and for how long in all, its own world or cover
+  behind, and *Play* or *Continue*. A navigation arc goes to Games,
+  Universe, Home, Settings, Power off and Restart. Settings covers the display,
   sound, network, controllers, language (English or Spanish), time,
   appearance and system options. Its *Storage* and *Privacy* sections are
   listed and say *Not available yet*.
@@ -62,7 +66,9 @@ have. In the virtual console:
 - **Games run sandboxed**, validated before anything in them runs, and hand
   the console back however they end; the console's system button ends a game
   at any time. Games built on SDL or OpenGL start in the console's
-  resolution.
+  resolution. In beta, a game can draw with
+  [Vulkan 1.3](docs/runtime.md#runtime-profiles) in a window of its own, and
+  can find what it compiled the next time, if the console has room for it.
 - **MUN Shape v1:** a declarative package of resources a game brings (a
   palette, a world behind its pre-screen, transitions and sounds) that the
   console draws with its own code; nothing in it runs. MUN keeps the layout,
@@ -77,16 +83,16 @@ have. In the virtual console:
 
 | Home | Settings |
 | --- | --- |
-| ![Home in the virtual console: the night sky over the horizon, and the arc at the foot with Games, Universe, Home, Settings and Power off](docs/images/home.en.jpg) | ![Settings in the virtual console, on Display: the sections on the left and the display's settings on the right](docs/images/settings.en.jpg) |
+| ![Home in the virtual console: Reef, the last game played, with Play, its moving coral sea behind, and the arc at the foot with Games, Universe, Home, Settings and Power off](docs/images/home.en.jpg) | ![Settings in the virtual console, on Display: the sections on the left and the display's settings on the right](docs/images/settings.en.jpg) |
 
 These are screenshots of the virtual console
 ([where each image comes from](docs/images/README.md)); the one at the top
 is the pre-screen of Reef, the example of MUN Shape's motion.
 
 **MUN Dev** is the experimental build for the Radxa Dragon Q6A. It supports
-1080p at 60 Hz over HDMI, audio, Bluetooth controllers and a library on
-microSD. You build it yourself. The [MUN Dev guide](docs/mun-dev.md)
-lists the hardware checks and their results.
+1080p at 60 Hz over HDMI, audio, Bluetooth controllers, a library on
+microSD and games drawn by its GPU with Vulkan. You build it yourself. The
+[MUN Dev guide](docs/mun-dev.md) lists the hardware checks and their results.
 
 The image includes the service for **[3MB1](docs/front-display.md)**, the
 optional front display, and the console's own scenes for it, in the
@@ -99,8 +105,9 @@ Games draw their own through its API. The service starts only when the
 SPI device is present; the Q6A image enables SPI 12 for it.
 The virtual console runs without the panel.
 
-**Still in development** are game and system updates, Universe and the
-assembled console. See
+**Still in development** are game and system updates, the assembled console
+and Universe, which shows what it will have: a store, a catalog, a place to
+create and a community. See
 [Architecture](docs/architecture.md) for the roadmap.
 
 ## Open, and where it is going

@@ -505,8 +505,7 @@ class AlteredCardSaves(AlteredBehaviour):
         self.assertIn(f"/{self.SECOND}/calls", found)
 
     def test_a_damaged_save_made_the_previous_copy(self):
-        found = self.altered("""keep_as = "save.json.prev" if (statmod.S_ISREG(st.st_mode) and _is_envelope(current, limit, info)) \\""",
-                             """keep_as = "save.json.prev" if statmod.S_ISREG(st.st_mode) \\""")
+        found = self.altered("""_is_the_checked(current, intact) or _is_envelope(current, limit, info)""", "True")
         self.assertIn("/write: the current save is not an envelope, and is kept aside", found)
 
     def test_the_card_not_asked_again_while_it_is_written(self):

@@ -11,13 +11,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs/development/settings.md"
 NAME = r"MUN_[A-Z0-9_]+"
-# How a service reads its environment: Python, Qt, and a shell script's
+# How a service reads its environment: Python, Qt, a shell script's
 # ${NAME:-default} (a bare ${NAME} is also how CMake spells its own
-# variables, so that form is not taken for a read).
+# variables, so that form is not taken for a read) and a unit's command line.
 READS = (rf"environ(?:\.get\(|\[)\s*[\"']({NAME})[\"']",
          rf"[\"']({NAME})[\"']\s+in\s+os\.environ",
          rf"(?:qEnvironmentVariable\w*|qgetenv|getenv)\(\s*[\"']({NAME})[\"']",
-         rf"\$\{{({NAME}):-")
+         rf"\$\{{({NAME}):-",
+         rf"(?m)^Exec\w+=.*\$\{{({NAME})\}}")
 # What the launcher gives a game is the runtime contract (docs/runtime.md);
 # the page names two of them as an example and sends the reader there.
 GAME_CONTRACT = {"MUN_SAVE_SOCKET", "MUN_CONTENT_DIR"}

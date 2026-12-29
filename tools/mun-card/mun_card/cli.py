@@ -117,7 +117,7 @@ def _refuse_output_inside(destination: Path, inputs: "list[tuple[str, Optional[s
 
 def _directory_saves_option(args: argparse.Namespace) -> Optional[Dict[str, Any]]:
     """The game's directory saves from --saves-directory, --saves-unit and --saves-max-bytes (docs/saves.md): all
-    three or none, a game-gl card's only, and held to the rules the console reads them by
+    three or none, only of a card whose game brings its own data (image.PROFILE_VARIANTS), and held to the rules the console reads them by
     (validate.directory_saves) before anything is made. A declaration the console would refuse never becomes a
     package, so it never replaces one either, with or without --force, whatever the size."""
     given = {"--saves-directory": args.saves_directory is not None, "--saves-unit": bool(args.saves_unit),
@@ -129,8 +129,9 @@ def _directory_saves_option(args: argparse.Namespace) -> Optional[Dict[str, Any]
         raise CardError("manifest_field",
                         "Las partidas de directorio necesitan --saves-directory, --saves-unit y --saves-max-bytes",
                         "falta " + ", ".join(missing))
-    if args.variant != "game-gl":
-        raise CardError("manifest_field", "Solo una tarjeta --variant game-gl declara partidas de directorio",
+    if args.variant not in image.PROFILE_VARIANTS:
+        raise CardError("manifest_field", "Solo una tarjeta --variant "
+                        + " o ".join(image.PROFILE_VARIANTS) + " declara partidas de directorio",
                         f"variante {args.variant}")
     if any(":" not in unit for unit in args.saves_unit):
         # No default check: "any" accepts a torn file, so it must be chosen, not implied.
@@ -164,7 +165,7 @@ def cmd_create(args: argparse.Namespace) -> int:
         image.stage_card(staging, spec, game, art, saves)
         if args.shape:
             _stage_shape(staging, Path(args.shape), args.shape_partial)
-        if args.variant == "game-gl":
+        if args.variant in image.PROFILE_VARIANTS:
             # The content as it will be on the card, the game's executable in it, held to the bounds the console
             # reads an edition within: an image it would refuse is never made.
             edition.check_tree(staging, "content")
@@ -628,9 +629,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", default="MUN Test Card")
     p.add_argument("--id", dest="card_id", metavar="ID", help="card.id instead of the variant's (3-64 lowercase letters, digits, '.', '-', '_'); keep it for every edition of the same game")
     p.add_argument("--version", metavar="VERSION", help="content.version instead of 0.1.0, e.g. 1.2.0")
-    p.add_argument("--game", metavar="EXECUTABLE", help="executable to embed for --variant game / game-gl")
-    p.add_argument("--content", metavar="DIR", help="game-gl: data tree copied into content/ and read by the game during play (content.access = mount)")
-    p.add_argument("--access", choices=("copy", "mount"), default=None, help="game-gl: content.access; --content implies mount")
+    p.add_argument("--game", metavar="EXECUTABLE", help="executable to embed for --variant game / game-gl / game-wayland")
+    p.add_argument("--content", metavar="DIR", help="game-gl, game-wayland: data tree copied into content/ and read by the game during play (content.access = mount)")
+    p.add_argument("--access", choices=("copy", "mount"), default=None, help="game-gl, game-wayland: content.access; --content implies mount")
     p.add_argument("--cover", metavar="PNG", help="cover image (PNG, at most 1 MiB and 1024x1024) instead of the generated one")
     p.add_argument("--accent", metavar="#RRGGBB", help="[presentation] accent colour the shell adopts while the card is active")
     p.add_argument("--menu", action="append", default=[], metavar="ID:LABEL[:ICON]",
@@ -639,7 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--background", metavar="#RRGGBB", help="[presentation] glow colour the shell adopts while the card is active")
     p.add_argument("--front-display", action="store_const", const="mun-display/1", default=None,
                    help="the game puts frames on the front display: [front_display] api = \"mun-display/1\" (docs/front-display.md)")
-    p.add_argument("--saves-directory", metavar="PATH", help="game-gl: directory saves, relative to the game's HOME (docs/saves.md)")
+    p.add_argument("--saves-directory", metavar="PATH", help="game-gl, game-wayland: directory saves, relative to the game's HOME (docs/saves.md)")
     p.add_argument("--saves-unit", action="append", default=[], metavar="PATTERN:CHECK",
                    help="a file name pattern that is one complete save, with its check (zlib-xml, zlib, xml, any); repeatable")
     p.add_argument("--saves-max-bytes", type=int, metavar="BYTES", help="bound on the sum of the saved files")

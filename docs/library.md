@@ -47,7 +47,7 @@ Then start the console with it in:
 ./mun play --card microsd
 ```
 
-**Games** lists MUN Collect as *Removable*, and its saves stay on the
+**Games** lists MUN Collect as *microSD*, and its saves stay on the
 console. The interface has no way yet to copy a game to the console's own
 library.
 
@@ -159,9 +159,9 @@ and drops it from the list when it disappears.
 **Games** replaces **Card** when the library is enabled. The stage, the
 interface the shell starts ([contributor map](contributor-map.md#experimental-interface)),
 shows a grid of covers in Games; the interface before it
-(`MUN_SHELL_DESIGN=orbital`) lists the available editions. Use **All**, **Console** or **Removable**
+(`MUN_SHELL_DESIGN=orbital`) lists the available editions. Use **All**, **Console** or **microSD**
 to choose where to look. When the same edition is in both places, **All**
-prefers the console copy. **Removable** opens the copy on the medium.
+prefers the console copy. **microSD** opens the copy on the medium.
 
 Select a game to open its pre-screen. A game whose MUN Shape brings a world
 has the screen: its world, the time and its title at the top and its row of
@@ -189,6 +189,10 @@ holds, and a session being played. One game is held at a time.
 - A card released with **Eject safely** is safe to take out and stays so:
   it is not mounted again until it is put in again, whatever is chosen
   after.
+- A medium of packages with one of its games chosen and nobody playing it
+  can be ejected from that game's page: the game is given back first, then
+  the medium is unmounted, and only then does the console say it is safe to
+  take out. While the game is being played the request is refused.
 - A medium put in while a game is held waits, as a second card does.
 - A second game of the library is chosen after the first is given back.
 
@@ -207,6 +211,30 @@ now* chooses that edition, with that edition's own saves; *Back to games*
 leaves it. Either way the saves of the game the player had are not
 touched: a save is only ever handed to, or written for, the edition that is
 open.
+
+### The game shown
+
+Home stands on the game played last, and draws that game's own world
+([MUN Shape](shape.md)) behind it without opening the game: it mounts
+nothing that stays, holds no card and does not keep a microSD in use.
+
+- A row of the library says in `shape` whether its package has a MUN Shape:
+  null when it has none, or a record whose `state` is `available`,
+  `preparing`, `ready`, `partial` or `unused`.
+- The interface asks the launcher with `{"type": "world", "key": KEY}`, and
+  the launcher passes it on, between sessions only. There is no answer: the
+  row says what became of it.
+- The card service mounts the file read-only for the copy alone, checks its
+  MUN Shape and copies it into RAM as it does a card's, and lets the file
+  go. The record then has the copy's `path`, `insertion` and size, as a
+  card's has.
+- One game is shown at a time. Its copy goes when another is asked for,
+  when its package changes or leaves, when a game starts, and when the
+  medium it is on is released, which waits until the file is closed.
+
+A world that does not come leaves the game its cover. What Home draws was
+checked, and says nothing of the edition: the package is read again, whole,
+when it is opened.
 
 ## Saves
 
@@ -246,8 +274,10 @@ the console is not implemented.
 A save in flight for a package is written to the console and is not
 affected by its medium leaving; the last confirmed save stays intact.
 
-What the console says after a session names the place: "saved on this
-console" for a game of the library, "on the card" for a whole card. With
+A dialog about a problem with a save names the place: this console for a game
+of the library, the card for a whole card. After a normal exit nothing is
+said of the save: that is for the game to say
+([what the player is told](saves.md#what-the-player-is-told)). With
 nothing in the reader, the status line of a console with a library says how
 many games it has, not that a slot is empty.
 

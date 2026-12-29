@@ -7,8 +7,11 @@ independiente en desarrollo: se conecta a tu tele y tus juegos se quedan en
 ella para jugar sin conexión. Ya puedes probarlo en tu ordenador, como una
 consola virtual.
 
-> **La v0.1.0-dev.6.1 es una versión preliminar de desarrollo:** una imagen
-> ARM64 experimental para una consola virtual, no la consola en sí.
+> **Estas páginas describen la v0.1.0-dev.6.1**, una versión preliminar de
+> desarrollo: una imagen ARM64 experimental para una consola virtual, no la
+> consola en sí. Hasta que esté en la
+> [página de versiones](https://github.com/Play-MUN/mun-os/releases), usa
+> [la v0.1.0-dev.6 con sus propias instrucciones](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/es/getting-started.md).
 > [Lo que funciona y lo que todavía no](#lo-que-funciona-hoy-y-lo-que-todavía-no).
 
 ![MUN OS v0.1.0-dev.6.1 en la consola virtual: Reef, el ejemplo del movimiento de MUN Shape, un mar de coral en movimiento con su portal abierto, la hora arriba y Jugar abajo](docs/images/opening.es.jpg)
@@ -69,8 +72,8 @@ la consola virtual:
   sistema de la consola termina un juego en cualquier momento. Los juegos
   hechos con SDL u OpenGL arrancan en la resolución de la consola. En beta, un
   juego puede dibujar con [Vulkan 1.3](docs/runtime.md#runtime-profiles) (en
-  inglés) en una ventana propia, y conserva para la próxima vez lo que
-  compiló.
+  inglés) en una ventana propia, y puede encontrar la próxima vez lo que
+  compiló, si la consola tiene sitio para ello.
 - **MUN Shape v1:** un paquete declarativo de recursos que trae un juego (una
   paleta, un mundo detrás de su prepantalla, transiciones y sonidos) y que la
   consola dibuja con su propio código; nada de él se ejecuta. MUN conserva la

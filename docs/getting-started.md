@@ -37,6 +37,13 @@ Building the image needs more again ([below](#build-the-image-yourself)).
 
 ## 2. The tools
 
+**First, check that the release is out.** This page is for v0.1.0-dev.6.1, and
+its commands need it. If the
+[releases page](https://github.com/Play-MUN/mun-os/releases) does not list it
+yet, follow
+[the v0.1.0-dev.6 guide](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/getting-started.md)
+instead, for the tools and for the image.
+
 The tools are this repository. Either clone it at the release:
 
 ```sh
@@ -55,12 +62,8 @@ cards (MUN Collect, MUN OS's small test game; MUN Collect dressed in the
 `sea` MUN Shape sample; MUN Collect dressed in Reef, the example of MUN
 Shape's motion; and the MUN Test Card), the licence texts and
 `release.json`, which lists those files with their size and SHA-256. It
-brings no games but these examples. These pages are for v0.1.0-dev.6.1; an
-earlier preview has the pages of its own tag. While v0.1.0-dev.6.1 is not on
-the [releases page](https://github.com/Play-MUN/mun-os/releases), use
-v0.1.0-dev.6 with
-[its own pages](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/getting-started.md).
-If you already have a preview, read
+brings no games but these examples. An earlier preview has the pages of its
+own tag. If you already have a preview, read
 [Coming from an earlier preview](#coming-from-an-earlier-preview) first.
 Give `./mun get` the address of its `release.json`:
 
@@ -112,12 +115,14 @@ or v0.1.0-dev.6 continues in v0.1.0-dev.6.1. In the folder you already have:
 
 3. Install the image with the `./mun get` command above.
 
-4. Start it in a console of its own. The console you had (`play`) stays on
-   its image, so `./mun play` alone, or the command this release's
-   `./mun get` suggests when it ends, opens the earlier preview again.
-   `./mun dev list` shows the name the new image was installed under
-   (`d<month><day>-<time>` of its build, unless you chose one with
-   `./mun get … --name NAME`):
+4. Start it in a console of its own. The one you had (`play`) stays on its
+   image, so plain `./mun play` opens the earlier preview again. The command
+   that `./mun get` prints as it ends does start the new image, in a console
+   of its own and with MUN Collect's card in. To follow this page from the
+   beginning, with no card, use this one instead; if you have a console
+   named `dev61` already, choose another name. `./mun dev list` shows the
+   name the new image was installed under (`d<month><day>-<time>` of its
+   build, unless you chose one with `./mun get … --name NAME`):
 
    ```sh
    ./mun play --build NAME --guest dev61
@@ -196,8 +201,11 @@ its cover. **Enter** is Play.
 
 In MUN Collect the arrows move the square, **S** saves on the card
 ("PARTIDA GUARDADA"; the game's own texts are Spanish) and **Esc**
-ends the game. The console comes back to the pre-screen with "Session
-ended": **Enter** for OK.
+ends the game. The console comes back to the pre-screen and asks for
+nothing: *Play* is in focus, so **Enter** would start the game again. After a
+minute of play or more, a notice says for how long you played and goes by
+itself. Only a problem, with the game or with its save, opens a dialog:
+**Enter** closes it.
 
 ## 6. Eject it safely, and continue later
 
@@ -216,9 +224,8 @@ square is where you saved it. The save is on the card
 (`.local/gamecards/collect.img`), not in the console: another console, or
 another build, continues from it.
 
-When you are done, **Esc** ends the game, **Enter** is OK on "Session
-ended", and **Power off** closes the console. The next section starts a
-console of its own.
+When you are done, **Esc** ends the game; eject the card as above and choose
+**Power off**. The next section starts a console of its own.
 
 ## 7. See MUN Shape
 

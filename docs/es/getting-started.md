@@ -41,6 +41,13 @@ más ([abajo](#construir-la-imagen-tú-mismo)).
 
 ## 2. Las herramientas
 
+**Antes de nada, comprueba que la versión ha salido.** Esta página es de la
+v0.1.0-dev.6.1 y sus órdenes la necesitan. Si la
+[página de versiones](https://github.com/Play-MUN/mun-os/releases) todavía no
+la muestra, sigue
+[la guía de la v0.1.0-dev.6](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/es/getting-started.md),
+tanto para las herramientas como para la imagen.
+
 Las herramientas son este repositorio. O lo clonas:
 
 ```sh
@@ -60,13 +67,9 @@ cuatro tarjetas (MUN Collect, el pequeño juego de prueba de MUN OS; MUN
 Collect vestido con el ejemplo `sea` de MUN Shape; MUN Collect vestido con
 Reef, el ejemplo del movimiento de MUN Shape; y la MUN Test Card), los
 textos de las licencias y `release.json`, que lista esos archivos con su
-tamaño y su SHA-256. No trae más juegos que estos ejemplos. Estas páginas
-son de la v0.1.0-dev.6.1; una versión preliminar anterior tiene las páginas de
-su propia etiqueta. Mientras la v0.1.0-dev.6.1 no esté en la
-[página de versiones](https://github.com/Play-MUN/mun-os/releases), usa la
-v0.1.0-dev.6 con
-[sus propias páginas](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/es/getting-started.md).
-Si ya tienes una versión preliminar, lee antes
+tamaño y su SHA-256. No trae más juegos que estos ejemplos. Una versión
+preliminar anterior tiene las páginas de su propia etiqueta. Si ya tienes
+una versión preliminar, lee antes
 [Si vienes de una versión anterior](#si-vienes-de-una-versión-anterior).
 Pásale a `./mun get` la dirección de su `release.json`:
 
@@ -120,12 +123,14 @@ carpeta que ya tienes:
 
 3. Instala la imagen con la orden `./mun get` de arriba.
 
-4. Arráncala en una consola propia. La consola que tenías (`play`) sigue con
-   su imagen, así que `./mun play` a secas, o la orden que sugiere al terminar
-   el `./mun get` de esta versión, vuelve a abrir la versión anterior.
-   `./mun dev list` muestra el nombre con que se instaló la imagen nueva
-   (`d<mes><día>-<hora>` de su build, salvo que elijas uno con
-   `./mun get … --name NAME`):
+4. Arráncala en una consola propia. La que tenías (`play`) sigue con su
+   imagen, así que `./mun play` a secas vuelve a abrir la versión anterior.
+   La orden que escribe `./mun get` al terminar sí arranca la imagen nueva,
+   en una consola propia y con la tarjeta de MUN Collect puesta. Para seguir
+   esta página desde el principio, sin tarjeta, usa en su lugar esta otra; si
+   ya tienes una consola llamada `dev61`, elige otro nombre. `./mun dev list`
+   muestra el nombre con que se instaló la imagen nueva (`d<mes><día>-<hora>`
+   de su build, salvo que elijas uno con `./mun get … --name NAME`):
 
    ```sh
    ./mun play --build NAME --guest dev61
@@ -204,8 +209,11 @@ Inicio compone un juego: su título y la fila propia del juego (*Jugar* y
 
 En MUN Collect las flechas mueven el cuadrado, **S** guarda en la tarjeta
 («PARTIDA GUARDADA»; los textos del propio juego están en español) y
-**Esc** termina el juego. La consola vuelve a la prepantalla con «Sesión
-terminada»: **Intro** para Aceptar.
+**Esc** termina el juego. La consola vuelve a la prepantalla y no pregunta
+nada: *Jugar* tiene el foco, así que **Intro** volvería a abrir el juego. A
+partir de un minuto de partida, un aviso dice cuánto has jugado y se va solo.
+Solo un problema, del juego o de su partida, abre un diálogo: **Intro** lo
+cierra.
 
 ## 6. Retírala con seguridad y continúa más tarde
 
@@ -224,9 +232,8 @@ cuadrado está donde lo guardaste. La partida está en la tarjeta
 (`.local/gamecards/collect.img`), no en la consola: otra consola, u otra
 construcción, sigue desde ella.
 
-Cuando termines, **Esc** termina el juego, **Intro** es Aceptar en «Sesión
-terminada», y **Apagar** cierra la consola. La sección siguiente arranca una
-consola propia.
+Cuando termines, **Esc** termina el juego; retira la tarjeta como antes y
+elige **Apagar**. La sección siguiente arranca una consola propia.
 
 ## 7. Mira MUN Shape
 

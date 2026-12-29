@@ -12,8 +12,10 @@ built from this source has these changes
 
 - **Home is about the player's game.** It shows the last one played, where it
   is, when it was played last and for how long in all, with *Continue* when
-  there is a save of that copy and *Play* when there is none. Behind it, the
-  game's own world, moving if it moves, or its cover
+  the console has a save of that copy on record and *Play* when it has none.
+  A save made before the upgrade is not on that record: Home says *Play*
+  until the next one, and the game finds its progress all the same. Behind
+  it, the game's own world, moving if it moves, or its cover
   ([MUN Shell](../services/mun-shell/README.md#the-stage)). While Home asks
   for a controller, that world holds still.
 - **Universe** shows what it will have, a store, a catalog, a place to create
@@ -23,8 +25,15 @@ built from this source has these changes
   `linux-arm64-wayland-v0` draws with Vulkan in a window: on MUN Dev, with the
   board's GPU; in the virtual console, on the processor, which is enough to
   try it and not to judge its speed ([runtime](runtime.md#runtime-profiles)).
-- **A game keeps its cache.** What an engine of that profile compiles in its
-  first session is there in the next ones ([cache](runtime.md#cache)).
+- **A game of that profile can have a cache.** What its engine compiles in
+  one session can be there in the next, if the console has room for it; a
+  game must start without it too ([cache](runtime.md#cache)).
+- **A game is told the console's language**, in `MUN_LANGUAGE`
+  ([environment](runtime.md#environment)).
+- **Coming back from a game** asks for nothing. A notice says how long it was
+  played, from a minute on; a problem with the game or its save is told in a
+  dialog, and that a game saved is for the game to say
+  ([saves](saves.md#what-the-player-is-told)).
 - **Larger games.** A game's executable may have up to 192 MiB; it was 64
   ([bounds](runtime.md#bounds-and-their-reasons)).
 

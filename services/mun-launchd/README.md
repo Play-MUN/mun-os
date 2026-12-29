@@ -64,7 +64,8 @@ saves: [docs/saves.md](../../docs/saves.md).
    a directory save's last write if there is one, removes the session
    directory and starts the shell. The shell reads `/run/mun/launch/last-result.json` at start
    or receives the result over the socket a moment later; either way it skips
-   the splash and shows what happened until the player acknowledges. The
+   the splash. It acknowledges a normal result by itself; a problem stays in
+   a dialog until the player answers. The
    acknowledgement is persisted by launchd; if launchd was down at that moment
    the shell repeats it on reconnection, so the same result is never shown twice.
    A failed staging (bad entry, card gone) never stops the shell: the result

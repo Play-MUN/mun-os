@@ -28,8 +28,9 @@ internals (states, recovery, adoption after a restart) are in
    `mun-game-<session>`. The shell and the game never draw or read keys at
    the same time.
 4. When the game ends, however it ends, the copy is removed, the result is
-   recorded and the shell comes back and shows it until the player
-   acknowledges.
+   recorded and the shell comes back. It acknowledges a normal result by
+   itself; a problem is shown until the player answers
+   ([what the player is told](saves.md#what-the-player-is-told)).
 
 The game must fit in RAM twice (the copy and the process), and the card must
 stay inserted during play: removing it ends the session.

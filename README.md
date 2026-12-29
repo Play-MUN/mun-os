@@ -6,8 +6,10 @@ MUN OS is the open operating system of MUN, an independent video game console
 in development: it plugs into your TV, and your games stay on it to play
 offline. You can try it on your computer today, as a virtual console.
 
-> **v0.1.0-dev.6.1 is a development preview:** an experimental ARM64 image for
-> a virtual console, not the console itself.
+> **These pages describe v0.1.0-dev.6.1**, a development preview: an
+> experimental ARM64 image for a virtual console, not the console itself.
+> Until it is on the [releases page](https://github.com/Play-MUN/mun-os/releases), use
+> [v0.1.0-dev.6 with its own instructions](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/getting-started.md).
 > [What works and what does not yet](#what-works-today-and-what-does-not-yet).
 
 ![MUN OS v0.1.0-dev.6.1 in the virtual console: Reef, the example of MUN Shape's motion, a moving coral sea with its portal open, the time above it and Play at the foot](docs/images/opening.en.jpg)
@@ -66,7 +68,7 @@ console:
   at any time. Games built on SDL or OpenGL start in the console's
   resolution. In beta, a game can draw with
   [Vulkan 1.3](docs/runtime.md#runtime-profiles) in a window of its own, and
-  keeps what it compiled for the next time.
+  can find what it compiled the next time, if the console has room for it.
 - **MUN Shape v1:** a declarative package of resources a game brings (a
   palette, a world behind its pre-screen, transitions and sounds) that the
   console draws with its own code; nothing in it runs. MUN keeps the layout,

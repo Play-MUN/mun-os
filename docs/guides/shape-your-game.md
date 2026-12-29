@@ -197,8 +197,8 @@ see [MUN Shape in action](see-shape-in-action.md).
   package's transition.
 - **Play.** Choose *Play* to start the game immediately.
 - **Come back.** When the game ends the console returns with your identity
-  already in place: a short fade, no transition from the object, no cue, even
-  under the *Session ended* dialog.
+  already in place: a short fade, no transition from the object, no cue, and
+  nothing to answer after a normal exit.
 - **Eject.** *Eject safely* keeps your identity until the console has
   finished with the card and released it; only then does the identity
   leave, with your out transition, and "You can remove the card"

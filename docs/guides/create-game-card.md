@@ -104,16 +104,17 @@ SHA-256.
 ./mun play --card mycollect
 ```
 
-The console starts in a window and the card goes in: the card's entry says
-"My Collect", in your accent colour. **Enter, Enter** plays. Move the square
-with the arrows and collect a disc or two, then press **S**: "PARTIDA
-GUARDADA". The console has written your progress to the card's `saves/`,
-atomically, keeping the previous copy. **Esc** ends the game; **Enter** for
-OK on "Session ended".
+The console starts in a window and the card goes in. Answer the questions of
+a first start, if it is a new console; then open **Games** and choose "My
+Collect". Its pre-screen opens, and **Enter** is Play. Move the square with
+the arrows and collect a disc or two, then press **S**: "PARTIDA GUARDADA".
+The console has written your progress to the card's `saves/`,
+atomically, keeping the previous copy. **Esc** ends the game and the
+pre-screen comes back, asking for nothing: **Enter** would play again.
 
 ## 6. Eject, restart, continue
 
-On the card's panel choose **Eject safely**: the console finishes with the
+On the pre-screen choose **Eject safely**: the console finishes with the
 card, unmounts it and the card leaves the slot ("You can remove the
 card"). Then **Power off** on the arc at the foot of the screen, Enter,
 and Enter again on "Turn the console off?": the console shuts down and the window
@@ -125,9 +126,9 @@ Start it again, with the card:
 ./mun play --card mycollect
 ```
 
-Enter, Enter: "PARTIDA RECUPERADA", the square where you saved it. The
-progress was on the card, not in the console; another console, or an image
-built another day, continues from it the same way.
+Choose it in Games and play: "PARTIDA RECUPERADA", the square where you
+saved it. The progress was on the card, not in the console; another console,
+or an image built another day, continues from it the same way.
 
 `./mun card hash mycollect --files --ignore saves` gives the same digests as
 before you played: the game and its content never change, only `saves/`.

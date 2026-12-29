@@ -643,10 +643,12 @@ comes down from the top, under the time in a game's world, stays 4.2 s and
 goes, with the controller left where it is. There are four:
 
 - a session that ended as the player meant, by the game itself or with the
-  system button: that its save was kept, when it was, and for how long it
-  was played. With neither to say nothing is shown. The launcher is told
-  that it was seen once the notice has gone. A session that ended in any
-  other way, or with anything else to say of its saves, is told in a dialog;
+  system button, after a minute of play or more: the game's title and for how
+  long it was played. A shorter one is acknowledged with nothing shown. The
+  launcher is told that it was seen once the notice has gone. That a game
+  saved is for the game to say. A session that ended in any other way, or
+  with a problem in its saves, is told in a dialog
+  ([what the player is told](../../docs/saves.md#what-the-player-is-told));
 - a microSD put in, once its packages have been read, with how many games
   it brings. One that was in as the shell started is not news, and one
   that brings none is not announced;
@@ -1361,8 +1363,8 @@ as the console turns off (it goes down once the sound has played, 3.5 s,
 the screen dark; at once when no sound device is open to play it, as with
 System sounds off), `error` when launching, turning off or saving a choice
 fails, and `controller_connect` and `controller_disconnect` when a
-controller comes or goes while the shell runs. A card arriving is greeted
-by the game's own cue (*MUN Shape*), not by these. All of them follow
+controller comes or goes while the shell runs. Only the earlier designs play
+the game's insertion cue (*MUN Shape*). All of them follow
 Settings › Sound › System sounds. The start-up sound, `startup` (5 s),
 plays once per boot with the start-up (*Motion*), at the level it was
 mastered at rather than the others' 3/4; skipping the start-up fades it
@@ -1378,7 +1380,8 @@ console's sound device, and physical outputs are tested on the chosen board.
 
 While a card with its own sounds is active and *Game sounds on the
 menus* is on, the menus play the game's `move`, `enter` and `back` instead,
-and its `insert` once when the card arrives (*A game's identity*).
+and, in the earlier designs only, its `insert` once when the card arrives
+(*A game's identity*).
 
 `src/systemsounds.*` plays them through ALSA's default device, the one the
 games use: the unit adds the `audio` group. A worker thread mixes up to
@@ -1451,6 +1454,10 @@ in front of it: today the card in the slot. The console itself holds
 no games, and says so ("Nothing here yet.").
 
 ## Playing
+
+For the default stage see [the stage](#the-stage) and
+[what the player is told](../../docs/saves.md#what-the-player-is-told).
+The dialog on every return described below belongs to the earlier designs.
 
 *Play* sends one request; the hand-over screen ("Starting MUN Collect…")
 covers Home and input waits. The launcher stops the shell, runs the game as

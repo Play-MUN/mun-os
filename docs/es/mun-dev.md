@@ -115,15 +115,17 @@ perfil dice por qué está cada cosa.
 
 ## Qué se ha comprobado
 
-Hicimos estas pruebas en una Q6A con una persona delante de la pantalla.
-El `BUILD-INFO.json` de cada imagen identifica su commit. Las pruebas de
-noviembre corresponden a compilaciones anteriores. Las del 20 de diciembre que
-se detallan a continuación cubren el sistema de la v0.1.0-dev.6.
+Hicimos estas pruebas en una Q6A, con una persona delante de la pantalla
+salvo que una fila diga otra cosa. El `BUILD-INFO.json` de cada imagen
+identifica su commit, y un resultado es solo de la imagen con la que se
+obtuvo. Las pruebas de noviembre corresponden a compilaciones anteriores, y
+las del 20 de diciembre cubren el sistema de la v0.1.0-dev.6. Lo que vino
+después está en [su propia tabla](#imágenes-de-camino-a-la-v010-dev61).
 
 | Qué | Estado |
 | --- | --- |
 | Llegada de una tarjeta, navegación, jugar a MUN Collect y volver, un guardado escrito en la tarjeta física, retirada segura y brusca | Comprobado el 13 de noviembre de 2026, con una imagen anterior instalada en la eMMC |
-| Reef detrás de los menús (el movimiento de MUN Shape), atenuación a los diez minutos, *Reducir movimiento* | Comprobado el mismo día: 33,6 minutos en marcha sin ningún reinicio del shell ni de los servicios, con la pantalla atenuada a los diez. En esa prueba no se registraron los tiempos de fotograma y no dice nada de una tasa de fotogramas: lo medido en esta placa, donde el movimiento no mantiene 60 fotogramas por segundo, está en [dónde está el movimiento](../shape-motion.md#where-it-stands), en inglés |
+| Reef detrás de los menús (el movimiento de MUN Shape), atenuación a los diez minutos, *Reducir movimiento* | Comprobado el mismo día: 33,6 minutos en marcha sin ningún reinicio del shell ni de los servicios, con la pantalla atenuada a los diez. En esa prueba no se registraron los tiempos de fotograma y no dice nada de una tasa de fotogramas: lo medido entonces en esta placa, cuando el movimiento no mantenía 60 fotogramas por segundo, está en [dónde está el movimiento](../shape-motion.md#where-it-stands), en inglés |
 | Arranque: un solo cambio de imagen tras el del firmware, imagen de espera, sonido desde su primera nota | Comprobado el 14 de noviembre de 2026 en tres tipos de arranque (tras desenchufar, tras un corte de corriente, con el botón), con un televisor; con el shell y los archivos de placa del candidato de noviembre sobre la instalación anterior |
 | La imagen de un candidato anterior instalada entera, y un recorrido sobre ella | Comprobado el 16 de noviembre de 2026: construcción `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) instalada entera en la eMMC y leída de vuelta; arranque (imagen y sonido), Reef en Home, una tarjeta metida y sacada con la placa en marcha, retirada segura, jugar a MUN Collect y volver, un guardado escrito en la tarjeta y apagado desde el menú. El cambio de resolución y la lectura del guardado tras una nueva inserción no formaron parte de ese recorrido |
 | Instalación del 20 de diciembre de 2026 | Instalamos `20261220T125618Z-3be61b834089` en el SSD NVMe y verificamos la imagen al releerla. La compilación partió del mismo árbol que `75ec2bd`. Los únicos cambios posteriores para la v0.1.0-dev.6 fueron de documentación y herramientas para el ordenador. |
@@ -131,10 +133,32 @@ se detallan a continuación cubren el sistema de la v0.1.0-dev.6.
 | Mando y red | El mando se reconectó tras cada arranque. También volvimos a emparejarlo en Configuración › Mandos. Funcionaron Ethernet y la sincronización de la hora por red. |
 | Juego y partidas | En el primer lanzamiento de un juego de prueba de Godot 3.6.3 (`linux-arm64-gl-v0`), el lanzador registró la primera imagen a los 1,75 s. El juego recuperó su partida después de cada apagado y tras *Restablecer ajustes*. Mantener pulsado el botón del sistema durante la partida cerró el juego. |
 | Pantalla frontal | El servicio del panel registró 57 fotogramas enviados y 0 descartados en el juego de prueba. Tampoco registró descartes en las escenas de la consola. |
-| Fuera de las pruebas de diciembre | Arrancar sin pantalla frontal, lanzar un juego 20 veces seguidas, mantener pulsado el botón del sistema durante la carga, *Restablecer la consola*, probar los dos extremos del volumen y desconectar el televisor con la consola en marcha. |
+| Fuera de las pruebas del 20 de diciembre | Arrancar sin pantalla frontal, lanzar un juego 20 veces seguidas, mantener pulsado el botón del sistema durante la carga, *Restablecer la consola*, probar los dos extremos del volumen y desconectar el televisor con la consola en marcha. Los lanzamientos seguidos y el televisor se probaron con imágenes posteriores, más abajo. |
 | Un arranque sin dispositivo de sonido | Pendiente en la placa; lo cubren las comprobaciones del propio shell |
 | Pantallas | Un monitor 1080p, un monitor 3440x1440 (el shell a 1080p) y un televisor, todos por HDMI |
 | Mandos | Un mando, un GameSir Nova Lite por Bluetooth, manejó los menús en esta placa con una imagen de laboratorio anterior, con el Bluetooth configurado a mano. Desde la v0.1.0-dev.6, Configuración › Mandos los empareja ([`services/mun-bluetooth`](../../services/mun-bluetooth/README.md), en inglés): en diciembre de 2026 un mando de tipo DualShock 4, emparejado ahí con la compilación `20261213T193241Z-a1478649703b` y los archivos de Bluetooth instalados a mano, volvió por sí solo unos 14 s después de un encendido en frío y envió un informe cada 9 ms (mediana; 26 ms como máximo en 150 s). Un mando de un tipo, en una placa |
+
+### Imágenes de camino a la v0.1.0-dev.6.1
+
+Estas son las cuatro últimas imágenes que escribimos en el SSD NVMe, del 26 al
+28 de diciembre de 2026, cada una releída y comparada con su original.
+**Ninguna es la propia v0.1.0-dev.6.1.** Después de la última, la interfaz
+cambió en tres cosas que no han estado en la placa: la disposición de la
+primera pantalla del arranque, lo que se dice al volver de un juego y el
+sonido de *Jugar*, que ya no existe. Los juegos eran pequeñas muestras
+nuestras, salvo el grande que nombran dos filas.
+
+| Imagen | Cómo | Resultados |
+| --- | --- | --- |
+| `20261226T210209Z-7433ce1bcbbe`, 26 de diciembre | Un mando simulado, sin nadie delante de la pantalla | 77 juegos abiertos y cerrados, 30 de ellos seguidos. La muestra de Vulkan estuvo 30 minutos a 60 imágenes por segundo, sin ninguna lectura por encima de 43,6 °C; es pequeña y no dice nada de un juego grande. Un juego grande en Vulkan dibujó unas 40 por segundo a 1080p, usó 1.060 MiB como máximo y se pudo jugar 21 s después de abrirlo con la caché vacía, y a los 5 s con la caché hecha. Un ejecutable de 192 MiB exactos se aceptó en cada uno de los tres perfiles, y con un byte más se rechazó. Una partida de 8 MiB se recuperó exacta diez veces de diez con el procesador y la memoria cargados. La imagen volvió después de decirle al núcleo, durante 5 s, que la pantalla estaba desenchufada. **Reef detrás de Inicio perdía demasiados refrescos**: hasta 45 de los 540 de 9 s con un mando, y entre 136 y 169 sin ninguno. La imagen siguiente lo corrige |
+| `20261227T152509Z-2bbd9b5758e9`, 27 de diciembre | Un mando simulado | Reef detrás de Inicio, en siete ventanas de 9 s: 1 refresco perdido de 540 como máximo. Sin mando, su mundo se queda quieto, como debe. Su primera imagen llegó entre 1,30 y 1,52 s después de arrancar la interfaz. Las tres muestras que guardan, en C, Godot 3 y Godot 4, guardaron, recuperaron su partida y terminaron con código 0, dos veces cada una |
+| `20261227T192121Z-e4c23d337a5d`, 27 de diciembre | Las ventanas con un mando simulado, el arranque con una persona | Otras siete ventanas: 3 refrescos perdidos de 540 como máximo. Un arranque después de cortar la corriente con la consola apagada: las preguntas del primer arranque, un mando emparejado ahí y el juego grande con la caché vacía, que se pudo jugar 18,8 s después de arrancar y terminó con código 0 |
+| `20261228T134950Z-10d0c2b99499`, 28 de diciembre | Una persona, con un mando de tipo DualShock 4 por Bluetooth | Tres arranques, los dos últimos con la consola apagada antes, sin servicios fallidos y sin ninguna imagen tarde en la introducción. Las preguntas del primer arranque no se repiten; el idioma y el mando se conservan, e internet, apagado en Configuración, sigue apagado en el arranque siguiente. Las muestras en C y Godot 4 recuperaron su partida después de apagar. Dentro de la muestra de Vulkan, el mando se apagó solo a los 10 minutos y volvió 3 min 47 s después: el juego volvió a obedecerle y terminó con código 0. La consola no dice nada mientras falta. Con el televisor desenchufado 8 s dentro de la muestra de Godot 4, la imagen volvió y el juego siguió; el núcleo anotó un error de espera del audio, y el sonido se volvió a oír en los menús. Un juego de prueba dibujó 304 fotogramas en la pantalla frontal, sin descartar ninguno |
+
+Sin comprobar en la placa con ninguna de las cuatro: conectarse a una red
+Wi-Fi, arrancar sin la pantalla frontal, cambiar entre dos microSD con el
+mismo juego, una tarjeta que no se puede leer y el sonido dentro de un juego
+cuando vuelve el televisor.
 
 ## Límites conocidos
 

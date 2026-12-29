@@ -395,8 +395,11 @@ a 60 Hz display), both at 1920 × 1080, drawn the scene graph way. Those runs us
 laboratory arrangement of Home (its entries in a row along the bottom, the
 card object in the middle), not Home's own designs, and a shell built from
 the same player code with other shell changes this source does not have.
-Neither machine has yet been measured with the motion behind Home's own
-designs. What was found:
+They did not measure the motion behind Home's own designs. The board was
+measured with it on 27 December 2026, in windows of 9 seconds and with two
+builds on the way to v0.1.0-dev.6.1: at most 3 of 540 refreshes were missed
+([MUN Dev](mun-dev.md#builds-on-the-way-to-v010-dev61)). No longer run has
+been made there. What those first runs found:
 
 - **The same scene on both.** Driven by the same keys, both machines applied
   the same nine events at the same simulation steps, and the simulation's
@@ -436,6 +439,6 @@ About 820 things were drawn in each frame. A kernel trace of 28 seconds
 (with the same logging on) gave the GPU's time for each frame: 12.3 ms on
 average, 15.8 ms at the 99th percentile, of the 16.7 ms a 60 Hz display
 allows. Why the two runs differ, and how much the per-frame logging
-costs, is not established. The motion does not hold 60 frames a second on
-that board today, and no frame rate is promised; the limits and budgets
+costs, is not established. In those runs the motion did not hold 60 frames a
+second on that board. No frame rate is promised; the limits and budgets
 above stay provisional until it is measured further.

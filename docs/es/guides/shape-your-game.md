@@ -208,8 +208,8 @@ También puedes arrancar con la tarjeta en la ranura mediante
   del paquete.
 - **Jugar.** Elige *Jugar* para iniciar el juego de inmediato.
 - **Volver.** Cuando el juego termina, la consola vuelve con tu identidad ya
-  puesta: un fundido breve, sin transición desde el objeto ni aviso, incluso
-  bajo el diálogo *Sesión terminada*.
+  puesta: un fundido breve, sin transición desde el objeto ni aviso, y
+  nada que contestar tras una salida normal.
 - **Retirar.** *Retirar con seguridad* mantiene tu identidad hasta que la
   consola ha terminado con la tarjeta y la ha liberado; solo entonces se va la
   identidad, con tu transición de salida, y aparece «Puedes retirar la

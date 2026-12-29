@@ -110,16 +110,17 @@ archivo de la tarjeta con su SHA-256.
 ./mun play --card mycollect
 ```
 
-La consola arranca en una ventana y la tarjeta entra: la entrada de la tarjeta
-dice «My Collect», con tu color de acento. **Intro, Intro** juega. Mueve el
-cuadrado con las flechas, recoge un disco o dos y pulsa **S**: «PARTIDA
+La consola arranca en una ventana y la tarjeta entra. Si es una consola nueva,
+contesta las preguntas del primer arranque; después abre **Juegos** y elige
+«My Collect». Se abre su prepantalla, e **Intro** es Jugar. Mueve el cuadrado
+con las flechas, recoge un disco o dos y pulsa **S**: «PARTIDA
 GUARDADA». La consola ha escrito tu progreso en `saves/` de la tarjeta,
-de forma atómica y conservando la copia anterior. **Esc** termina el juego;
-**Intro** para *Aceptar* en *Sesión terminada*.
+de forma atómica y conservando la copia anterior. **Esc** termina el juego
+y vuelve la prepantalla, sin preguntar nada: **Intro** jugaría otra vez.
 
 ## 6. Retirar, reiniciar, continuar
 
-En el panel de la tarjeta elige **Retirar con seguridad**: la consola termina
+En la prepantalla elige **Retirar con seguridad**: la consola termina
 con la tarjeta, la desmonta y la tarjeta sale de la ranura («Puedes retirar
 la tarjeta»). Después, **Apagar** en el arco al pie de la pantalla, Intro,
 e Intro otra vez en «¿Apagar la consola?»: la consola se apaga y la ventana se
@@ -131,9 +132,9 @@ Arráncala otra vez, con la tarjeta:
 ./mun play --card mycollect
 ```
 
-Intro, Intro: «PARTIDA RECUPERADA», con el cuadrado donde lo guardaste. El
-progreso estaba en la tarjeta, no en la consola; otra consola, o una imagen
-construida otro día, continúa desde ella del mismo modo.
+Elígelo en Juegos y juega: «PARTIDA RECUPERADA», con el cuadrado donde lo
+guardaste. El progreso estaba en la tarjeta, no en la consola; otra consola, o
+una imagen construida otro día, continúa desde ella del mismo modo.
 
 `./mun card hash mycollect --files --ignore saves` da las mismas huellas que
 antes de jugar: el juego y su contenido nunca cambian, solo `saves/`.

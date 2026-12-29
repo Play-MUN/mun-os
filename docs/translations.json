@@ -13,8 +13,8 @@
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-12-27",
-      "source_sha256": "6a2c6295681705a5c1d58199070432d144d58d8117e85468ed60d4c1876dc497"
+      "reviewed": "2026-12-28",
+      "source_sha256": "e7cb34c432c3703b43f79c986c227591c5306de477220b501beb60bc33eb9b9a"
     },
     {
       "translation": "SECURITY.es.md",
@@ -41,8 +41,8 @@
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-12-27",
-      "source_sha256": "ea6797ef1f5a02dbe666e4a6f393e8ab9668ac5e1f86db6f8870d42785ccd0eb"
+      "reviewed": "2026-12-28",
+      "source_sha256": "cb7564935cebfdc942e5840cde1fcae4e898119d5a3d12d0528f90ea5f2bc033"
     },
     {
       "translation": "docs/es/glossary.md",
@@ -55,8 +55,8 @@
       "translation": "docs/es/guides/create-game-card.md",
       "source": "docs/guides/create-game-card.md",
       "language": "es",
-      "reviewed": "2026-12-25",
-      "source_sha256": "0b0ace066d8ee63334db7bc87512da1c753773cca6270222c9218810c50e7e87"
+      "reviewed": "2026-12-28",
+      "source_sha256": "30da5755aafa0d15cfa65ee1e956bb22a88440b43fc3954054a029c6f425b803"
     },
     {
       "translation": "docs/es/guides/port-a-game.md",
@@ -69,15 +69,15 @@
       "translation": "docs/es/guides/see-shape-in-action.md",
       "source": "docs/guides/see-shape-in-action.md",
       "language": "es",
-      "reviewed": "2026-12-27",
-      "source_sha256": "95cba828ba212178bcab8436329ca7e54fb29a22c20998e9fd2fbe5f59fec910"
+      "reviewed": "2026-12-28",
+      "source_sha256": "5def98d04a7705062601178f355002b752116aa666a9f9177ae08c1acebc3658"
     },
     {
       "translation": "docs/es/guides/shape-your-game.md",
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
-      "reviewed": "2026-12-27",
-      "source_sha256": "b03136c4019394a5613019b2f07c016678598a23b5be7e03d0b5b7887c62cd68"
+      "reviewed": "2026-12-28",
+      "source_sha256": "eb8e6ef124eab07263be112d4ed2fad5d6fd5488d3765e6f4b5b8dad180a3862"
     },
     {
       "translation": "examples/README.es.md",
@@ -118,8 +118,8 @@
       "translation": "docs/es/mun-dev.md",
       "source": "docs/mun-dev.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "4c811f9fd42fa238b02f2485bea68806e8d6840e67c1a81235d5afcb09fea3f8"
+      "reviewed": "2026-12-28",
+      "source_sha256": "24fb6c79905195abfe1d5be513497caa8f9a4285fa4b5734360a03a4d78f663e"
     }
   ]
 }

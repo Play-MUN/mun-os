@@ -274,8 +274,10 @@ the console is not implemented.
 A save in flight for a package is written to the console and is not
 affected by its medium leaving; the last confirmed save stays intact.
 
-What the console says after a session names the place: "saved on this
-console" for a game of the library, "on the card" for a whole card. With
+A dialog about a problem with a save names the place: this console for a game
+of the library, the card for a whole card. After a normal exit nothing is
+said of the save: that is for the game to say
+([what the player is told](saves.md#what-the-player-is-told)). With
 nothing in the reader, the status line of a console with a library says how
 many games it has, not that a slot is empty.
 

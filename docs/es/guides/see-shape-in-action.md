@@ -122,7 +122,7 @@ Si ninguna lo registra, descarga la v0.1.0-dev.6 o una posterior
    una animación.
 
 5. **Volver.** Cuando el juego termina, el mundo ya está puesto: un fundido
-   breve, sin llegada, incluso bajo el diálogo *Sesión terminada*.
+   breve, sin llegada, y nada que contestar tras una salida normal.
 
 6. **Retirar con seguridad** (*Retirar con seguridad* en su fila). El mundo
    se va con su transición de salida cuando la consola ha liberado la

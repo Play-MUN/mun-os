@@ -112,7 +112,7 @@ If none records it, get v0.1.0-dev.6 or later
    an animation.
 
 5. **Come back.** When the game ends, the world is already in place: a short
-   fade, no arrival, even under the *Session ended* dialog.
+   fade, no arrival, and nothing to answer after a normal exit.
 
 6. **Eject safely** (*Eject safely* on its row). The world leaves with its
    out transition once the console has released the card; the window then

@@ -126,15 +126,23 @@ lo que puedes esperar:
   de su biblioteca, incluidos los que están en una microSD
   ([dónde viven las partidas](../library.md#saves), en inglés). Nada los pasa
   a la nueva.
-- **Inicio dice *Jugar*, y no *Continuar*, en un juego que ya habías
-  empezado**: la consola nueva no tiene anotada una partida guardada antes de
-  actualizar. El juego encuentra tu progreso igualmente y, desde la siguiente
-  vez que guarde, Inicio dice *Continuar*.
-- **Puedes volver atrás.** La consola anterior sigue ahí: `./mun play` la abre,
-  y `git checkout v0.1.0-dev.6` recupera sus herramientas. Una tarjeta también
-  vuelve, con lo que se haya guardado en ella desde entonces. Retírala de una
-  consola antes de ponerla en la otra. Un ejecutable de más de 64 MiB, o un
-  juego del perfil de Vulkan, necesita la v0.1.0-dev.6.1.
+- **Si insertas una tarjeta entera con una partida**, Inicio puede decir
+  *Jugar* hasta que vuelvas a guardar. El juego puede leer la partida de la
+  tarjeta. Un paquete de la biblioteca usa las partidas de la consola en la
+  que lo abres.
+- **Para volver atrás**, retira las tarjetas y apaga ambas consolas virtuales.
+  - **Con Git.** En el mismo clon ejecuta `git checkout v0.1.0-dev.6`
+    (o `git checkout v0.1.0-dev.5` para esa versión). Las dos versiones
+    usan los mismos archivos de tarjeta.
+  - **Con el archivo de código fuente.** Vuelve a la carpeta anterior.
+    Si quieres llevarte una partida más reciente de una tarjeta entera,
+    copia el archivo `.img` de esa tarjeta desde la carpeta nueva a
+    `.local/gamecards/` de la anterior con un nombre libre, por ejemplo
+    `collect-bis.img`. Conserva el original.
+  - En la versión anterior usa `./mun play --guest NOMBRE` con el nombre
+    que anotaste. `./mun play` a secas elige `play`. Para insertar la copia
+    del ejemplo, añade `--card collect-bis`. Un juego del perfil de Vulkan
+    o con un ejecutable de más de 64 MiB necesita la v0.1.0-dev.6.1.
 - **En MUN Dev no se actualiza sobre lo que hay.** Una imagen se escribe encima
   de todo su almacenamiento, con los juegos y las partidas guardados en la
   consola incluidos ([MUN Dev](mun-dev.md#construir-e-instalar)).

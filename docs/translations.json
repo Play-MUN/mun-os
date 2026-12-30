@@ -35,7 +35,7 @@
       "source": "docs/after-dev6.md",
       "language": "es",
       "reviewed": "2026-12-30",
-      "source_sha256": "9a5ca654e0b725a39e5a0545497430ec85a4460984f4ce9fdae70b409ec4e76b"
+      "source_sha256": "280dd9fcf8d56c0a2bc890cffa20544de864d0c9438b92e124135971744fea52"
     },
     {
       "translation": "docs/es/compatibility.md",
@@ -49,7 +49,7 @@
       "source": "docs/getting-started.md",
       "language": "es",
       "reviewed": "2026-12-30",
-      "source_sha256": "437922592191ae3e8a0ef912c7d3249172c82a28f17c68f86c1ad83c7bebb81f"
+      "source_sha256": "9e66af93e6debd491fb38d8896297fe99690b8f5a6fa6a8f21f31d6a66cba3cf"
     },
     {
       "translation": "docs/es/glossary.md",

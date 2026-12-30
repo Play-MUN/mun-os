@@ -89,17 +89,23 @@ releases page.
 ### Coming from an earlier preview
 
 Your cards and the saves on them carry over: a game saved with v0.1.0-dev.5
-or v0.1.0-dev.6 continues in v0.1.0-dev.6.1. In the folder you already have:
+or v0.1.0-dev.6 continues in v0.1.0-dev.6.1. Before you start, eject the
+cards and shut down the virtual consoles. In the old folder, use `./mun dev list`
+to note the guest name of the console you want to return to. It may be `play`
+or a name you chose earlier.
 
-1. Bring the tools up to the release:
+1. **If you used Git**, update the tools in your existing clone.
 
    ```sh
    git fetch --tags
    git checkout v0.1.0-dev.6.1
    ```
 
-   If you unpacked an archive instead, unpack the new one and copy your
-   `.local/gamecards` folder into its `.local`.
+   **If you downloaded a source archive**, skip the Git commands. Keep the
+   old folder. Unpack the new archive into a separate folder and copy the
+   card files (`*.img`) from the old `.local/gamecards/` to the new
+   `.local/gamecards/`. Create the folder if needed. Do not overwrite any
+   cards. The two copies now keep separate saves. Continue in the new folder.
 
 2. From v0.1.0-dev.6, go to step 3: its Reef is this release's. From
    v0.1.0-dev.5, installing never replaces a card, so you would keep the
@@ -115,11 +121,9 @@ or v0.1.0-dev.6 continues in v0.1.0-dev.6.1. In the folder you already have:
 
 3. Install the image with the `./mun get` command above.
 
-4. Start it in a console of its own. The one you had (`play`) stays on its
-   image, so plain `./mun play` opens the earlier preview again. The command
-   that `./mun get` prints as it ends does start the new image, in a console
-   of its own and with MUN Collect's card in. To follow this page from the
-   beginning, with no card, use this one instead; if you have a console
+4. Start the new image in a console of its own. The command printed by
+   `./mun get` starts that image with MUN Collect. To follow this page from the
+   beginning without a card, use the command below. If you have a console
    named `dev61` already, choose another name. `./mun dev list` shows the
    name the new image was installed under (`d<month><day>-<time>` of its
    build, unless you chose one with `./mun get … --name NAME`):

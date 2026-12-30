@@ -117,15 +117,21 @@ What to expect of them:
   keeps in itself stays there: its settings, and the saves of the games of its
   library, those on a microSD included
   ([where saves live](library.md#saves)). Nothing moves them to the new one.
-- **Home says *Play*, not *Continue*, for a game you had already begun**: a
-  save made before the upgrade is not on the new console's record. The game
-  finds its progress all the same, and from its next save on Home says
-  *Continue*.
-- **You can go back.** The earlier console is still there: `./mun play` opens
-  it, and `git checkout v0.1.0-dev.6` brings its tools back. A card goes back
-  too, with what was saved on it since. Eject it from one console before it
-  goes into the other. An executable over 64 MiB, or a game of the Vulkan
-  profile, needs v0.1.0-dev.6.1.
+- **When you put in a whole card with a save**, Home may say *Play* until
+  you save again. The game can still read the save on the card. A library
+  package uses the saves of the console you open it on.
+- **To go back**, eject the cards and shut down both virtual consoles.
+  - **If you used Git**, return to the same clone and run `git checkout v0.1.0-dev.6`
+    (or `git checkout v0.1.0-dev.5` for that release). Both versions use the
+    same card files.
+  - **Source archive.** Return to the old folder. If you want to take a
+    newer save on a whole card back with you, copy that card's `.img` file
+    from the new folder into the old folder's `.local/gamecards/` under an
+    unused name, for example `collect-bis.img`. Keep the original.
+  - In the old version use `./mun play --guest NAME` with the guest name
+    you wrote down. Plain `./mun play` selects `play`. To insert the copy
+    in the example, add `--card collect-bis`. A game of the Vulkan profile
+    or one with an executable over 64 MiB needs v0.1.0-dev.6.1.
 - **On MUN Dev there is no update in place.** An image is written over
   everything on its storage, the games and saves kept on the console included
   ([MUN Dev](mun-dev.md#build-and-install)).

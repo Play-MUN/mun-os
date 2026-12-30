@@ -27,8 +27,15 @@
       "translation": "docs/es/README.md",
       "source": "docs/README.md",
       "language": "es",
-      "reviewed": "2026-12-27",
-      "source_sha256": "b309099a7dad28a4ae4b633dae414a82f66600eaa645bb6c77d7029378b8c77b"
+      "reviewed": "2026-12-30",
+      "source_sha256": "8fe393bebc1eb1674ff318387b177103c996e2de72497f062c7e6fe915ebbb8c"
+    },
+    {
+      "translation": "docs/es/after-dev6.md",
+      "source": "docs/after-dev6.md",
+      "language": "es",
+      "reviewed": "2026-12-30",
+      "source_sha256": "9a5ca654e0b725a39e5a0545497430ec85a4460984f4ce9fdae70b409ec4e76b"
     },
     {
       "translation": "docs/es/compatibility.md",
@@ -41,8 +48,8 @@
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-12-28",
-      "source_sha256": "cb7564935cebfdc942e5840cde1fcae4e898119d5a3d12d0528f90ea5f2bc033"
+      "reviewed": "2026-12-30",
+      "source_sha256": "437922592191ae3e8a0ef912c7d3249172c82a28f17c68f86c1ad83c7bebb81f"
     },
     {
       "translation": "docs/es/glossary.md",

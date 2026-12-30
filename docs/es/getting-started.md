@@ -140,7 +140,8 @@ Ese es el `./mun play` de la sección 4: sigue desde ahí. Usa `--guest dev61`
 también en las órdenes de más abajo, y `dev61` donde digan
 `play` (`./mun dev vm dev61 card-attach collect`, `.local/mun/guests/dev61/`).
 La consola anterior se queda como estaba, con sus propios ajustes y lo que
-hubiera guardado en la propia consola.
+hubiera guardado en la propia consola. [Qué esperar al actualizar y cómo
+volver](after-dev6.md#si-vienes-de-la-v010-dev6).
 
 ## 4. Arranca la consola y recórrela
 

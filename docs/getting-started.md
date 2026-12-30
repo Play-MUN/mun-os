@@ -132,7 +132,8 @@ That is section 4's `./mun play`: go on from there. Use `--guest dev61` in the
 commands below as well, and `dev61` where they say
 `play` (`./mun dev vm dev61 card-attach collect`, `.local/mun/guests/dev61/`).
 The earlier console stays as it was, with its own settings and anything saved
-on the console itself.
+on the console itself. [What to expect of the upgrade, and how to go
+back](after-dev6.md#coming-from-v010-dev6).
 
 ## 4. Start the console and look around
 

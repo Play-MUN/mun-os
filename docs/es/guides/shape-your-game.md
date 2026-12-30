@@ -15,8 +15,9 @@ crea un paquete, añade tus recursos, compruébalo, previsualízalo en la
 consola, haz la tarjeta, insértala, juega, vuelve, retírala. Las reglas, con
 todas sus cifras, son el contrato: [MUN Shape](../../shape.md), en inglés.
 
-Esta guía cita los menús de la consola en español; arranca en inglés y se
-cambia en *Settings* › *Language and time* › *Language*
+Esta guía cita los menús de la consola en español. La consola pregunta el
+idioma en su primer arranque; después se cambia en *Settings* › *Language and
+time* › *Language*
 ([glosario](../glossary.md#las-palabras-de-la-consola)).
 
 ## Antes de empezar

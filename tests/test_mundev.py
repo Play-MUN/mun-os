@@ -784,9 +784,10 @@ class SmokeWorldTests(unittest.TestCase):
 
     def test_a_new_console_answers_the_welcome_one_a_at_a_time_then_opens_the_world(self):
         # The first A comes while the start-up holds the screen and does
-        # nothing; the next two answer the language and the internet.
-        pressed, _, asked = self.run_world(rets_to_welcome=3)
-        self.assertEqual(pressed, [("ret",), ("ret",), ("ret",), self.NAVIGATION],
+        # nothing; the next two answer the language and the internet, and
+        # the last leaves the welcome's closing screen.
+        pressed, _, asked = self.run_world(rets_to_welcome=4)
+        self.assertEqual(pressed, [("ret",)] * 4 + [self.NAVIGATION],
                          "no lone A after the welcome ended: it would be Home's action")
         listing = asked[0]
         self.assertIn('"0123ABCD"', listing)
@@ -820,8 +821,8 @@ class SmokeWorldTests(unittest.TestCase):
     def test_the_words_and_places_it_reads_are_the_shell_s(self):
         shell = ROOT / "services" / "mun-shell"
         welcome = (shell / "qml" / "stage" / "Welcome.qml").read_text()
-        self.assertIn('console.info("mun-shell: welcome: internet " + (yes ? "on" : "off") + "; welcomed")', welcome)
-        self.assertIn("mun-shell: welcome: internet .*; welcomed", mundev.WELCOME_ENDED)
+        self.assertIn('console.info("mun-shell: welcome: over; welcomed")', welcome)
+        self.assertIn("mun-shell: welcome: over; welcomed", mundev.WELCOME_ENDED)
         self.assertIn('console.info("mun-shell: start-up: waited "', (shell / "qml" / "BootLayer.qml").read_text())
         self.assertIn("readonly property int kReady: 20000", (shell / "qml" / "BootLayer.qml").read_text(),
                       "START_UP_LIMIT is the start-up's own limit")

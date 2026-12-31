@@ -9,25 +9,31 @@ programas hechos para él, y nada más.
 
 ## Qué es un juego de MUN
 
-Un **programa Linux para AArch64**, para uno de los dos perfiles de ejecución
+Un **programa Linux para AArch64**, para uno de los perfiles de ejecución
 de la consola, que la consola arranca aislado, sin conexión, con el contenido
 y las partidas de la tarjeta como dicen los contratos
 ([ejecutar un juego](../../runtime.md), en inglés):
 
-| | `linux-arm64-v0` | `linux-arm64-gl-v0` (provisional) |
-| --- | --- | --- |
-| Para | un juego que dibuja en el framebuffer y lee la entrada de evdev | un juego con SDL2, OpenGL y OpenAL |
-| Se enlaza con | nada, o solo las bibliotecas de C del propio sistema (lo más sencillo es estático) | las bibliotecas que trae la imagen: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, OpenGL ES, GBM), udev, ALSA, libstdc++ |
-| Pantalla | el framebuffer, al tamaño que fijó el núcleo al arrancar | la resolución de la consola, la vigente cuando arranca el juego (`MUN_DISPLAY_MODE`) |
-| Tarjeta | `./mun card create … --variant game` | `./mun card create … --variant game-gl` |
+| | `linux-arm64-v0` | `linux-arm64-gl-v0` (provisional) | `linux-arm64-wayland-v0` (beta) |
+| --- | --- | --- | --- |
+| Para | un juego que dibuja en el framebuffer y lee la entrada de evdev | un juego con SDL2, OpenGL y OpenAL | un juego que dibuja con Vulkan 1.3 en una ventana de Wayland |
+| Se enlaza con | nada, o solo las bibliotecas de C del propio sistema (lo más sencillo es estático) | las bibliotecas que trae la imagen: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, OpenGL ES, GBM), udev, ALSA, libstdc++ | las bibliotecas que trae la imagen: el cargador de Vulkan, Wayland (cliente, cursor), xkbcommon, SDL2, OpenAL Soft, udev, ALSA y las bibliotecas de C y C++; OpenGL no |
+| Pantalla | el framebuffer, al tamaño que fijó el núcleo al arrancar | la resolución de la consola, la vigente cuando arranca el juego (`MUN_DISPLAY_MODE`) | una ventana del tamaño de la pantalla, a la resolución de la consola |
+| Tarjeta | `./mun card create … --variant game` | `./mun card create … --variant game-gl` | `./mun card create … --variant game-wayland` |
+
+El tercero está en beta: está en este código, todavía en ninguna imagen
+publicada, y puede cambiar
+([ejecutar un juego](../../runtime.md#runtime-profiles), en inglés). Sus
+juegos conservan la caché de shaders entre sesiones, y también tienen que
+arrancar sin ella ([caché](../../runtime.md#cache), en inglés).
 
 Un programa de Windows o de macOS, o uno de Linux para x86_64, no es un juego
 de MUN, ni en una tarjeta ni en ningún otro sitio: hay que construirlo de
 nuevo. Los motores y las bibliotecas que la imagen no trae deben enlazarse en
 el juego de forma estática: el `content/` de la tarjeta se monta con
 `noexec`, así que nada de lo que hay ahí se ejecuta ni se carga como código;
-solo contiene datos. En la imagen de desarrollo OpenGL se dibuja por
-software: cuesta CPU, y un juego debe marcar su propio ritmo.
+solo contiene datos. En la imagen de desarrollo OpenGL y Vulkan se dibujan
+por software: cuesta CPU, y un juego debe marcar su propio ritmo.
 
 ## Quién necesita qué
 

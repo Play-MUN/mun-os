@@ -23,10 +23,13 @@ What it never does:
 | `/var/lib/mun-wifi/` | the Wi-Fi networks the player chose, their passphrases, and whether Wi-Fi was turned off | emptied: Wi-Fi is on and knows no network | mun-network, wpa_supplicant |
 | `/var/lib/mun-internet/` | the player's leave for the console to connect at all | emptied: the console is offline until it is given again | mun-network |
 | `/var/lib/mun/display/language`, `/var/lib/mun/display/preferences.json`, and `/var/lib/mun/display/language.part`, `/var/lib/mun/display/preferences.json.part` (a write cut short) | the front display's language, and the player's Off and brightness for it | deleted: the display starts lit, at the normal level (12), its scenes in English until the console's language is chosen again | mun-displayd |
+| `/var/lib/mun/cache.img` (the games' cache volume) and `/var/lib/mun/cache.img.part` (one being made); what is in `/var/lib/mun/cache/`, where it is mounted | the games' caches of compiled shaders and pipelines, which also say which games were played ([cache](../../docs/runtime.md#cache)) | deleted: an empty volume is made at the next boot, and each game makes its cache again, more slowly the first time | mun-launchd |
 | `/var/lib/mun/launchd/launches.jsonl`, `/var/lib/mun/launchd/launches.jsonl.1` (the part rotated out) | the record of launches, refused and accepted ([launch record](../../docs/runtime.md#launch-record)) | deleted | mun-launchd |
+| `/var/lib/mun/launchd/play-time.json`, `/var/lib/mun/launchd/play-time.tmp` (one being written), `/var/lib/mun/launchd/play-time.damaged` (one that could not be read) | how long each game has been played ([time played](../../docs/runtime.md#time-played)) | deleted | mun-launchd |
 | `/var/log/journal/` | the system's history: which cards and games were used, errors | emptied | journald |
 | `/var/log/wtmp`, `/var/log/btmp`, `/var/log/lastlog` | the record of boots and sessions | emptied | systemd, login |
 | `/etc/machine-id` | this installation's identifier | kept | systemd |
+| `/var/lib/mun/launchd/gpu-faults/` | what the kernel said of the GPU the last times it failed under a game, with the game's id ([when the GPU fails](../../docs/runtime.md#when-the-gpu-fails)) | emptied | mun-launchd |
 | `/var/lib/systemd/` (random seed, timers, catalogue), `ldconfig`'s caches | the system's own state | kept | systemd |
 | `/run/mun/`, `/run/mun-shell/` | what the services hold while running | gone with the restart that carries out the reset | the services |
 | A card: its device, its mount at `/run/mun/card`, its game, its saves, its MUN Shape | the player's | **never**: the reset refuses while a card is in the slot | mun-cardd |

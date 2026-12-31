@@ -49,6 +49,9 @@ class CardClient : public QObject {
     // A medium of the library is in the reader, whatever it holds: the
     // library names a location besides the console's own.
     Q_PROPERTY(bool libraryMedium READ libraryMedium NOTIFY changed)
+    // The record of the medium in the reader that holds the package of the
+    // active card; empty for a whole card and for a package of the console's.
+    Q_PROPERTY(QVariantMap carrier READ carrier NOTIFY changed)
 
 public:
     explicit CardClient(QObject *parent = nullptr);
@@ -66,6 +69,10 @@ public:
     bool libraryAvailable() const { return readerAvailable() && m_hasLibrary; }
     QVariantList library() const { return m_library; }
     bool libraryMedium() const { return m_libraryMedium; }
+    QVariantMap carrier() const;
+    // The record of one insertion, whether or not it is the active card;
+    // empty once it is gone.
+    Q_INVOKABLE QVariantMap inserted(const QString &insertion) const;
 
     // Who is handed the active card's cover (its PNG bytes; empty: none)
     // each time the active card changes, before `changed` says so. The

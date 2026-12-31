@@ -81,6 +81,12 @@ public:
     bool firstStart() const { return s_firstStart; }
     bool orbital() const { return s_orbital; }
 
+    // The player left the welcome with nothing kept, in this boot: noted by
+    // deferWelcome() in the runtime directory. Where it cannot be noted it
+    // reads false, and the next start of the shell asks again.
+    Q_INVOKABLE bool welcomeDeferred() const;
+    Q_INVOKABLE void deferWelcome() const;
+
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshNetwork();
     // The short name of the system's first sound card (src/soundcards.h),

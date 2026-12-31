@@ -16,6 +16,8 @@ Item {
     property real rowRight
 
     readonly property real phase: bar ? bar.moonPhase(bar.now) : 0
+    // Where the time's glass ends: a notice stands under it.
+    readonly property real clockFoot: middle.y + middle.height + Tokens.px(clockGlass.along)
 
     WorldGlass {
         objectName: "stageWorldMarkGlass"
@@ -34,6 +36,7 @@ Item {
     }
 
     WorldGlass {
+        id: clockGlass
         objectName: "stageWorldClockGlass"
         around: middle
         across: 44

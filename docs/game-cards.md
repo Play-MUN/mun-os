@@ -94,7 +94,7 @@ background = "#BFD9F2"
 | `content.version` | yes | `N(.N){0,3}` with an optional `-`/`+` suffix, 64 characters at most ([below](#the-length-of-a-version)); the content's own version, independent of `card.schema` |
 | `content.kind` | yes | `test` (described, never executed) or `game` |
 | `content.arch` | yes | `aarch64` |
-| `content.profile` | yes | `linux-arm64-v0` or `linux-arm64-gl-v0` ([runtime.md](runtime.md)) |
+| `content.profile` | yes | `linux-arm64-v0`, `linux-arm64-gl-v0` or, in beta, `linux-arm64-wayland-v0` ([runtime.md](runtime.md)) |
 | `content.root` | yes | a directory |
 | `content.entry` | for `game` | a regular file: the executable |
 | `content.cover` | no | a PNG of at most 1 MiB and 1024×1024 (`cover_too_large`), carrying no more besides its pixels than any image of a MUN Shape package may ([shape.md](shape.md#limits); `cover_invalid`) |

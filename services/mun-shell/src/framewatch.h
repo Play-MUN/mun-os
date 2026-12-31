@@ -53,6 +53,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <atomic>
+#include <utility>
 #include <vector>
 
 class FrameWatch : public QObject {
@@ -98,6 +99,12 @@ public:
     void inputAt(qint64 monotonicMs);
     // Writes a line to the laboratory's log (if any): a mark in the timings.
     Q_INVOKABLE void mark(const QString &what);
+    // Says in the journal when `what`, true of the scene from now on, was
+    // given to the display: the first frame whose scene was taken after this
+    // call, with the time of its swap on the console's monotonic clock (the
+    // kernel's and systemd's), so that it can be set against the display's
+    // own events. Swapped is not yet lit: that is the display's next refresh.
+    Q_INVOKABLE void tellShown(const QString &what);
 
     QQuickWindow *window() const { return m_window; }
     void setWindow(QQuickWindow *window);
@@ -136,6 +143,7 @@ private:
     // with the GUI thread blocked), read where the frame's swap is.
     std::atomic<qint64> m_syncNs{-1};
     qint64 m_shownKeyNs = -1;     // a key, until the first frame taken after it
+    std::vector<std::pair<qint64, QString>> m_toTell;   // tellShown's, with when they were asked (ns)
     qint64 m_lastPad = -1;        // the latest gamepad input, on m_clock
     qint64 m_shownPad = -1;       // the gamepad input behind that key, if any
     int m_long = 0;             // long frames in this window (logged, not judged)

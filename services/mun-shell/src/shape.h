@@ -81,6 +81,9 @@ class Shape : public QObject {
     Q_PROPERTY(QVariantMap card READ card WRITE setCard NOTIFY inputsChanged)
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY inputsChanged)
     Q_PROPERTY(QString arrival READ arrival WRITE setArrival NOTIFY inputsChanged)
+    // The identity is shown behind something else, as Home does, and its
+    // game's world is not entered: it spends no cue and is no arrival.
+    Q_PROPERTY(bool behind READ behind WRITE setBehind NOTIFY inputsChanged)
 
     // What is applied. `source`: "none" (MUN), "lent", "read" or "shape".
     Q_PROPERTY(QString source READ source NOTIFY changed)
@@ -164,6 +167,8 @@ public:
     void setMode(const QString &mode);
     QString arrival() const { return m_arrival; }
     void setArrival(const QString &arrival);
+    bool behind() const { return m_behind; }
+    void setBehind(bool behind);
 
     QString phase() const { return m_phase; }
     QString entry() const { return m_entry; }
@@ -251,6 +256,7 @@ private:
     QString m_skip;            // an insertion whose decoding ended a start (the last, or one before it)
     QString m_skipMotion;      // an insertion whose motion's decoding did
     QString m_arrival;         // the insertion that arrived while the shell watched
+    bool m_behind = false;     // shown behind a screen, its game's world not entered
     QString m_adoptedFor;      // the insertion the last `adopted` was for
     QString m_cueSpent;        // the insertion whose cue is spent (the `shape-cue` marker)
     QThread m_thread;

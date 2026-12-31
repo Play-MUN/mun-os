@@ -13,8 +13,8 @@
       "translation": "README.es.md",
       "source": "README.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "114bfcdcc6026386db11f545026261960c6d4cd46337159fc377e7cb9b1df9e4"
+      "reviewed": "2026-12-28",
+      "source_sha256": "e7cb34c432c3703b43f79c986c227591c5306de477220b501beb60bc33eb9b9a"
     },
     {
       "translation": "SECURITY.es.md",
@@ -27,57 +27,64 @@
       "translation": "docs/es/README.md",
       "source": "docs/README.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "8adde89b38b1c8730a091a06bdac7f39000cf33a792489372e8bcd4da831dbbb"
+      "reviewed": "2026-12-30",
+      "source_sha256": "8fe393bebc1eb1674ff318387b177103c996e2de72497f062c7e6fe915ebbb8c"
+    },
+    {
+      "translation": "docs/es/after-dev6.md",
+      "source": "docs/after-dev6.md",
+      "language": "es",
+      "reviewed": "2026-12-30",
+      "source_sha256": "280dd9fcf8d56c0a2bc890cffa20544de864d0c9438b92e124135971744fea52"
     },
     {
       "translation": "docs/es/compatibility.md",
       "source": "docs/compatibility.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "f8010f6f125db59bd13a69ba547ffd358d87b42c8f5efe2eccbd2bae1cbda14e"
+      "reviewed": "2026-12-27",
+      "source_sha256": "05ae7005ea228cc5336eb0b0956cae1816f345bf5b76465341a37cf7f06307a4"
     },
     {
       "translation": "docs/es/getting-started.md",
       "source": "docs/getting-started.md",
       "language": "es",
-      "reviewed": "2026-12-22",
-      "source_sha256": "65958b7448391601ac04261aa5e6165756d21a183815eaae3ad10359b900e6fb"
+      "reviewed": "2026-12-30",
+      "source_sha256": "9e66af93e6debd491fb38d8896297fe99690b8f5a6fa6a8f21f31d6a66cba3cf"
     },
     {
       "translation": "docs/es/glossary.md",
       "source": "docs/glossary.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "d8c65375a98c7a990fe56b87f7e9f1035bd0b30bc3c9363068b366f786c96dee"
+      "reviewed": "2026-12-25",
+      "source_sha256": "0bd21f7d9529214c928eccdd9416304096069d8bc36a752c2c2212a9ab837e0a"
     },
     {
       "translation": "docs/es/guides/create-game-card.md",
       "source": "docs/guides/create-game-card.md",
       "language": "es",
-      "reviewed": "2026-12-16",
-      "source_sha256": "08c5252ada855d5593f36169b84fb01937a3b183c8ef52bcb42ed5ebaf1e67ae"
+      "reviewed": "2026-12-28",
+      "source_sha256": "30da5755aafa0d15cfa65ee1e956bb22a88440b43fc3954054a029c6f425b803"
     },
     {
       "translation": "docs/es/guides/port-a-game.md",
       "source": "docs/guides/port-a-game.md",
       "language": "es",
-      "reviewed": "2026-12-20",
-      "source_sha256": "76e3dc48948f7317d84666e417e05e0cb02c3bb45e89a89a8e2cddcebd2a377a"
+      "reviewed": "2026-12-22",
+      "source_sha256": "71fde6414aa594fcb2dde0585ad613682890f54c9ea9329e5cd837649b724c5e"
     },
     {
       "translation": "docs/es/guides/see-shape-in-action.md",
       "source": "docs/guides/see-shape-in-action.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "a5a1e29a78ddfc7f7976082d009c5d071f3ceef0ee3ef5f2272ddd5845ab2489"
+      "reviewed": "2026-12-28",
+      "source_sha256": "5def98d04a7705062601178f355002b752116aa666a9f9177ae08c1acebc3658"
     },
     {
       "translation": "docs/es/guides/shape-your-game.md",
       "source": "docs/guides/shape-your-game.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "abd123afa08e2b5b1069a0345a1fc346f7c96b267df7af5807f8de444025c8e6"
+      "reviewed": "2026-12-28",
+      "source_sha256": "eb8e6ef124eab07263be112d4ed2fad5d6fd5488d3765e6f4b5b8dad180a3862"
     },
     {
       "translation": "examples/README.es.md",
@@ -104,8 +111,8 @@
       "translation": "docs/es/contributor-map.md",
       "source": "docs/contributor-map.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "e30afacf9603ebb91439a158380bc8c26d5f2821d26612c0c4c2784093529212"
+      "reviewed": "2026-12-25",
+      "source_sha256": "011b19a22e3acc0c8faeaec360bd0058096de1bf97215793e5f0d0911cbfc315"
     },
     {
       "translation": "examples/shape/reef-studio/README.es.md",
@@ -118,8 +125,8 @@
       "translation": "docs/es/mun-dev.md",
       "source": "docs/mun-dev.md",
       "language": "es",
-      "reviewed": "2026-12-21",
-      "source_sha256": "4c811f9fd42fa238b02f2485bea68806e8d6840e67c1a81235d5afcb09fea3f8"
+      "reviewed": "2026-12-28",
+      "source_sha256": "24fb6c79905195abfe1d5be513497caa8f9a4285fa4b5734360a03a4d78f663e"
     }
   ]
 }

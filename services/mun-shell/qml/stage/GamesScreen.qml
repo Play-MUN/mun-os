@@ -15,7 +15,8 @@ import MUN.Shell
 // the reader when it is itself a game. Entering the world of one of the
 // library selects it at the launcher, which makes it the card the console
 // holds; leaving gives it back. The medium in the reader is held already:
-// its world is entered and left here, and it can be ejected safely there.
+// its world is entered and left here, and it can be ejected safely there, as
+// can the medium that holds the package of a game.
 //
 // `host` is the stage: openModal(content), closeModal(), the `keyboard`,
 // sound(name). `shown`: Games is the destination on screen; `active`: it
@@ -38,7 +39,7 @@ Item {
     readonly property var filters: [
         { key: "all", label: I18n.t("All", "Todos") },
         { key: "console", label: I18n.t("Console", "Consola") },
-        { key: "removable", label: I18n.t("Removable", "Extraíble") }
+        { key: "removable", label: "microSD" }
     ]
 
     // A copy's place, as a filter's key. The library names the console, and
@@ -58,7 +59,7 @@ Item {
         return place(a) - place(b) || named(a) - named(b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
     }
     function placeLabel(place) {
-        return place === "console" ? I18n.t("Console", "Consola") : I18n.t("Removable", "Extraíble")
+        return place === "console" ? I18n.t("Console", "Consola") : "microSD"
     }
 
     readonly property string cardMode: !CardClient.readerAvailable ? "offline"
@@ -70,9 +71,9 @@ Item {
         const rows = [], byEdition = {}
         // A medium that is itself a game, in the reader.
         if (cardMode === "valid" && !fromLibrary && CardClient.info.kind === "game")
-            rows.push({ card: true, key: "card:" + CardClient.card.serial, title: CardClient.info.title || I18n.t("Game", "Juego"),
+            rows.push({ card: true, key: "card:" + CardClient.card.serial, id: CardClient.info.id || "", title: CardClient.info.title || I18n.t("Game", "Juego"),
                         version: CardClient.info.version || "", edition: CardClient.card.edition || "",
-                        places: ["removable"], cover: CardClient.coverUrl !== ""
+                        shape: CardClient.card.shape || null, places: ["removable"], cover: CardClient.coverUrl !== ""
                             ? "image://stage/cover/card/" + encodeURIComponent(CardClient.arrival + CardClient.card.serial) : "" })
         const games = []
         const packages = CardClient.library
@@ -82,7 +83,7 @@ Item {
                 continue
             let row = byEdition[p.edition]
             if (!row) {
-                row = byEdition[p.edition] = { card: false, title: p.title, version: p.version, copies: [] }
+                row = byEdition[p.edition] = { card: false, id: p.id || "", title: p.title, version: p.version, copies: [] }
                 games.push(row)
             }
             row.copies.push(p)
@@ -94,6 +95,7 @@ Item {
             row.key = first.key
             row.edition = first.edition
             row.cover = first.cover ? "image://stage/cover/file/" + encodeURIComponent(first.cover) : ""
+            row.shape = first.shape || null
             row.places = row.copies.map(c => root.placeOf(c.location)).filter((v, i, list) => list.indexOf(v) === i)
             rows.push(row)
         }
@@ -285,7 +287,9 @@ Item {
     }
     readonly property bool playable: !!CardClient.info.entry && launcherIdle
     // The game's own row (docs/game-cards.md): Play, the options its card
-    // declares, in its order, and Eject safely for a medium in the reader.
+    // declares, in its order, and Eject safely for what is in the reader: the
+    // medium that is the game, or the one that holds its package.
+    readonly property var ejectable: fromLibrary ? CardClient.carrier : CardClient.card
     readonly property var worldActions: {
         const waiting = playable ? "" : LaunchClient.available ? I18n.t("Busy", "Ocupada")
                                                                : I18n.t("Unavailable", "No disponible")
@@ -295,7 +299,7 @@ Item {
         for (let i = 0; i < menu.length; ++i)
             actions.push({ key: "menu:" + menu[i].id, entry: menu[i].id, label: menu[i].label, value: waiting,
                            icon: menu[i].icon || "" })
-        if (worldOpen && !fromLibrary)
+        if (worldOpen && ejectable.insertion)
             actions.push({ key: "eject", label: I18n.t("Eject safely", "Retirar con seguridad"),
                            value: LaunchClient.releasePending ? I18n.t("Ejecting…", "Retirando…") : "", icon: "eject" })
         return actions
@@ -339,15 +343,17 @@ Item {
     // a shell started later, when the game may have been given back, and
     // noting it again would forget where the game is.
     // Only some ends say that the game ran: its own (exited, crashed,
-    // failed), and the player's with the system button (closed_by_player).
+    // failed, and gpu_lost, one of those with its cause known), and the
+    // player's with the system button (closed_by_player).
     // A session that ended for another reason may never have started, the
     // player's cancelled launch included, and a launch that ended with this
-    // shell still here did not (LaunchClient.launchFailed). Where its saves are kept
-    // and its edition are what the launcher says of the session, never
-    // what the console holds when the result is read: by then the medium
-    // may be another copy of the game, or another edition of it. A result
-    // that does not say where keeps no edition, and Home will ask for the
-    // game without ever taking another for it.
+    // shell still here did not (LaunchClient.launchFailed). Where its saves
+    // are kept (for a whole card, which one) and its edition are what the
+    // launcher says of the session, never what the console holds when the
+    // result is read: by then the medium may be another copy of the game,
+    // or another edition of it. A result that does not say where keeps no
+    // edition, and Home will ask for the game without ever taking another
+    // for it.
     property string notedSession: ""
     function noteSession() {
         const result = LaunchClient.lastResult
@@ -357,30 +363,39 @@ Item {
         notedSession = session
         if (ShellSettings.sessionNoted(session))
             return
-        if (["exited", "crashed", "failed", "closed_by_player"].indexOf(result.reason) < 0 || !result.title)
+        if (["exited", "crashed", "failed", "gpu_lost", "closed_by_player"].indexOf(result.reason) < 0 || !result.title)
             return
         const where = result.where === "console" || result.where === "card" ? result.where : ""
-        ShellSettings.rememberGame(result.title, result.version || "", where !== "" ? String(result.edition || "") : "",
-                                   where, String(result.storage || ""), session)
+        ShellSettings.rememberGame({ title: result.title, version: result.version || "",
+                                     edition: where !== "" ? String(result.edition || "") : "", where: where,
+                                     serial: where === "card" ? String(result.serial || "") : "",
+                                     storage: String(result.storage || "") }, session)
     }
-    // Play, or an option of the game's menu (`entry`, "" for Play), in the world.
+    // Play, or an option of the game's menu (`entry`, "" for Play), in the
+    // world. It has no sound of its own: what is heard next is the game.
     function launch(entry) {
         if (!playable || LaunchClient.requestPending || LaunchClient.releasePending) {
             unavailable()
             return
         }
-        sound("launch")
         LaunchClient.launch(CardClient.card.slot, CardClient.card.serial, CardClient.info.version, entry || "")
     }
     // Eject safely: the medium in the reader is let go, and its world with it.
+    // `ejectCarried`: it is the medium that holds the game's package, whose
+    // insertion (`ejectInsertion`) is not the one on screen; the card service
+    // gives the game back first.
     property bool ejecting: false
+    property bool ejectCarried: false
+    property string ejectInsertion: ""
     function eject() {
         if (!launcherIdle || LaunchClient.releasePending) {
             unavailable()
             return
         }
         ejecting = true
-        LaunchClient.release(CardClient.card.serial, CardClient.card.insertion)
+        ejectCarried = fromLibrary
+        ejectInsertion = ejectable.insertion
+        LaunchClient.release(ejectable.serial, ejectable.insertion)
     }
     // Something the launcher refused, in the player's words (`text`, worded
     // from its code); nothing else changes, so it can be tried again.
@@ -417,9 +432,9 @@ Item {
         const wait = releaseWait
         if (!wait)
             return false
-        const card = CardClient.card
+        const card = CardClient.inserted(wait.insertion)
         const shown = unseen || (!!host.modal && host.modal.releaseWait === wait.key)
-        if ((card.insertion || "") !== wait.insertion) {
+        if (!card.insertion) {
             releaseWait = null
             if (shown && !unseen)
                 host.closeModal()
@@ -427,12 +442,8 @@ Item {
         }
         if (card.state === "released") {
             releaseWait = null
-            if (shown) {
-                sound("eject")
-                host.openModal({ title: I18n.t("You can remove the card", "Puedes retirar la tarjeta"),
-                                 text: I18n.t("The console is done with it.", "La consola ha terminado con ella."), facts: [],
-                                 actions: [{ label: I18n.t("Close", "Cerrar"), run: host.closeModal }], dismiss: host.closeModal })
-            }
+            if (shown)
+                sayRemovable()
             return true
         }
         const failed = card.release_failed
@@ -444,6 +455,13 @@ Item {
             return true
         }
         return false
+    }
+    // The medium is unmounted: said once, whatever screen it leaves behind.
+    function sayRemovable() {
+        sound("eject")
+        host.openModal({ title: I18n.t("You can remove the card", "Puedes retirar la tarjeta"),
+                         text: I18n.t("The console is done with it.", "La consola ha terminado con ella."), facts: [],
+                         actions: [{ label: I18n.t("Close", "Cerrar"), run: host.closeModal }], dismiss: host.closeModal })
     }
     // B: back to the grid, on the cover the world was entered from. A game
     // of the library stops being the card the console holds.
@@ -625,24 +643,30 @@ Item {
             const waiting = !ok && pending === true && !!insertion
             if (!ok && !waiting)
                 root.releasedSerial = ""
-            if (insertion && insertion !== (CardClient.card.insertion || ""))
+            const carried = ejected && root.ejectCarried
+            if (insertion && insertion !== (carried ? root.ejectInsertion : CardClient.card.insertion || ""))
                 return
             root.releaseWait = null
             if (ok) {
-                if (ejected)
+                // A medium that held the game's package takes the game's page
+                // with it: nothing left on screen would say it can go.
+                if (carried)
+                    root.sayRemovable()
+                else if (ejected)
                     root.sound("eject")
                 return
             }
             const error = { code: code, cause: cause, pending: pending }
+            const ofPackage = root.fromLibrary && !carried
             if (!waiting)
-                return root.releaseRefused(ejected, error, root.fromLibrary)
+                return root.releaseRefused(ejected, error, ofPackage)
             const key = insertion + "/" + attempt
-            root.releaseWait = { insertion: insertion, attempt: attempt, ejected: ejected, ofPackage: root.fromLibrary, key: key }
+            root.releaseWait = { insertion: insertion, attempt: attempt, ejected: ejected, ofPackage: ofPackage, key: key }
             if (root.settleRelease(true))
                 return
             root.sound("warning")
             root.host.openModal({ title: ejected ? I18n.t("Ejecting…", "Retirando…") : I18n.t("The game is still open", "El juego sigue abierto"),
-                                  text: I18n.releaseError(error, root.fromLibrary), facts: [], releaseWait: key,
+                                  text: I18n.releaseError(error, ofPackage), facts: [], releaseWait: key,
                                   actions: [{ label: I18n.t("Close", "Cerrar"), run: root.host.closeModal }],
                                   dismiss: root.host.closeModal })
         }
@@ -653,11 +677,11 @@ Item {
     }
     // Back from a session of the medium in the reader: in its world, where
     // the player left, when the whole card held is the session's own, by
-    // the place and the edition the launcher says of the session as well
-    // as by its identity and version. A game of the library is still held,
-    // which says it. Decided once for each session, when the console knows
-    // both what the session came to and what it holds: neither is known as
-    // the stage comes up.
+    // the place, the card's serial and the edition the launcher says of the
+    // session as well as by its identity and version. A game of the library
+    // is still held, which says it. Decided once for each session, when the
+    // console knows both what the session came to and what it holds: neither
+    // is known as the stage comes up.
     property string returnedSession: ""
     function returnToWorld() {
         const last = LaunchClient.lastResult
@@ -665,7 +689,8 @@ Item {
         if (session === "" || session === returnedSession || cardMode === "offline" || cardMode === "reading")
             return
         returnedSession = session
-        if (LaunchClient.hasUnacknowledgedResult && cardIsGame && last.where === "card" && !!last.edition
+        if (LaunchClient.hasUnacknowledgedResult && cardIsGame && last.where === "card"
+                && !!last.serial && last.serial === CardClient.card.serial && !!last.edition
                 && last.edition === (CardClient.card.edition || "") && !!last.card_id && last.card_id === CardClient.info.id
                 && (last.version || "") === (CardClient.info.version || ""))
             cardWorld = true

@@ -37,10 +37,17 @@ Building the image needs more again ([below](#build-the-image-yourself)).
 
 ## 2. The tools
 
+**First, check that the release is out.** This page is for v0.1.0-dev.6.1, and
+its commands need it. If the
+[releases page](https://github.com/Play-MUN/mun-os/releases) does not list it
+yet, follow
+[the v0.1.0-dev.6 guide](https://github.com/Play-MUN/mun-os/blob/v0.1.0-dev.6/docs/getting-started.md)
+instead, for the tools and for the image.
+
 The tools are this repository. Either clone it at the release:
 
 ```sh
-git clone --branch v0.1.0-dev.6 https://github.com/Play-MUN/mun-os.git
+git clone --branch v0.1.0-dev.6.1 https://github.com/Play-MUN/mun-os.git
 cd mun-os
 ```
 
@@ -55,13 +62,13 @@ cards (MUN Collect, MUN OS's small test game; MUN Collect dressed in the
 `sea` MUN Shape sample; MUN Collect dressed in Reef, the example of MUN
 Shape's motion; and the MUN Test Card), the licence texts and
 `release.json`, which lists those files with their size and SHA-256. It
-brings no games but these examples. These pages are for v0.1.0-dev.6; an
-earlier preview has the pages of its own tag. If you already have one, read
+brings no games but these examples. An earlier preview has the pages of its
+own tag. If you already have a preview, read
 [Coming from an earlier preview](#coming-from-an-earlier-preview) first.
 Give `./mun get` the address of its `release.json`:
 
 ```sh
-./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6/release.json
+./mun get https://github.com/Play-MUN/mun-os/releases/download/v0.1.0-dev.6.1/release.json
 ```
 
 It downloads every file, checks each one against `release.json`, installs
@@ -82,21 +89,28 @@ releases page.
 ### Coming from an earlier preview
 
 Your cards and the saves on them carry over: a game saved with v0.1.0-dev.5
-continues in v0.1.0-dev.6. In the folder you already have:
+or v0.1.0-dev.6 continues in v0.1.0-dev.6.1. Before you start, eject the
+cards and shut down the virtual consoles. In the old folder, use `./mun dev list`
+to note the guest name of the console you want to return to. It may be `play`
+or a name you chose earlier.
 
-1. Bring the tools up to the release:
+1. **If you used Git**, update the tools in your existing clone.
 
    ```sh
    git fetch --tags
-   git checkout v0.1.0-dev.6
+   git checkout v0.1.0-dev.6.1
    ```
 
-   If you unpacked an archive instead, unpack the new one and copy your
-   `.local/gamecards` folder into its `.local`.
+   **If you downloaded a source archive**, skip the Git commands. Keep the
+   old folder. Unpack the new archive into a separate folder and copy the
+   card files (`*.img`) from the old `.local/gamecards/` to the new
+   `.local/gamecards/`. Create the folder if needed. Do not overwrite any
+   cards. The two copies now keep separate saves. Continue in the new folder.
 
-2. Installing a release never replaces a card, so you would keep the earlier
-   Reef. To get this release's, rename yours **before** installing. This
-   changes nothing if there is a `reef-dev5.img` already:
+2. From v0.1.0-dev.6, go to step 3: its Reef is this release's. From
+   v0.1.0-dev.5, installing never replaces a card, so you would keep the
+   earlier Reef. To get this release's, rename yours **before** installing.
+   This changes nothing if there is a `reef-dev5.img` already:
 
    ```sh
    test -e .local/gamecards/reef-dev5.img || mv -n .local/gamecards/collect-reef.img .local/gamecards/reef-dev5.img
@@ -107,22 +121,23 @@ continues in v0.1.0-dev.6. In the folder you already have:
 
 3. Install the image with the `./mun get` command above.
 
-4. Start it in a console of its own. The console you had (`play`) stays on
-   its image, so `./mun play` alone, or the command this release's
-   `./mun get` suggests when it ends, opens the earlier preview again.
-   `./mun dev list` shows the name the new image was installed under
-   (`d<month><day>-<time>` of its build, unless you chose one with
-   `./mun get … --name NAME`):
+4. Start the new image in a console of its own. The command printed by
+   `./mun get` starts that image with MUN Collect. To follow this page from the
+   beginning without a card, use the command below. If you have a console
+   named `dev61` already, choose another name. `./mun dev list` shows the
+   name the new image was installed under (`d<month><day>-<time>` of its
+   build, unless you chose one with `./mun get … --name NAME`):
 
    ```sh
-   ./mun play --build NAME --guest dev6
+   ./mun play --build NAME --guest dev61
    ```
 
-That is section 4's `./mun play`: go on from there. Use `--guest dev6` in the
-commands below as well, and `dev6` where they say
-`play` (`./mun dev vm dev6 card-attach collect`, `.local/mun/guests/dev6/`).
+That is section 4's `./mun play`: go on from there. Use `--guest dev61` in the
+commands below as well, and `dev61` where they say
+`play` (`./mun dev vm dev61 card-attach collect`, `.local/mun/guests/dev61/`).
 The earlier console stays as it was, with its own settings and anything saved
-on the console itself.
+on the console itself. [What to expect of the upgrade, and how to go
+back](after-dev6.md#coming-from-v010-dev6).
 
 ## 4. Start the console and look around
 
@@ -131,34 +146,39 @@ on the console itself.
 ```
 
 The console opens in a window, with sound on the computer's own output
-(checked on macOS so far: [compatibility](compatibility.md)). On a Mac the
-intro of v0.1.0-dev.6 often plays without its sound; the menus have theirs
-([corrected since](after-dev6.md)). The window has the keyboard while it is
-in front:
+(checked on macOS so far: [compatibility](compatibility.md)). The window has
+the keyboard while it is in front:
 
 | Key | In the console |
 | --- | --- |
 | Arrows | Move |
 | Enter (or A) | Choose, go in |
 | Esc (or B) | Go back |
-| Home, held for two seconds | Leave a game, also one that does not answer (consoles later than v0.1.0-dev.6) |
+| Home, held for two seconds | Leave a game, also one that does not answer |
 
 On a Mac laptop, Home is **Fn** + left arrow. What the game had not saved
 is lost.
 
 The first time, the console asks for its language and whether to use an
 internet connection. *No* is in focus: MUN needs no connection to play, and
-*Settings* › *Network* changes it later.
+*Settings* › *Network* changes it later. A last screen says it is time to
+play: Enter goes on.
 
 ![The first start: Do you want an internet connection? MUN needs no connection to play; Yes, and No in focus](images/internet.en.jpg)
 
-Then Home, with an arc at the foot: **Games** (the library and the card in
-the slot), **Universe**, **Home**, **Settings** and **Power off**, which
+Then Home, which shows the last game played, or a new one, with *Play* or
+*Continue*; a new console with no card in it says that it is ready to play. At
+the foot, an arc: **Games** (the library and the card in
+the slot), **Universe** (what is to come, under construction), **Home**,
+**Settings** and **Power off**, which
 shuts the console down cleanly and closes the window; closing the window
-yourself is pulling the plug. The line at the top says the network
+yourself is pulling the plug. **Restart** is one step past *Power off* and
+appears as you come near it. The line at the top says the network
 (*Offline*: the console needs none), the moon's phase and the time.
 
-![Home in the virtual console: the night sky over the horizon, and the arc at the foot with Games, Universe, Home, Settings and Power off](images/home.en.jpg)
+![Home in the virtual console: Reef, the last game played, with Play, its moving coral sea behind, and the arc at the foot with Games, Universe, Home, Settings and Power off](images/home.en.jpg)
+
+![Universe, under construction: four covers, a store, a catalog, a place to create and a community, with the store's in focus](images/universe.en.jpg)
 
 *Settings* has *Display* (the resolution, which the window follows),
 *Sound*, *Controllers*, *Storage*, *Network*, *Appearance*, *Privacy*,
@@ -186,8 +206,11 @@ its cover. **Enter** is Play.
 
 In MUN Collect the arrows move the square, **S** saves on the card
 ("PARTIDA GUARDADA"; the game's own texts are Spanish) and **Esc**
-ends the game. The console comes back to the pre-screen with "Session
-ended": **Enter** for OK.
+ends the game. The console comes back to the pre-screen and asks for
+nothing: *Play* is in focus, so **Enter** would start the game again. After a
+minute of play or more, a notice says for how long you played and goes by
+itself. Only a problem, with the game or with its save, opens a dialog:
+**Enter** closes it.
 
 ## 6. Eject it safely, and continue later
 
@@ -206,9 +229,8 @@ square is where you saved it. The save is on the card
 (`.local/gamecards/collect.img`), not in the console: another console, or
 another build, continues from it.
 
-When you are done, **Esc** ends the game, **Enter** is OK on "Session
-ended", and **Power off** closes the console. The next section starts a
-console of its own.
+When you are done, **Esc** ends the game; eject the card as above and choose
+**Power off**. The next section starts a console of its own.
 
 ## 7. See MUN Shape
 
@@ -241,7 +263,7 @@ never replaces a card you already have.
 ./mun play --card collect-reef
 ```
 
-![A pre-screen dressed in Reef: a coral sea with its portal behind the time, the title and its row](images/opening.en.jpg)
+![A pre-screen dressed in Reef: a coral sea with its portal open under the time, the title and Play](images/opening.en.jpg)
 
 *Settings* › *Appearance* › *MUN Shape* (Full, Colors only, Off) and
 *Reduce motion* change how much of it you see.

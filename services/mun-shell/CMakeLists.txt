@@ -102,6 +102,7 @@ qt_add_executable(mun-shell
     src/motionscene.cpp
     src/motionscene.h
     src/motionclock.h
+    src/spritetrim.h
     src/framewatch.cpp
     src/framewatch.h
     src/renderinfo.cpp
@@ -150,11 +151,13 @@ set(MUN_QML_FILES
     qml/BootLayer.qml
     qml/stage/Tokens.qml
     qml/stage/Label.qml
+    qml/stage/LayerTitle.qml
     qml/stage/Icon.qml
     qml/stage/TopBar.qml
     qml/stage/Welcome.qml
     qml/stage/NavArc.qml
     qml/stage/Hints.qml
+    qml/stage/Notices.qml
     qml/stage/ScreenHeader.qml
     qml/stage/SettingRow.qml
     qml/stage/StageDialog.qml
@@ -162,7 +165,10 @@ set(MUN_QML_FILES
     qml/stage/CoverTile.qml
     qml/stage/GamesScreen.qml
     qml/stage/UniverseScreen.qml
+    qml/stage/UniverseLight.qml
+    qml/stage/SoftShadow.qml
     qml/stage/HomeScreen.qml
+    qml/stage/HomeGame.qml
     qml/stage/GameWorld.qml
     qml/stage/WorldGlass.qml
     qml/stage/WorldPanel.qml
@@ -195,7 +201,6 @@ qt_add_qml_module(mun-shell
         sounds/move.wav
         sounds/enter.wav
         sounds/back.wav
-        sounds/launch.wav
         sounds/game_return.wav
         sounds/shape_exit.wav
         sounds/eject.wav
@@ -212,6 +217,10 @@ qt_add_qml_module(mun-shell
         images/stage/moon.png
         images/stage/icons.png
         images/stage/icons.json
+        images/stage/universe/store.png
+        images/stage/universe/catalog.png
+        images/stage/universe/create.png
+        images/stage/universe/community.png
 )
 
 # The graphics path's own drawing (src/networknode.h): Vulkan-style GLSL,

@@ -31,6 +31,7 @@ QtObject {
     // answer they do nothing: the option then says why, and what the player
     // can do if the launcher does not come back by itself.
     function needsLauncher(option, play) {
+        option.play = play === true
         if (!LaunchClient.available)
             option.note = play ? t("The console cannot start a game right now. If this does not pass by itself, turn the console off and on again.",
                                    "La consola no puede iniciar un juego ahora mismo. Si no se resuelve sola, apágala y vuelve a encenderla.")
@@ -82,7 +83,7 @@ QtObject {
             const info = CardClient.info
             const options = []
             if (info.kind === "game")
-                options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", "launch"), true))
+                options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", ""), true))
             options.push(needsLauncher(action(t("Eject safely", "Retirar con seguridad"),
                                               LaunchClient.releasePending ? t("Ejecting…", "Retirando…")
                                               : LaunchClient.available ? "" : shell.launchBlocker, shell.eject), false))
@@ -156,7 +157,7 @@ QtObject {
             if (shell.cardMode === "valid") {
                 const options = []
                 if (info.kind === "game")
-                    options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", "launch"), true))
+                    options.push(needsLauncher(action(t("Play", "Jugar"), shell.launchable ? "" : shell.launchBlocker, shell.play, "", ""), true))
                 options.push(action(t("Back to games", "Volver a los juegos"), LaunchClient.releasePending ? "…" : "", shell.leaveGame, "", "back"))
                 return {
                     kicker: kicker, title: info.title || "",
@@ -231,14 +232,14 @@ QtObject {
                 title: t("Universe", "Universo"),
                 text: shell.hasGame ? t("Right now you have " + title + " at hand.", "Ahora mismo tienes a mano " + title + ".")
                                     : t("Nothing here yet.", "Todavía no hay nada aquí."),
-                options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", "launch"), true)] : []
+                options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", ""), true)] : []
             }
         return {
             kicker: t("MY GAMES", "MIS JUEGOS"),
             title: t("My games", "Mis juegos"),
             text: shell.hasGame ? t("Right now you have " + title + " at hand.", "Ahora mismo tienes a mano " + title + ".")
                                 : t("There are no games on the console.", "No hay ningún juego en la consola."),
-            options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", "launch"), true)] : []
+            options: shell.hasGame ? [needsLauncher(action(title, shell.launchable ? t("Play", "Jugar") : shell.launchBlocker, shell.play, "", ""), true)] : []
         }
     }
 
@@ -444,8 +445,8 @@ QtObject {
                 })
             }
         const options = [
-            choice(t("Language", "Idioma"), ["English", "Español"], I18n.spanish ? 1 : 0,
-                   i => ShellSettings.language = i === 1 ? "es" : "en"),
+            choice(t("Language", "Idioma"), I18n.languages.map(language => language.name), I18n.languageIndex,
+                   i => ShellSettings.language = I18n.languages[i].key),
             choice(t("Time format", "Formato de hora"), [t("24-hour", "24 horas"), t("12-hour", "12 horas")],
                    ShellSettings.clockFormat === "12h" ? 1 : 0, i => ShellSettings.clockFormat = i === 1 ? "12h" : "24h"),
             head(t("CLOCK", "RELOJ"))
@@ -911,8 +912,26 @@ QtObject {
             // The stage draws a question with an icon as a moment of its own
             // (StageDialog); the previous designs show it as any dialog.
             icon: "nav-power",
-            title: t("Turn off MUN?", "¿Apagar MUN?"),
-            actions: [{ label: t("Turn off", "Apagar"), run: shell.powerOff, sound: "" }, { label: t("Cancel", "Cancelar"), run: shell.closeModal }]
+            title: t("Turn the console off?", "¿Apagar la consola?"),
+            actions: [{ label: t("Power off", "Apagar"), run: shell.powerOff, sound: "" }, { label: t("Cancel", "Cancelar"), run: shell.closeModal }]
+        }
+    }
+    // Beside Power off on the arc, and one press away from it: the question
+    // starts on Cancel, so that a press too many restarts nothing.
+    function restart() {
+        return {
+            icon: "restart",
+            title: t("Restart the console?", "¿Reiniciar la consola?"),
+            actions: [{ label: t("Restart", "Reiniciar"), run: shell.restart, sound: "" }, { label: t("Cancel", "Cancelar"), run: shell.closeModal }],
+            initial: 1
+        }
+    }
+    function restartFailed(detail) {
+        return {
+            title: t("The console could not restart", "La consola no pudo reiniciarse"),
+            text: t("Nothing has changed. Try again in a moment.", "No ha cambiado nada. Vuelve a intentarlo en un momento."),
+            facts: detail ? [detail] : [],
+            actions: [{ label: t("Close", "Cerrar"), run: shell.closeModal }]
         }
     }
 

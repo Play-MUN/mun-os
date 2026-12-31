@@ -91,7 +91,7 @@ def read_tsv(path: Path) -> dict:
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser()
     for name in ("inputs", "source-info", "profile", "build-id", "started", "image", "raw", "image-format",
-                 "pinned", "manifest", "initrd-manifest", "initrd", "builder-packages", "toolchain", "config", "out"):
+                 "pinned", "sources", "manifest", "initrd-manifest", "initrd", "builder-packages", "toolchain", "config", "out"):
         parser.add_argument(f"--{name}", required=True)
     args = parser.parse_args(argv)
     if args.image_format not in RAW_NOTES:
@@ -192,6 +192,7 @@ def main(argv: list) -> int:
         "config": tree_hash(Path(args.config)),
         "inputs_sha256": sha256(Path(args.inputs)),
         "pinned_packages": pinned,
+        "pinned_sources": json.loads(Path(args.sources).read_text()),
         "packages": packages,
         "initrd": {
             "configuration": "mkosi built-in mkosi-initrd, as subimage os/mkosi/mkosi.images/initrd",

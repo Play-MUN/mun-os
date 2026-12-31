@@ -58,6 +58,8 @@ for each scene:
   the saver or a dark panel), the sweep crosses the panel once that often.
   Over a lit picture the picture comes back behind it; a dark panel is lit
   for the sweep alone and goes dark again, without touching the idle clock.
+  One that is cut short (a scene, a game, the player's Off) still counts as
+  due: it crosses whole once nothing is played, and once only.
 
 A game is played from the moment the launcher accepts its launch until its
 session ends, whether or not the game may draw on the panel: the launcher
@@ -210,7 +212,8 @@ class Player:
         self.care = Care(policy)
         self.shown: Optional[bytes] = None  # the last frame the panel took, after care
         self.orbit, self.orbit_at, self.sample_at = 0, 0.0, 0.0
-        self.sweep_at: Optional[float] = None    # panel care's last sweep, or when care began to count
+        self.sweep_at: Optional[float] = None    # when care's last whole sweep began, or when care began to count
+        self.caring: Optional[float] = None      # when care's sweep under way began; none, or another's: None
         self.missing: Set[str] = set()           # scenes found missing, said once each
         # The boot reached the dashboard: kept in a file that lasts until the next boot, when there is one.
         self.boot_marker = boot_marker
@@ -464,7 +467,7 @@ class Player:
             self.end("game")
         elif c is not None and self.sweep is not None:
             c.start += now - self.sweep
-            self.sweep = None
+            self.sweep = self.caring = None
 
     def _game_before(self) -> Optional[str]:
         """The session an earlier run of the service in this boot was told is played, from the marker; None
@@ -653,13 +656,13 @@ class Player:
         else:
             self.panel.wake(first, self.target_contrast(now))
         content.first, content.index, content.sent = time.monotonic() - t0, n, 1
-        self.content, self.sweep, self.shown, self.orbit, self.queue = content, None, first, 0, []
+        self.content, self.sweep, self.caring, self.shown, self.orbit, self.queue = content, None, None, first, 0, []
 
     def end(self, why: str) -> None:
         """Stop what is up (first, so nothing more is sent), and what was queued after it; then turn the panel
         off."""
         c, self.content, self.sweep, self.shown, self.sleeping = self.content, None, None, None, False
-        self.queue = []
+        self.queue, self.caring = [], None
         self.care.reset(0.0)
         if c is not None:
             journal.log("%s %s (%s): %d frames sent, %d dropped, first %.1f ms, slowest after it %.1f ms"
@@ -674,9 +677,9 @@ class Player:
         c = self.content
         if c is None and self.panel.state == "off":
             if self._care_due(now):
-                self.sweep_at = now
                 journal.log("care: the sweep across the dark panel (every %g s)" % self.p["sweep_every"])
                 self.show(CareSweep(now), now)
+                self.caring = now
             elif self._sleep_sweep_due(now):
                 # On the sleep transition's clock, as over a picture: the sweep ends at the idle deadline.
                 sleep_from = self.deadlines()[0]
@@ -717,7 +720,9 @@ class Player:
         """Move the content to the frame due now (it waits under a sweep). False when it ended."""
         if self.sweep is not None and (self.sleeping or sweep_done(now - self.sweep, self.p["sweep_time"])):
             c.start += now - self.sweep
-            self.sweep = None
+            if not self.sleeping:
+                self._care_crossed()
+            self.sweep = self.caring = None
         if self.sweep is None:
             n, ended = c.at(now)
             if ended:
@@ -767,7 +772,7 @@ class Player:
         p = self.p
         if (not self.sleeping and self.sweep is None and now + sweep_length(p["sweep_time"]) <= sleep_from
                 and self._care_due(now)):
-            self.sweep = self.sweep_at = now
+            self.sweep = self.caring = now
         if self.sleeping:
             # Sleep follows the moving scene; a held frame sweeps from the start of the transition.
             anchor = sleep_from if c.kind == "hold" else c.start
@@ -779,7 +784,7 @@ class Player:
         return frame
 
     def _care_due(self, now: float) -> bool:
-        """Panel care's sweep is due: sweep_every seconds since the last one (or since care began to count), and
+        """Panel care's sweep is due: sweep_every seconds since the last that crossed (or since care began to count), and
         nothing is played: no game played (`game`, whatever it may draw), no game's session, no scene playing (a
         held scene's last frame, the saver or nothing is up), and no Off of the player's."""
         every = self.p["sweep_every"]
@@ -795,6 +800,12 @@ class Player:
         c = self.content
         return c is None or c.kind == "saver" or (c.kind == "hold" and c.index >= c.frames - 1)
 
+    def _care_crossed(self) -> None:
+        """A sweep has crossed the whole panel. Only care's own counts, and only now: one that a scene, a game or
+        Off cut short is still due, once, and the next is sweep_every after the start of the one that crossed."""
+        if self.caring is not None:
+            self.sweep_at = self.caring
+
     def _sleep_sweep_due(self, now: float) -> bool:
         """The sleep sweep across a dark panel is due: between the start of the sleep transition and the idle
         deadline (deadlines), once an idle period, and nothing is played: no game played (`game`, whatever it may
@@ -809,6 +820,7 @@ class Player:
         """Care's sweep across the dark panel, on its own clock; dark again once its rain has left."""
         t = now - c.start
         if sweep_done(t, self.p["sweep_time"]):
+            self._care_crossed()
             self.end("care")
             return
         self.sweep_due = c.start + (int(t * FPS) + 1) / FPS

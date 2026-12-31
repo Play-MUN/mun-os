@@ -68,7 +68,7 @@ only the earlier names, and otherwise needs `--game-supports-mun-names`: the
 tool verifies structure, not the game. The conversion is complete when a
 guest restores the save from the copy; until then use the original.
 
-A `game-gl` card may declare directory saves ([saves](../../docs/saves.md#directory-saves)): `--saves-directory
+A `game-gl` or `game-wayland` card may declare directory saves ([saves](../../docs/saves.md#directory-saves)): `--saves-directory
 PATH` (relative to the game's `HOME`), one `--saves-unit PATTERN:CHECK` per
 file name pattern that is a complete save by itself (`zlib-xml`, `zlib`,
 `xml` or `any`; the check is never implied), and `--saves-max-bytes BYTES`

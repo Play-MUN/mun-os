@@ -38,6 +38,7 @@ mun-launchd ── systemd-run ──► mun-game-<session>   runs the copy in /
 | [MUN Shell](../services/mun-shell/README.md) (`mun-shell`) | C++ and Qt 6 QML | The interface on tty1: home, card states and options, Play, session results, safe eject, settings and system information, power off; it draws a card's [MUN Shape](shape.md) while the card is in. Unprivileged; it reads the system, never changes it, except through root helpers with fixed vocabularies, each named word for word in its sudoers rule: power (`mun-power poweroff|reboot`), reset (`mun-reset request`), the clock (`mun-time`), the network (`mun-network`) and Bluetooth controllers (`mun-bluetooth`) |
 | [Card service](../services/mun-cardd/README.md) (`mun-cardd`) | Python | Mounts cards for the console and is the only process that writes to one: detects eligible media, checks the file system and mounts it read-only in its private mount namespace, validates the manifest, publishes states, stages a game's entry, writes saves, and copies a valid card's MUN Shape package, checked, to RAM for the shell ([shape](shape.md)) |
 | [Launcher](../services/mun-launchd/README.md) (`mun-launchd`) | Python | Authorises and supervises game sessions: re-checks the card, has the entry staged, stops the shell, runs the game as a sandboxed transient unit, coordinates saves, records the result and restores the shell whatever happened |
+| [Game compositor](../services/mun-compositor/README.md) (`mun-compositor@<session>`) | C, on Weston | Puts the window of a `linux-arm64-wayland-v0` game on the display for one session, and tells the launcher when its first picture was shown |
 | [Console reset](../services/mun-reset/README.md) (`mun-reset`) | Python | *Reset console*: refuses while a card is in the slot or a game runs; otherwise marks the reset and restarts, and at the next boot, before the journal and the console's services, deletes exactly its plan (settings, the system's history, the shell's caches) and nothing of a card |
 | [Network](../services/mun-network/README.md) (`mun-network`) | Python | The console's Wi-Fi for Settings › Network: the radio's state, a scan, joining and forgetting a network the player chose, Wi-Fi on or off, through wpa_supplicant's control socket; run by the shell through sudo, as the clock's helper |
 | [Bluetooth](../services/mun-bluetooth/README.md) (`mun-bluetooth`) | Python | The console's Bluetooth controllers for Settings › Controllers: the adapter, the controllers paired, a scan, pairing (Just Works, then trusted, so it connects again by itself) and forgetting, through BlueZ over D-Bus; run by the shell through sudo. Beside it `mun-bluetooth-links`, a root service that requests active mode on this adapter's classic ACL links and checks the resulting link policies |
@@ -86,7 +87,9 @@ units and privileges.
   at the same time.
 - **Recovery does not depend on the launcher.** Each game unit has its own
   cleanup unit, the launcher restarts and adopts a running game, and a
-  restore unit brings the shell back if nothing else does.
+  restore unit brings the shell back if nothing else does. All of them wait
+  for a game's compositor to have ended first, by the same rule
+  ([runtime.md](runtime.md#compositor)).
 - **Offline.** Playing, saving and restoring need no account, no server
   and no network, and nothing waits for one. Nothing connects, cable or
   Wi-Fi, until the player allows the console online: the welcome asks at

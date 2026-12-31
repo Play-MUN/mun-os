@@ -48,14 +48,17 @@ class Devices:
         return read
 
     def send(self, name: str, kind: int, code: int, value: int) -> None:
-        os.write(self.writers[name], EVENT.pack(0, 0, kind, code, value) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0))
+        """An event at this moment of the devices' clock, as the kernel stamps it."""
+        seconds, micros = divmod(round(self.time * 1e6), 1_000_000)
+        os.write(self.writers[name], EVENT.pack(seconds, micros, kind, code, value)
+                 + EVENT.pack(seconds, micros, EV_SYN, SYN_REPORT, 0))
 
     def button(self, hold: float = 1.0) -> SystemButton:
         return SystemButton(self.root, hold=hold, clock=lambda: self.time, opener=self.opener)
 
     def is_open(self, name: str) -> bool:
         try:
-            os.fstat(self.readers[name])
+            os.fstat(self.readers.get(name, -1))
         except OSError:
             return False
         return True
@@ -100,6 +103,25 @@ class Holding(unittest.TestCase):
         self.devices.send("event3", EV_KEY, BTN_MODE, 0)
         self.assertFalse(self.after(5.0))
 
+    def test_what_is_told_is_the_instant_the_hold_was_complete_whenever_it_is_read(self):
+        self.devices.time = 60.0
+        self.devices.send("event3", EV_KEY, BTN_MODE, 1)
+        self.devices.time = 63.0                       # the launcher was busy
+        self.assertEqual(self.button.held(), 61.0)
+
+    def test_a_hold_completed_and_let_go_between_two_reads_is_told(self):
+        self.devices.time = 60.0
+        self.devices.send("event3", EV_KEY, BTN_MODE, 1)
+        self.devices.time = 61.2
+        self.devices.send("event3", EV_KEY, BTN_MODE, 0)
+        self.devices.time = 61.5
+        self.assertEqual(self.button.held(), 61.0)
+        self.assertIsNone(self.button.held(), "once")
+        self.devices.send("event3", EV_KEY, BTN_MODE, 1)
+        self.devices.time = 62.4
+        self.devices.send("event3", EV_KEY, BTN_MODE, 0)
+        self.assertIsNone(self.button.held(), "nine tenths of a second are no hold")
+
     def test_let_go_and_held_again_it_is_told_again(self):
         self.devices.send("event3", EV_KEY, BTN_MODE, 1)
         self.after(0.0)
@@ -116,6 +138,16 @@ class Holding(unittest.TestCase):
         self.assertFalse(self.after(0.5))
         self.devices.send("event3", EV_KEY, KEY_HOMEPAGE, 2)
         self.assertTrue(self.after(0.5), "counted from when the press was read, not from the repeat")
+
+    def test_a_key_held_from_before_is_no_press_however_it_repeats(self):
+        for _ in range(8):
+            self.devices.send("event3", EV_KEY, KEY_HOMEPAGE, 2)
+            self.assertFalse(self.after(0.5), "it went down before anybody listened")
+        self.devices.send("event3", EV_KEY, KEY_HOMEPAGE, 0)
+        self.assertFalse(self.after(0.5))
+        self.devices.send("event3", EV_KEY, KEY_HOMEPAGE, 1)
+        self.assertFalse(self.after(0.0))
+        self.assertTrue(self.after(1.0), "let go and pressed, it counts")
 
     def test_the_games_buttons_and_sticks_are_not_the_system_button(self):
         self.devices.send("event3", EV_KEY, BTN_SOUTH, 1)
@@ -176,6 +208,13 @@ class Watching(unittest.TestCase):
         self.assertFalse(button.held())
         self.assertEqual(self.devices.opened, [])
 
+    def test_the_devices_there_are_are_open_once_it_watches(self):
+        button = self.devices.button()
+        button.watch()
+        self.assertEqual(self.devices.opened, ["event0"], "nothing keeps a press for a reader that comes later")
+        button.watch()
+        self.assertEqual(self.devices.opened, ["event0"], "and once")
+
     def test_only_event_devices_are_opened(self):
         self.devices.add("js0")
         self.devices.add("mice")
@@ -216,6 +255,8 @@ class KernelInterface(unittest.TestCase):
         # with _IOC_WRITE 1 and _IOC_READ 2 (asm-generic/ioctl.h).
         # EVIOCSMASK is _IOW('E', 0x93, struct input_mask), 16 bytes:
         self.assertEqual(system_button.EVIOCSMASK, (1 << 30) | (16 << 16) | (0x45 << 8) | 0x93)
+        # EVIOCSCLOCKID is _IOW('E', 0xa0, int), 4 bytes:
+        self.assertEqual(system_button.EVIOCSCLOCKID, (1 << 30) | (4 << 16) | (0x45 << 8) | 0xa0)
         # EVIOCGBIT(EV_KEY, 96) is _IOC(_IOC_READ, 'E', 0x20 + 1, 96):
         self.assertEqual(system_button.eviocgbit(EV_KEY, 96), (2 << 30) | (96 << 16) | (0x45 << 8) | 0x21)
 
@@ -246,8 +287,10 @@ class KernelInterface(unittest.TestCase):
 
 
 class FakeButton:
+    """Its holds are complete at `hold`, on the launcher's clock."""
+
     def __init__(self):
-        self.watching, self.hold = False, False
+        self.watching, self.hold = False, None
 
     def watch(self):
         self.watching = True
@@ -256,7 +299,7 @@ class FakeButton:
         self.watching = False
 
     def held(self):
-        held, self.hold = self.hold, False
+        held, self.hold = self.hold, None
         return held
 
 
@@ -283,17 +326,37 @@ class InTheLauncher(unittest.TestCase):
         h = self.harness()
         h.auto_stage = False
         h.m.launch(REQUEST)
-        h.m.button.hold = True
+        h.m.button.hold = h.time
         h.advance(0.5)
         self.assertEqual((h.m.state, h.result()["reason"]), ("idle", "cancelled"))
         self.assertNotIn("stop", h.shell.log)
         self.assertEqual(h.runner.started, [])
 
+    def test_a_press_right_after_the_acceptance_cancels_whenever_the_launcher_first_looks(self):
+        for first_look in (0.01, 0.5, 0.7, 1.1, 3.0):
+            with self.subTest(first_look=first_look):
+                h, devices = Harness(game_card()), Devices(self)
+                h.auto_stage = False
+                devices.add("event1")
+                h.m.button = devices.button()
+                self.assertTrue(h.m.launch(REQUEST)["accepted"])
+                accepted = devices.time = h.time
+                # Down 18 ms after the acceptance and up at 1.22 s; a look every half second.
+                steps = [(0.018, 1), (1.22, 0)] + [(first_look + tick / 2, None) for tick in range(4)]
+                for at, value in sorted(steps, key=lambda step: step[0]):
+                    devices.time = accepted + at
+                    if value is None:
+                        h.advance(devices.time - h.time)
+                    elif devices.is_open("event1"):     # the kernel keeps nothing for a reader that is not there
+                        devices.send("event1", EV_KEY, KEY_HOMEPAGE, value)
+                self.assertEqual((h.m.state, (h.result() or {}).get("reason")), ("idle", "cancelled"))
+                self.assertEqual(h.runner.started, [])
+
     def test_held_while_the_game_starts_it_cancels_and_the_unit_is_stopped(self):
         h = self.harness()
         h.m.launch(REQUEST); h.pump()
         self.assertEqual(h.m.state, "starting")
-        h.m.button.hold = True
+        h.m.button.hold = h.time
         h.advance(0.5)
         self.assertEqual((h.m.state, h.result()["reason"]), ("stopping", "cancelled"))
         self.assertEqual(h.runner.stopped, h.runner.started)
@@ -302,12 +365,11 @@ class InTheLauncher(unittest.TestCase):
         h = self.harness()
         h.m.launch(REQUEST); h.pump(); h.advance(0.5)
         self.assertEqual(h.m.state, "running")
-        h.m.button.hold = True
+        h.m.button.hold = h.time
         h.advance(0.5)
         self.assertEqual((h.m.state, h.result()["reason"]), ("stopping", "closed_by_player"))
         self.assertEqual(h.runner.stopped, h.runner.started)
-        h.runner.status[h.runner.started[0]] = {"active": False, "finished": True, "result": "success",
-                                                "exit_code": None, "signal": 15}
+        h.runner.finish(h.runner.started[0], code=None, signal=15)
         h.advance(0.5)
         self.assertEqual((h.m.state, h.result()["reason"]), ("idle", "closed_by_player"),
                          "the signal that stopped it is not told as a crash")
@@ -319,7 +381,7 @@ class InTheLauncher(unittest.TestCase):
         h.cards.connected = False; h.m.reader_disconnected()
         h.advance(6.0)
         self.assertEqual((h.m.state, h.result()["reason"]), ("stopping", "reader_lost"))
-        h.m.button.hold = True
+        h.m.button.hold = h.time
         h.advance(0.5)
         self.assertEqual(h.result()["reason"], "reader_lost")
 

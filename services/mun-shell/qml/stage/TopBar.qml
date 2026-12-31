@@ -9,6 +9,8 @@ import MUN.Shell
 Item {
     id: root
     property date now: new Date()
+    // MUN's name at the left: not while a layer shows it large (Pairing.qml).
+    property bool mark: true
     readonly property bool online: SystemInfo.wiredConnected || SystemInfo.wifiConnected
 
     // Mean synodic month from the new moon of 6 January 2000, 18:14 UTC:
@@ -38,6 +40,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Tokens.px(12)
         Icon {
+            objectName: "stageBarMark"
+            visible: root.mark
             name: "mun-wordmark"
             // The letters about 14 px high at 1080p, as before the new logo:
             // they fill 76 of the drawing's 82 units.

@@ -70,6 +70,25 @@ SystemInfo::SystemInfo(QObject *parent) : QObject(parent)
     refresh();
 }
 
+// The launcher stops the shell around every game; the runtime directory
+// outlives that and a reboot clears it, as with the start-up's marker
+// (firstStartThisBoot() in main.cpp).
+bool SystemInfo::welcomeDeferred() const
+{
+    const QString dir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    return !dir.isEmpty() && QFileInfo::exists(dir + QStringLiteral("/welcome-deferred"));
+}
+
+void SystemInfo::deferWelcome() const
+{
+    const QString dir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (dir.isEmpty())
+        return;
+    QFile marker(dir + QStringLiteral("/welcome-deferred"));
+    if (!marker.open(QIODevice::WriteOnly | QIODevice::NewOnly) && !marker.exists())
+        qWarning("mun-shell: could not keep the welcome deferred for this boot");
+}
+
 void SystemInfo::refresh()
 {
     utsname uts{};

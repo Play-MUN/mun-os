@@ -15,13 +15,14 @@ crea un paquete, añade tus recursos, compruébalo, previsualízalo en la
 consola, haz la tarjeta, insértala, juega, vuelve, retírala. Las reglas, con
 todas sus cifras, son el contrato: [MUN Shape](../../shape.md), en inglés.
 
-Esta guía cita los menús de la consola en español; arranca en inglés y se
-cambia en *Settings* › *Language and time* › *Language*
+Esta guía cita los menús de la consola en español. La consola pregunta el
+idioma en su primer arranque; después se cambia en *Settings* › *Language and
+time* › *Language*
 ([glosario](../glossary.md#las-palabras-de-la-consola)).
 
 ## Antes de empezar
 
-- Las herramientas y una imagen que muestre MUN Shape: la v0.1.0-dev.6, como
+- Las herramientas y una imagen que muestre MUN Shape: la v0.1.0-dev.6 o una posterior, como
   en [primeros pasos](../getting-started.md) (secciones 1 a 3), o una
   construida desde tu copia del repositorio como en
   [construir la imagen tú mismo](../getting-started.md#construir-la-imagen-tú-mismo)
@@ -208,8 +209,8 @@ También puedes arrancar con la tarjeta en la ranura mediante
   del paquete.
 - **Jugar.** Elige *Jugar* para iniciar el juego de inmediato.
 - **Volver.** Cuando el juego termina, la consola vuelve con tu identidad ya
-  puesta: un fundido breve, sin transición desde el objeto ni aviso, incluso
-  bajo el diálogo *Sesión terminada*.
+  puesta: un fundido breve, sin transición desde el objeto ni aviso, y
+  nada que contestar tras una salida normal.
 - **Retirar.** *Retirar con seguridad* mantiene tu identidad hasta que la
   consola ha terminado con la tarjeta y la ha liberado; solo entonces se va la
   identidad, con tu transición de salida, y aparece «Puedes retirar la
@@ -222,7 +223,7 @@ También puedes arrancar con la tarjeta en la ranura mediante
 
 ## Lo que vistes y lo que sigue siendo de MUN
 
-En la interfaz predeterminada de la v0.1.0-dev.6, el mundo del juego
+En la interfaz predeterminada desde la v0.1.0-dev.6, el mundo del juego
 aparece sobre el cielo al abrir el juego. El horizonte, el suelo y el arco
 siguen en su lugar. Tus sonidos de menú se oyen en ese mundo. Los diálogos
 usan los sonidos de MUN. MUN controla los textos, el idioma, la disposición

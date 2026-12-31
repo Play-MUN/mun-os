@@ -55,8 +55,9 @@ class ShellSettings : public QObject {
     // file; not a preference, so Settings' reset keeps it.
     Q_PROPERTY(bool welcomed READ welcomed WRITE setWelcomed NOTIFY changed)
     // The last game that got to start, for Home: { title, version, edition,
-    // key } (edition and key empty for a medium that is itself the game),
-    // or empty when there is none. Not a setting: it is kept in the same
+    // where, serial, storage }, or empty when there is none. `where` is where
+    // it saves, "console" or "card", and `serial` which card, for a whole
+    // one; "" is what was not kept. Not a setting: it is kept in the same
     // file so that it goes with it when the console is reset.
     Q_PROPERTY(QVariantMap lastGame READ lastGame NOTIFY changed)
     // Hours without input on the console's menus before it turns itself off:
@@ -109,14 +110,13 @@ public:
     bool welcomed() const { return m_welcomed; }
     void setWelcomed(bool done);
     QVariantMap lastGame() const { return m_lastGame; }
-    // Keeps `title` as the last game; nothing changes for a title that is
-    // empty or longer than a title may be. The other fields are cut to
-    // what they may hold.
+    // Keeps `game`, of the fields lastGame() has, as the last one; nothing
+    // changes for a title that is empty or longer than a title may be. The
+    // other fields are cut to what they may hold.
     // `session` is the session that says so: kept with the game, so that
     // the same session is not noted again by a shell started later, when
     // the console may no longer hold the game (sessionNoted()).
-    Q_INVOKABLE void rememberGame(const QString &title, const QString &version, const QString &edition, const QString &where,
-                                  const QString &storage, const QString &session);
+    Q_INVOKABLE void rememberGame(const QVariantMap &game, const QString &session);
     Q_INVOKABLE bool sessionNoted(const QString &session) const { return !session.isEmpty() && session == m_lastSession; }
     void setGameSounds(bool on);
     QString activeResolution() const;

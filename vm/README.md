@@ -129,8 +129,8 @@ keyboard focus while it is frontmost. Close the session from inside the shell
 the guest without a clean shutdown. A game that does not answer is left by
 holding Home for two seconds (Fn + left arrow on a Mac laptop;
 `send-key --hold 2000 home`), the console's
-[system button](../docs/runtime.md#on-a-virtual-console), in images later
-than v0.1.0-dev.6. `open` (what `--window` runs) refuses while
+[system button](../docs/runtime.md#on-a-virtual-console), in images from
+v0.1.0-dev.6.1 on. `open` (what `--window` runs) refuses while
 the same guest is already running in the background; stop it first.
 
 `open` also unplugs every card the console releases: choosing Eject safely in
@@ -169,8 +169,8 @@ python3 tools/mun-card/mun-card create demo              # valid MUN Test Card �
 python3 tools/mun-card/mun-card inspect demo             # offline check on the host, image untouched
 python3 tools/mun-card/mun-card create game --variant game --game .local/mun/builds/one/games/mun-collect/mun-collect
 ./mun vm card-attach game                                # Home shows "MUN Collect · juego" within a few seconds
-./mun vm send-key ret ret                                # Card → Play: the shell hands the screen to the game
-./mun vm send-key esc                                    # game exits → shell back with "Session ended" → Enter
+./mun vm send-key ret                                    # Play, on Home: the shell hands the screen to the game
+./mun vm send-key esc                                    # game exits → its pre-screen, with nothing to answer
 ./mun vm card-detach game                                # safe removal, then unplug
 python3 tools/mun-card/mun-card hash game --files --ignore saves   # manifest, executable, content unchanged
 ```

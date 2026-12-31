@@ -23,8 +23,9 @@ en [partidas](../../saves.md), en inglés.
   en macOS, el paquete `e2fsprogs` en Linux. En Windows: usa WSL 2
   ([compatibilidad](../compatibility.md#hacer-tarjetas)).
 
-Esta guía cita los menús de la consola en español; arranca en inglés y se
-cambia en *Settings* › *Language and time* › *Language*
+Esta guía cita los menús de la consola en español. La consola pregunta el
+idioma en su primer arranque; después se cambia en *Settings* › *Language and
+time* › *Language*
 ([glosario](../glossary.md#las-palabras-de-la-consola)).
 
 ## 1. El juego: un programa Linux para ARM64
@@ -76,7 +77,9 @@ colores son opcionales; sin portada, la herramienta dibuja una.
 
 `--variant game` es un juego para el perfil de framebuffer, como MUN Collect;
 `game-gl` es para juegos hechos con SDL2, OpenGL y OpenAL, con `--content`
-para sus datos ([traer un juego a MUN™](port-a-game.md)). La tarjeta se
+para sus datos; `game-wayland`, en beta, es lo mismo para juegos que dibujan
+con Vulkan en una ventana de Wayland
+([traer un juego a MUN™](port-a-game.md)). La tarjeta se
 escribe en `.local/gamecards/mycollect.img` (del tamaño de su contenido, con
 sitio libre para sus partidas; `--size` fija otro tamaño), con
 unos pocos archivos de ejemplo de la herramienta junto al juego en
@@ -108,19 +111,20 @@ archivo de la tarjeta con su SHA-256.
 ./mun play --card mycollect
 ```
 
-La consola arranca en una ventana y la tarjeta entra: la entrada de la tarjeta
-dice «My Collect», con tu color de acento. **Intro, Intro** juega. Mueve el
-cuadrado con las flechas, recoge un disco o dos y pulsa **S**: «PARTIDA
+La consola arranca en una ventana y la tarjeta entra. Si es una consola nueva,
+contesta las preguntas del primer arranque; después abre **Juegos** y elige
+«My Collect». Se abre su prepantalla, e **Intro** es Jugar. Mueve el cuadrado
+con las flechas, recoge un disco o dos y pulsa **S**: «PARTIDA
 GUARDADA». La consola ha escrito tu progreso en `saves/` de la tarjeta,
-de forma atómica y conservando la copia anterior. **Esc** termina el juego;
-**Intro** para *Aceptar* en *Sesión terminada*.
+de forma atómica y conservando la copia anterior. **Esc** termina el juego
+y vuelve la prepantalla, sin preguntar nada: **Intro** jugaría otra vez.
 
 ## 6. Retirar, reiniciar, continuar
 
-En el panel de la tarjeta elige **Retirar con seguridad**: la consola termina
+En la prepantalla elige **Retirar con seguridad**: la consola termina
 con la tarjeta, la desmonta y la tarjeta sale de la ranura («Puedes retirar
 la tarjeta»). Después, **Apagar** en el arco al pie de la pantalla, Intro,
-e Intro otra vez en «¿Apagar MUN?»: la consola se apaga y la ventana se
+e Intro otra vez en «¿Apagar la consola?»: la consola se apaga y la ventana se
 cierra.
 
 Arráncala otra vez, con la tarjeta:
@@ -129,9 +133,9 @@ Arráncala otra vez, con la tarjeta:
 ./mun play --card mycollect
 ```
 
-Intro, Intro: «PARTIDA RECUPERADA», con el cuadrado donde lo guardaste. El
-progreso estaba en la tarjeta, no en la consola; otra consola, o una imagen
-construida otro día, continúa desde ella del mismo modo.
+Elígelo en Juegos y juega: «PARTIDA RECUPERADA», con el cuadrado donde lo
+guardaste. El progreso estaba en la tarjeta, no en la consola; otra consola, o
+una imagen construida otro día, continúa desde ella del mismo modo.
 
 `./mun card hash mycollect --files --ignore saves` da las mismas huellas que
 antes de jugar: el juego y su contenido nunca cambian, solo `saves/`.

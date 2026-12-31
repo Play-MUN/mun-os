@@ -29,6 +29,12 @@ for helper in /usr/local/libexec/mun-network /usr/local/libexec/mun-bluetooth; d
 done
 missing="$(ldd /opt/mun/shell/bin/mun-shell | grep 'not found' || true)"
 [ -z "$missing" ] || { echo "the shell needs libraries the image lacks:" >&2; echo "$missing" >&2; exit 1; }
+# The compositor and each module it loads: a library left out would only be
+# missed by the first game that needs a compositor.
+for file in $(find /usr/lib/mun/weston -type f \( -name '*.so*' -o -path '*/bin/*' \)); do
+    missing="$(ldd "$file" | grep 'not found' || true)"
+    [ -z "$missing" ] || { echo "$file needs libraries the image lacks:" >&2; echo "$missing" >&2; exit 1; }
+done
 python3 -c 'import pyudev' || { echo "the card service cannot import pyudev" >&2; exit 1; }
 # Each service is loaded as its unit loads it, from where it was staged and
 # with the image's Python: a module the staging left out, or one the image

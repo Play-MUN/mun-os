@@ -27,6 +27,8 @@ from display_fixture import connect_control  # noqa: E402
 import display_hold  # noqa: E402
 import launch_record  # noqa: E402
 import launchd  # noqa: E402
+import first_image  # noqa: E402
+import runtime_profiles  # noqa: E402
 from front_display import (FAREWELL, GOOD_ENDS, GOOD_GAME, LOADING, LOOPS_UNTIL_PICTURE, FrontDisplay,  # noqa: E402
                            system_stopping)
 from test_launchd import FakeDRM, Harness, RecordedRunner, game_card  # noqa: E402
@@ -68,14 +70,14 @@ class Calls:
 
 
 class InTheLauncher(unittest.TestCase):
-    def launch(self, profile=launchd.GL_PROFILE, display=True, api=None, endpoint=None, **harness):
+    def launch(self, profile=runtime_profiles.GL_PROFILE, display=True, api=None, endpoint=None, **harness):
         h = self.prepared(profile, display, api, endpoint, **harness)
         reply = h.m.launch(REQUEST)
         self.assertTrue(reply["accepted"])
         return h, reply["session"]
 
     @staticmethod
-    def prepared(profile=launchd.GL_PROFILE, display=True, api=None, endpoint=None, **harness):
+    def prepared(profile=runtime_profiles.GL_PROFILE, display=True, api=None, endpoint=None, **harness):
         """A launcher with a card of that profile and front display API, before the launch."""
         card = game_card()
         card["info"]["profile"] = profile
@@ -134,7 +136,7 @@ class InTheLauncher(unittest.TestCase):
                          "a session that ends, whatever its result, says goodbye")
 
     def test_a_framebuffer_game_plays_the_scene_once_and_it_is_not_cut_at_start(self):
-        h, sid = self.launch(profile=launchd.FRAMEBUFFER_PROFILE)
+        h, sid = self.launch(profile=runtime_profiles.FRAMEBUFFER_PROFILE)
         played = [("game", sid, True), ("loading", sid, False)]
         self.assertEqual(h.front.calls, played)
         h.pump()
@@ -182,7 +184,7 @@ class InTheLauncher(unittest.TestCase):
                 ("its copy refused", {"stage_ok": False}, lambda h, sid: h.pump(), "entry_too_large"),
                 ("its unit not started", {}, lambda h, sid: (setattr(h.runner, "fail_start", True), h.pump()),
                  "start_failed"),
-                ("no first picture", {}, lambda h, sid: (running(h, sid), h.advance(launchd.FIRST_IMAGE_TIMEOUT + 1)),
+                ("no first picture", {}, lambda h, sid: (running(h, sid), h.advance(first_image.FIRST_IMAGE_TIMEOUT + 1)),
                  "no_image"),
                 ("the reader lost", {}, reader_lost, "reader_lost"))
         for name, options, end, reason in ends:
@@ -350,7 +352,7 @@ class TheClient(unittest.TestCase):
         return path
 
     def test_only_that_sessions_own_socket_is_taken_from_the_service(self):
-        # The launcher binds what it takes as root (launchd.unit_properties); the service runs as its own user.
+        # The launcher binds what it takes as root (runtime_profiles.unit_properties); the service runs as its own user.
         sessions = self.dir / "sessions"
         sessions.mkdir()
         good = sessions / "s7.sock"
@@ -526,7 +528,7 @@ class GamesEndpoint(InTheLauncher):
         # The dashboard is stopped while the game runs; the launcher's reader of the controllers (system_button.py)
         # says when a key last went down, and the launcher passes it on, at most once every ACTIVITY_EVERY seconds.
         h, sid = self.launch(api="mun-display/1", endpoint=None)
-        h.m.button = type("Presses", (), {"last_press": None, "held": lambda self: False, "watch": lambda self: None,
+        h.m.button = type("Presses", (), {"last_press": None, "held": lambda self: None, "watch": lambda self: None,
                                           "unwatch": lambda self: None})()
         h.pump()
         h.advance(0.5)
@@ -550,11 +552,11 @@ class GamesEndpoint(InTheLauncher):
         self.assertIn(("open_session", sid, h.m.runner.uid), h.front.calls)
         session = h.m.session
         self.assertEqual(session["display_socket"], self.PATH)
-        props = launchd.unit_properties(launchd.GL_PROFILE, sid, Path("/x"), None, session["display_socket"])
+        props = runtime_profiles.unit_properties(runtime_profiles.GL_PROFILE, sid, Path("/x"), None, session["display_socket"])
         # "-" (systemd.exec, BindPaths=): a source that is gone when the unit starts is left out, not a failure.
-        self.assertIn("BindPaths=-%s:%s" % (self.PATH, launchd.GAME_DISPLAY_SOCKET), props)
-        env = launchd.unit_environment(launchd.GL_PROFILE, sid, session, Path("/x"))
-        self.assertEqual(env["MUN_DISPLAY_SOCKET"], launchd.GAME_DISPLAY_SOCKET)
+        self.assertIn("BindPaths=-%s:%s" % (self.PATH, runtime_profiles.GAME_DISPLAY_SOCKET), props)
+        env = runtime_profiles.unit_environment(runtime_profiles.GL_PROFILE, sid, session, Path("/x"))
+        self.assertEqual(env["MUN_DISPLAY_SOCKET"], runtime_profiles.GAME_DISPLAY_SOCKET)
         h.runner.status[sid] = {"active": False, "finished": True, "code": 0, "signal": None}
         self.until_idle(h)
         self.assertEqual(h.front.calls[-4:], [("done", sid), ("close_session", sid), ("game", sid, False),
@@ -566,9 +568,9 @@ class GamesEndpoint(InTheLauncher):
             h, sid = self.started(**launch)
             session = h.m.session
             self.assertFalse(session.get("display_socket"), launch)
-            props = launchd.unit_properties(launchd.GL_PROFILE, sid, Path("/x"), None, session.get("display_socket"))
+            props = runtime_profiles.unit_properties(runtime_profiles.GL_PROFILE, sid, Path("/x"), None, session.get("display_socket"))
             self.assertFalse([p for p in props if p.startswith("BindPaths=")], launch)
-            env = launchd.unit_environment(launchd.GL_PROFILE, sid, session, Path("/x"))
+            env = runtime_profiles.unit_environment(runtime_profiles.GL_PROFILE, sid, session, Path("/x"))
             self.assertNotIn("MUN_DISPLAY_SOCKET", env)
             h.runner.status[sid] = {"active": False, "finished": True, "code": 0, "signal": None}
             self.until_idle(h)

@@ -7,7 +7,8 @@ release is never changed after it is published: a mistake is fixed in the
 next one.
 
 Preview releases are GitHub pre-releases named `v<version>-dev.<n>`
-(`v0.1.0-dev.2`), with images marked `release = false`, until MUN has
+(`v0.1.0-dev.2`), or `v<version>-dev.<n>.<m>` when one follows preview `<n>`
+and comes before `<n+1>` (`v0.1.0-dev.6.1`), with images marked `release = false`, until MUN has
 hardware and a release that is not a preview.
 
 ## 1. The commit

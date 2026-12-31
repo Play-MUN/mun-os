@@ -16,6 +16,9 @@ enable mun-reset.service
 enable systemd-timesyncd.service
 enable mun-time-save.timer
 enable mun-time-stop.service
+# Comes with the compositor's libseat, which Debian ties to it or to logind;
+# the compositor opens its devices itself (services/mun-compositor).
+disable seatd.service
 # The shell owns tty1: no login prompt there.
 disable getty@.service
 # The network (docs/architecture.md, Offline): nothing connects until the

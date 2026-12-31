@@ -39,7 +39,7 @@ English scenes until it does. The MUN mark has no words.
 - **A game:** "Here we go!" as the launch is accepted. How it ends depends on
   whether the console can see the game's first picture
   ([runtime](runtime.md#first-picture)):
-  - `linux-arm64-gl-v0`, a first picture the console sees: "Here we go!"
+  - `linux-arm64-gl-v0` and `linux-arm64-wayland-v0`, a first picture the console sees: "Here we go!"
     repeats until that picture is up, and ends then. Where the console
     cannot tell that picture, it ends as the game starts.
   - `linux-arm64-v0`, no first picture the console can see: "Here we go!" plays

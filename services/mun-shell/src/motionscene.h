@@ -24,7 +24,10 @@
 // - "graph": one scene graph node per thing drawn, updated each tick; the
 //   GPU draws them on a board, Qt Quick's software renderer in the virtual
 //   console. The pixel look is kept by snapping places to whole scene
-//   pixels and sampling the images without smoothing.
+//   pixels and sampling the images without smoothing. The GPU is given only
+//   the parts of each image that show (src/spritetrim.h): the empty ones
+//   change nothing, and filling the screen with them, plane over plane, was
+//   most of its work.
 // Each tick produces one list of things to draw (DrawItem) and both
 // backends draw that same list, so they show equivalent content: what they
 // cost is what this draft is to measure. Blending is plain alpha in both
@@ -69,6 +72,7 @@
 #include <QVector3D>
 
 #include "motionclock.h"
+#include "spritetrim.h"
 
 #include <atomic>
 #include <cmath>
@@ -242,6 +246,14 @@ struct Plane {
     Vary vary;
 };
 
+// What of a plane's image shows (src/spritetrim.h): the boxes the graphics
+// path draws of it, and whether it hides all that is under it.
+struct PlaneShape {
+    std::vector<spritetrim::Box> boxes;
+    bool opaque = false;
+};
+using PlaneShapes = QHash<int, PlaneShape>;   // by the image's index
+
 } // namespace motion
 
 class MotionScene : public QQuickItem {
@@ -269,6 +281,9 @@ class MotionScene : public QQuickItem {
     // Laboratory: on the graphics path, the nodes the things were drawn in
     // (runs from one image); 0 where each thing is a node of its own.
     Q_PROPERTY(int runs READ runs)
+    // Laboratory: on the graphics path, what the things of the last frame
+    // cover together, in canvases, any part off the canvas counted.
+    Q_PROPERTY(qreal filled READ filled)
 
 public:
     explicit MotionScene(QQuickItem *parent = nullptr);
@@ -289,6 +304,7 @@ public:
     int ticks() const { return m_totalTicks; }
     int steps() const { return int(std::lround(m_simT * m_rate)); }
     int runs() const { return m_runs; }
+    qreal filled() const { return m_filled; }
 
     // One of the console's events: "arrive", "focus.play", "focus.away",
     // "launch", "return", "leave"; and "launch.refused", the console's own
@@ -324,7 +340,8 @@ private:
 
 private:
     void reload();
-    void loaded(quint64 generation, std::shared_ptr<std::vector<QImage>> images, const QString &failure);
+    void loaded(quint64 generation, std::shared_ptr<std::vector<QImage>> images, const motion::PlaneShapes &shapes,
+                const QString &failure);
     void fail(const QString &why);
     void build();
     void tick();
@@ -365,6 +382,7 @@ private:
 
     // the package, as built from m_motion and the decoded images
     std::shared_ptr<std::vector<QImage>> m_images;
+    motion::PlaneShapes m_planeShapes;
     QHash<QString, int> m_imageIndex;
     QHash<QString, motion::Sheet> m_sheets;
     QHash<QString, motion::State> m_states;
@@ -440,6 +458,7 @@ private:
     int m_ticks = 0, m_composedCount = 0, m_skipped = 0;
     int m_totalTicks = 0;
     int m_runs = 0;          // written on the render thread while the GUI thread waits (sync)
+    qreal m_filled = 0;      // likewise
     bool m_trace = false;    // MUN_SHELL_MOTION_TRACE: a digest of the scene each second (laboratory)
     std::vector<qint64> m_composeNs;
 };

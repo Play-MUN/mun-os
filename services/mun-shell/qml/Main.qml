@@ -290,7 +290,7 @@ Window {
     // Play in focus (MUN Disk's options, on Play), and leaving it, for the
     // motion's reactions; Play pressed is its launch.
     readonly property bool playFocused: Shape.phase === "present" && level === 2 && previousLevel === 0
-                                        && focusedEntry.key === gameEntry && !!selectedOption && selectedOption.sound === "launch"
+                                        && focusedEntry.key === gameEntry && !!selectedOption && selectedOption.play === true
     onPlayFocusedChanged: motionScene.event(playFocused ? "focus.play" : "focus.away")
     // A refused launch (onLaunchRejected, below) gives back what it changed.
     // Starting may drop for a moment as the launcher accepts (its answer
@@ -424,7 +424,7 @@ Window {
 
     // The menus' sounds follow what the player did: "move" (the focus or a
     // choice changed), "enter" (in, or an action run; an option or a
-    // dialog's answer may name its own, as Play does "launch"), "back". The
+    // dialog's answer may name its own, or none, as Play does), "back". The
     // console's events have theirs: "game_return" when a game's result is
     // first shown, "shape_exit" as Shape leaves, "eject" when a safe release
     // is done ("warning" when it is refused), "shutdown" as the console turns

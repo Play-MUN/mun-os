@@ -263,6 +263,25 @@ QString CardClient::arrival() const
     return m_snapshotSeen && !insertion.isEmpty() && !m_found.contains(insertion) ? insertion : QString();
 }
 
+QVariantMap CardClient::carrier() const
+{
+    const QString serial = m_active.value("library").toMap().value("medium").toString();
+    if (serial.isEmpty())
+        return {};
+    for (const QVariantMap &card : m_cards)
+        if (card.value("serial").toString() == serial)
+            return card;
+    return {};
+}
+
+QVariantMap CardClient::inserted(const QString &insertion) const
+{
+    for (const QVariantMap &card : m_cards)
+        if (!insertion.isEmpty() && card.value("insertion").toString() == insertion)
+            return card;
+    return {};
+}
+
 int CardClient::waitingCount() const
 {
     int count = 0;

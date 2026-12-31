@@ -69,24 +69,35 @@ Window {
         if (ShellSettings.systemSounds)
             SystemSounds.play(name)
     }
-    // Turning off sounds "shutdown" and lets it play out, the screen dark
-    // and the keys left alone, before the system is asked to go down.
-    // Without a sound device open there is nothing to wait for. A refusal
-    // brings the screen back (SettingsScreen explains it).
+    // Turning off, and restarting, sound "shutdown" and let it play out, the
+    // screen dark and the keys left alone, before the system is asked to go
+    // down. Without a sound device open there is nothing to wait for. A
+    // refusal brings the screen back (SettingsScreen explains it).
     property bool goingDown: false
-    function powerOff() {
+    property bool startingAgain: false
+    function powerOff() { goDown(false) }
+    function restart() { goDown(true) }
+    function goDown(again) {
+        notices.finish()
+        startingAgain = again
         goingDown = true
         if (ShellSettings.systemSounds && SystemSounds.deviceOpen()) {
             sound("shutdown")
             shutdownSound.start()
         } else {
-            PowerControl.powerOff()
+            askSystem()
         }
+    }
+    function askSystem() {
+        if (startingAgain)
+            PowerControl.restart()
+        else
+            PowerControl.powerOff()
     }
     Timer {
         id: shutdownSound
         interval: 3500
-        onTriggered: PowerControl.powerOff()
+        onTriggered: stage.askSystem()
     }
     // A game's world is entered (GamesScreen): Games is the destination and
     // holds the controller, wherever the player was.
@@ -124,12 +135,14 @@ Window {
     }
     // The screen of the destination shown, if it has one yet.
     readonly property var screen: destination === "settings" ? settings : destination === "games" ? games
-                                 : destination === "universe" ? universe : null
+                                 : destination === "universe" ? universe : home
     // A game is being started or is running: the controller is the game's.
     readonly property bool starting: LaunchClient.requestPending || (LaunchClient.available && LaunchClient.state !== "idle")
 
-    // How a game's session ended, once it has: shown when no other dialog
-    // is, and acknowledged only when the player has seen it.
+    // How a game's session ended, once it has. One that ended as the player
+    // meant it to, in a notice with how long it was played, or not at all
+    // under a minute; any other in a dialog, when no other dialog is,
+    // and acknowledged only when the player has seen it.
     function resultKey(result) {
         const copy = Object.assign({}, result)
         delete copy.acknowledged
@@ -148,6 +161,20 @@ Window {
         }
         if (modal && (modal.resultKey === undefined || modal.resultKey === key))
             return
+        if (I18n.endedWell(result)) {
+            if (notices.notice && notices.notice.resultKey === key)
+                return
+            const played = I18n.duration(result.played)
+            if (modal)
+                modal = null
+            if (played === "") {
+                LaunchClient.acknowledge()
+                return
+            }
+            notices.say({ icon: "row-play", resultKey: key, text: result.title, detail: I18n.t(played + " played", played + " de juego"),
+                          done: () => { if (resultKey(LaunchClient.lastResult) === key) LaunchClient.acknowledge() } })
+            return
+        }
         // The launcher's `detail` is for its journal, which has it.
         const facts = [I18n.savesText(result.saves), I18n.platformText(result.platform)]
         openModal({ title: I18n.sessionTitle(result.reason, result.where === "console"), text: I18n.sessionText(result), facts: facts.filter(f => f !== ""),
@@ -289,18 +316,22 @@ Window {
         }
         // On the arc, left and right only move along it; the screen shown
         // stays until A (or up) opens the destination the controller is on.
-        // Power off opens no screen: A asks the question. Home holds no
-        // controller: the A that opens it shows it, the next one is its action.
+        // Power off and Restart open no screen: A asks the question. The A
+        // that opens Home shows it, the next one is its first action; up
+        // goes to Home's actions when it has more than one.
         if (zone === "arc") {
             if (step !== 0 && !vertical) {
                 if (arc.move(step))
                     sound("move")
             } else if (accept || code === Qt.Key_Up) {
                 const key = arc.currentKey
-                if (key === "power") {
+                if (key === "power" || key === "restart") {
                     if (accept) {
                         sound("enter")
-                        settings.askPowerOff()
+                        if (key === "power")
+                            settings.askPowerOff()
+                        else
+                            settings.askRestart()
                     }
                 } else if (key === "home") {
                     if (arc.opened !== arc.current) {
@@ -308,6 +339,9 @@ Window {
                         arc.opened = arc.current
                     } else if (accept) {
                         home.enter()
+                    } else if (home.actions.length > 1) {
+                        home.arrive()
+                        zone = "content"
                     }
                 } else {
                     sound("enter")
@@ -378,10 +412,40 @@ Window {
         Keys.onReleased: event => { if (!event.isAutoRepeat) stage.keyReleased(event.key) }
     }
 
+    UniverseLight {
+        objectName: "stageUniverseLight"
+        anchors.fill: parent
+        parts: universe.parts
+        index: universe.shown ? universe.index : 0
+        shown: (universe.shown || home.visible && home.mode === "empty") && !stage.starting
+        pictured: universe.shown
+    }
+    // A game without a world of its own, in Home and in its pre-screen: its
+    // cover, blurred over the sky, behind the words and the cover itself.
+    Image {
+        objectName: "stageRoom"
+        readonly property string cover: home.visible ? (gameWorld.behind < 1 ? home.room : "")
+                                        : games.worldOpen && !gameWorld.present && games.worldGame ? games.worldGame.cover : ""
+        property string drawn: ""
+        onCoverChanged: if (cover !== "") drawn = cover
+        anchors.fill: parent
+        sourceSize: Qt.size(stage.width, stage.height)
+        asynchronous: true
+        cache: false
+        source: drawn !== "" && stage.width > 0
+                ? "image://stage/room/" + Tokens.hex(stage.glow) + "/" + drawn.replace("image://stage/", "") : ""
+        opacity: cover !== "" && status === Image.Ready ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: ShellSettings.reduceMotion ? 0 : 550 } }
+    }
+
     GameWorld {
         id: gameWorld
         anchors.fill: parent
+        // The game entered, or Home's behind Home. A medium in the reader
+        // does not dress any other screen by itself.
         open: games.worldOpen
+        card: games.worldOpen ? CardClient.card : home.visible ? home.identity : ({})
         // The motion's `disc` anchor: the cover tile's place, or in the
         // game's pre-screen, which draws no card object, the middle of the
         // screen between its title and its row (960, 470 of the 1920 x 1080
@@ -391,6 +455,58 @@ Window {
         playFocused: games.worldOpen && games.worldIndex === 0 && !stage.modal
         starting: stage.starting
         covered: !!stage.modal
+        // Nobody can play: what is seen under the notice that asks for a
+        // controller holds still until one drives the console again.
+        held: pairing.plated
+    }
+    // Over a world behind Home: night where Home's words and the bar's are,
+    // as far as the words come, and the stage's ground with its light. The
+    // night ends in a curve: on a light world a straight end is an edge.
+    // Once the world is whole its three parts stay as they are and are kept
+    // as one picture: a moving world is drawn under one screen, not three.
+    Item {
+        id: homeGround
+        objectName: "stageHomeGround"
+        readonly property real held: Math.max(0.26, Math.min(0.7, home.reach / Math.max(1, width)))
+        anchors.fill: parent
+        visible: gameWorld.behind > 0
+        layer.enabled: gameWorld.behind === 1
+        Rectangle {
+            anchors.fill: parent
+            opacity: gameWorld.behind
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Tokens.withAlpha(Tokens.night, 0.88) }
+                GradientStop { position: homeGround.held; color: Tokens.withAlpha(Tokens.night, 0.69) }
+                GradientStop { position: homeGround.held + 0.09; color: Tokens.withAlpha(Tokens.night, 0.51) }
+                GradientStop { position: homeGround.held + 0.18; color: Tokens.withAlpha(Tokens.night, 0.17) }
+                GradientStop { position: homeGround.held + 0.28; color: Tokens.withAlpha(Tokens.night, 0) }
+            }
+        }
+        // The bar's time and network are light: a world whose own words are
+        // dark, or that does not say, is a light one behind them.
+        Rectangle {
+            objectName: "stageHomeTop"
+            width: parent.width
+            height: Tokens.px(240)
+            opacity: gameWorld.behind
+            visible: !Shape.dressed || Shape.text.hslLightness < 0.5
+            gradient: Gradient {
+                GradientStop { position: 0; color: Tokens.withAlpha(Tokens.night, 0.55) }
+                GradientStop { position: 0.28; color: Tokens.withAlpha(Tokens.night, 0.5) }
+                GradientStop { position: 0.52; color: Tokens.withAlpha(Tokens.night, 0.28) }
+                GradientStop { position: 0.78; color: Tokens.withAlpha(Tokens.night, 0.07) }
+                GradientStop { position: 1; color: Tokens.withAlpha(Tokens.night, 0) }
+            }
+        }
+        Image {
+            anchors.fill: parent
+            sourceSize: Qt.size(stage.width, stage.height)
+            asynchronous: true
+            // Ahead of the world: it stands on the ground from the start.
+            opacity: Math.min(1, gameWorld.behind * 4)
+            source: homeGround.visible && stage.width > 0 ? "image://stage/ground/" + Tokens.hex(stage.glow) : ""
+        }
     }
     Connections {
         target: LaunchClient
@@ -412,10 +528,13 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: Tokens.px(160)
-            // Games keeps its search and its filters beside the title.
-            anchors.rightMargin: Tokens.px(stage.destination === "games" ? 942 : 154)
+            // Games keeps its search and its filters beside the title, and
+            // Universe the picture of the part in focus.
+            anchors.rightMargin: Tokens.px(stage.destination === "games" ? 942 : stage.destination === "universe" ? 940 : 154)
+            badge: stage.destination === "universe" ? I18n.t("Under construction", "En construcción") : ""
+            fading: stage.destination === "universe"
             y: Tokens.px(100)
-            visible: stage.destination !== "home" && stage.destination !== "power" && !games.worldOpen
+            visible: stage.destination !== "home" && !games.worldOpen
             title: I18n.t(arc.destinations[arc.opened].en, arc.destinations[arc.opened].es)
         }
 
@@ -451,7 +570,7 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             y: Tokens.px(196)
-            height: Tokens.px(560)
+            height: Tokens.px(660)
             host: stage
             shown: stage.destination === "universe"
             active: shown && stage.zone === "content"
@@ -464,11 +583,16 @@ Window {
             anchors.fill: parent
             host: stage
             library: games
-            visible: stage.destination === "home" && !games.worldOpen
+            parts: universe.parts
+            visible: stage.destination === "home" && !games.worldOpen && !welcome.shown
             chosen: visible && stage.zone === "arc" && arc.current === arc.opened && !stage.modal
+            active: visible && stage.zone === "content"
+            worldShown: gameWorld.behind > 0
+            worldBare: gameWorld.bare
         }
 
         WorldScreen {
+            id: worldScreen
             objectName: "stageWorldPanel"
             anchors.fill: parent
             visible: games.worldOpen
@@ -489,6 +613,7 @@ Window {
             id: bar
             objectName: "stageBar"
             visible: !games.worldOpen || !gameWorld.present
+            mark: !pairing.shown || !pairing.bilingual
             anchors.left: parent.left
             anchors.right: parent.right
         }
@@ -496,18 +621,19 @@ Window {
         Hints {
             objectName: "stageHints"
             // Not over a game's world, but for a dialog over it.
-            visible: !games.worldOpen || !gameWorld.present || stage.modal
+            visible: !welcome.shown && (!games.worldOpen || !gameWorld.present || !!stage.modal)
             anchors.right: parent.right
             anchors.rightMargin: Tokens.px(44)
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Tokens.px(40)
-            // In Universe A opens nothing yet: only B is offered.
-            hints: (universe.active && !stage.modal ? [] : [
+            // In Universe A opens nothing yet: left and right are offered.
+            hints: (universe.active && !stage.modal ? [{ button: "sides", text: I18n.t("Choose", "Elegir") }] : [
                 { button: "A", text: stage.modal ? I18n.t("Select", "Elegir")
                                    : stage.zone === "arc" && arc.currentKey === "power" ? I18n.t("Power off", "Apagar")
+                                   : stage.zone === "arc" && arc.currentKey === "restart" ? I18n.t("Restart", "Reiniciar")
                                    : stage.zone === "arc" && arc.current !== arc.opened ? I18n.t("Open", "Abrir")
                                    : settings.active && settings.level === 2 ? I18n.t("Change", "Cambiar")
-                                   : home.chosen ? home.action
+                                   : home.chosen || home.active ? home.action
                                    : games.worldOpen ? (games.worldIndex === 0 ? I18n.t("Play", "Jugar") : I18n.t("Select", "Elegir"))
                                : games.active && games.area === "grid" ? I18n.t("Open", "Abrir") : I18n.t("Select", "Elegir") }
             ]).concat([{ button: "B", text: I18n.t("Back", "Atrás") }])
@@ -517,8 +643,9 @@ Window {
     NavArc {
         id: arc
         objectName: "stageArc"
-        // A game's pre-screen is the game's: the dashboard's arc waits outside it.
-        visible: !games.worldOpen
+        // A game's pre-screen is the game's: the dashboard's arc waits
+        // outside it, as it does for the welcome.
+        visible: !games.worldOpen && !welcome.shown
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -543,6 +670,20 @@ Window {
         KeyboardLayer {
             id: keyboardLayer
             onSound: name => stage.sound(name)
+        }
+    }
+    // Over the screens and a question, within the safe area.
+    Item {
+        anchors.fill: parent
+        scale: ShellSettings.safeArea / 100
+        Notices {
+            id: notices
+            objectName: "stageNotices"
+            anchors.fill: parent
+            library: games
+            below: worldScreen.clockFoot
+            visible: !pairing.plated
+            ready: stage.powered && !stage.starting && !stage.goingDown && !welcome.shown && !pairing.shown
         }
     }
     // At rest: a veil over everything, in slowly, out quickly; at once
@@ -579,6 +720,7 @@ Window {
         id: welcome
         anchors.fill: parent
         wanted: stage.powered && !ShellSettings.welcomed
+        covered: pairing.shown
         onSound: name => stage.sound(name)
     }
     Pairing {
@@ -586,6 +728,7 @@ Window {
         anchors.fill: parent
         wanted: stage.powered && Controllers.known && Controllers.pads === 0 && Controllers.keyboards === 0
         bilingual: !ShellSettings.welcomed
+        below: worldScreen.clockFoot
         onSound: name => stage.sound(name)
     }
 

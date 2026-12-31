@@ -8,7 +8,7 @@ Before=mun-launchd.service
 What=tmpfs
 Where=/run/mun/launch
 Type=tmpfs
-Options=mode=0711,size=128M,nosuid,nodev,noatime
+Options=mode=0711,size=256M,nosuid,nodev,noatime
 
 [Install]
 WantedBy=multi-user.target

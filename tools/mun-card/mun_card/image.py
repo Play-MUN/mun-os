@@ -438,11 +438,15 @@ VARIANTS = {
     "game": "Juego: kind = game con content.entry apuntando a un ejecutable proporcionado (--game)",
     "game-bad-entry": "kind = game cuyo content.entry es un archivo de texto, no un ejecutable",
     "game-gl": "Juego con perfil linux-arm64-gl-v0 (DRM/OpenGL y audio): content.entry es el ejecutable proporcionado (--game), nombrado como el archivo; --content DIR añade sus datos con access = mount",
+    "game-wayland": "Juego con perfil linux-arm64-wayland-v0 (Vulkan en una ventana de Wayland, y audio; en beta): lo demás, como game-gl",
 }
+# The variants for a game of one's own, with its data and its saves, and the
+# runtime profile each asks for (docs/runtime.md).
+PROFILE_VARIANTS = {"game-gl": "linux-arm64-gl-v0", "game-wayland": "linux-arm64-wayland-v0"}
 
 
 def copy_content_tree(source: Path, content: Path) -> int:
-    """Copy a game's data tree into content/ for the game-gl variant: regular
+    """Copy a game's data tree into content/ for a PROFILE_VARIANTS card: regular
     files and directories only, no symlinks, nothing above the tree. Returns
     the number of files copied. Lab packaging, not a card feature."""
     if not source.is_dir():
@@ -502,11 +506,11 @@ def populate(staging: Path, variant: str = "valid", title: str = "MUN Test Card"
              menu: Tuple[Tuple[str, str, Optional[str]], ...] = ()) -> None:
     """Write the staging tree for a variant. `staging` must be empty.
 
-    `content_dir` (game-gl only) copies a data tree into content/ and
+    `content_dir` (PROFILE_VARIANTS only) copies a data tree into content/ and
     `access` sets content.access; a content directory implies `mount`.
     `cover` replaces the generated cover with a PNG of the author's choosing
     (the validator still bounds it); `accent`/`background` write a
-    [presentation] table the shell tints itself with. `saves` (game-gl
+    [presentation] table the shell tints itself with. `saves` (the same
     only) adds directory saves to [saves]: directory, units, checks, max_bytes
     (docs/saves.md). `naming` picks the card's names (docs/game-cards.md): "mun" writes
     mun.toml, "earlier" writes neptune.toml, as cards made before it.
@@ -617,8 +621,8 @@ def _apply_variant(staging: Path, manifest: str, spec: CardSpec, game: GameFiles
         os.chmod(content / "mun-collect", 0o755)
         manifest = _as_game(manifest, "content/mun-collect", "mun.collect",
                             title, title if title != "MUN Test Card" else "MUN Collect")
-    elif variant == "game-gl":
-        manifest = _gl_card(content, manifest, title, game)
+    elif variant in PROFILE_VARIANTS:
+        manifest = _profile_card(content, manifest, spec, game)
     elif variant == "game-bad-entry":
         (content / "not-a-binary").write_text("this is text, not an ELF executable\n", encoding="utf-8")
         manifest = _as_game(manifest, "content/not-a-binary", "mun.badentry", title, title)
@@ -652,10 +656,11 @@ def _full_card(content: Path, manifest: str, game_binary: Optional[Path], title:
     return manifest
 
 
-def _gl_card(content: Path, manifest: str, title: str, game: GameFiles) -> str:
+def _profile_card(content: Path, manifest: str, spec: CardSpec, game: GameFiles) -> str:
+    title = spec.title
     game_binary, content_dir, access = game.binary, game.directory, game.access
     if game_binary is None or not Path(game_binary).is_file():
-        raise CardError("game_binary_missing", "La variante game-gl necesita --game <ejecutable>")
+        raise CardError("game_binary_missing", f"La variante {spec.variant} necesita --game <ejecutable>")
     name = Path(game_binary).name
     if content_dir is not None:
         # The entry is content/<name>. An installed game's directory often
@@ -676,7 +681,7 @@ def _gl_card(content: Path, manifest: str, title: str, game: GameFiles) -> str:
         raise CardError("entry_mismatch", "La entrada empaquetada no coincide con el ejecutable elegido", name)
     manifest = _as_game(manifest, f"content/{name}", f'mun.{name.replace("-", "").lower()}',
                         title, title if title != "MUN Test Card" else name, *([f'access = "{access}"'] if access else []))
-    return _set_line(manifest, 'profile = "linux-arm64-v0"', 'profile = "linux-arm64-gl-v0"')
+    return _set_line(manifest, 'profile = "linux-arm64-v0"', f'profile = "{PROFILE_VARIANTS[spec.variant]}"')
 
 
 def _with_saves(manifest: str, saves: Dict[str, object]) -> str:

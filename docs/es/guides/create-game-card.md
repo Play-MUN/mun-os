@@ -23,8 +23,9 @@ en [partidas](../../saves.md), en inglés.
   en macOS, el paquete `e2fsprogs` en Linux. En Windows: usa WSL 2
   ([compatibilidad](../compatibility.md#hacer-tarjetas)).
 
-Esta guía cita los menús de la consola en español; arranca en inglés y se
-cambia en *Settings* › *Language and time* › *Language*
+Esta guía cita los menús de la consola en español. La consola pregunta el
+idioma en su primer arranque; después se cambia en *Settings* › *Language and
+time* › *Language*
 ([glosario](../glossary.md#las-palabras-de-la-consola)).
 
 ## 1. El juego: un programa Linux para ARM64

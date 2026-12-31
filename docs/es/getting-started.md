@@ -95,18 +95,24 @@ una versión de la página de versiones.
 ### Si vienes de una versión anterior
 
 Tus tarjetas y las partidas que guardan sirven tal cual: una partida guardada
-con la v0.1.0-dev.5 o la v0.1.0-dev.6 continúa en la v0.1.0-dev.6.1. En la
-carpeta que ya tienes:
+con la v0.1.0-dev.5 o la v0.1.0-dev.6 continúa en la v0.1.0-dev.6.1. Antes de
+empezar, retira las tarjetas y apaga las consolas virtuales. En la carpeta
+anterior, usa `./mun dev list` y anota el nombre de la consola a la que
+quieras volver. Puede ser `play` u otro nombre que hayas elegido.
 
-1. Pon las herramientas en la versión nueva:
+1. **Si usaste Git**, actualiza las herramientas en el clon que ya tienes.
 
    ```sh
    git fetch --tags
    git checkout v0.1.0-dev.6.1
    ```
 
-   Si en su lugar desempaquetaste un archivo, desempaqueta el nuevo y copia tu
-   carpeta `.local/gamecards` dentro de su `.local`.
+   **Si descargaste un archivo de código fuente**, omite las órdenes de Git.
+   Conserva la carpeta anterior. Desempaqueta el archivo nuevo en otra carpeta
+   y copia los archivos de tarjeta (`*.img`) de `.local/gamecards/` a la misma
+   ruta en la carpeta nueva. Crea la carpeta si hace falta. No sobrescribas
+   ninguna tarjeta. A partir de ahora cada copia guarda su progreso por
+   separado. Continúa en la carpeta nueva.
 
 2. Si vienes de la v0.1.0-dev.6, pasa al paso 3: su Reef es el de esta
    versión. Si vienes de la v0.1.0-dev.5, instalar nunca sustituye una
@@ -123,11 +129,9 @@ carpeta que ya tienes:
 
 3. Instala la imagen con la orden `./mun get` de arriba.
 
-4. Arráncala en una consola propia. La que tenías (`play`) sigue con su
-   imagen, así que `./mun play` a secas vuelve a abrir la versión anterior.
-   La orden que escribe `./mun get` al terminar sí arranca la imagen nueva,
-   en una consola propia y con la tarjeta de MUN Collect puesta. Para seguir
-   esta página desde el principio, sin tarjeta, usa en su lugar esta otra; si
+4. Arranca la imagen nueva en una consola propia. La orden que muestra
+   `./mun get` al terminar la abre con la tarjeta de MUN Collect. Para seguir
+   esta página desde el principio sin tarjeta, usa la orden de abajo. Si
    ya tienes una consola llamada `dev61`, elige otro nombre. `./mun dev list`
    muestra el nombre con que se instaló la imagen nueva (`d<mes><día>-<hora>`
    de su build, salvo que elijas uno con `./mun get … --name NAME`):
@@ -140,7 +144,8 @@ Ese es el `./mun play` de la sección 4: sigue desde ahí. Usa `--guest dev61`
 también en las órdenes de más abajo, y `dev61` donde digan
 `play` (`./mun dev vm dev61 card-attach collect`, `.local/mun/guests/dev61/`).
 La consola anterior se queda como estaba, con sus propios ajustes y lo que
-hubiera guardado en la propia consola.
+hubiera guardado en la propia consola. [Qué esperar al actualizar y cómo
+volver](after-dev6.md#si-vienes-de-la-v010-dev6).
 
 ## 4. Arranca la consola y recórrela
 

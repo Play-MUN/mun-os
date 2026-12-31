@@ -34,30 +34,30 @@ Términos que usan la documentación y el código de MUN™.
 
 ## Las palabras de la consola
 
-Esta sección solo está en la versión española. La consola arranca en inglés;
-en *Settings* › *Language and time* › *Language* se elige el español, y
-desde entonces los menús muestran estas etiquetas. La documentación en
-español usa las de la columna derecha.
+Esta sección solo está en la versión española. La consola pregunta el idioma
+en su primer arranque, y después se cambia en *Settings* › *Language and
+time* › *Language*. En español, los menús muestran estas etiquetas; la
+documentación en español usa las de la columna derecha.
 
 | En inglés | En español |
 | --- | --- |
 | Card | Tarjeta |
+| Games / Home | Juegos / Inicio |
 | Universe | Universo |
 | Settings | Configuración |
-| Turn off | Apagar |
-| Play | Jugar |
+| Power off / Restart | Apagar / Reiniciar |
+| Play / Continue | Jugar / Continuar |
 | Eject safely | Retirar con seguridad |
 | Ejecting… | Retirando… |
 | You can remove the card | Puedes retirar la tarjeta |
-| Slot empty | Ranura vacía |
-| Reading the game… | Leyendo el juego… |
 | Card not valid | Tarjeta no válida |
 | Session ended | Sesión terminada |
 | OK | Aceptar |
-| Select / Back | Seleccionar / Atrás |
+| Select / Back | Elegir / Atrás |
 | Offline | Sin conexión |
 | Display / Sound | Pantalla / Sonido |
-| Appearance and accessibility | Apariencia y accesibilidad |
+| Controllers / Storage | Mandos / Almacenamiento |
+| Appearance / Reduce motion | Apariencia / Reducir movimiento |
 | Language and time / Language | Idioma y hora / Idioma |
 | Time format / Set time | Formato de hora / Ajuste de hora |
 | Resolution | Resolución |

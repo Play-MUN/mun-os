@@ -10,7 +10,7 @@
 - [Compatibility](compatibility.md): where playing, making cards and
   building images work, and how that was checked.
 - [What changed in v0.1.0-dev.6.1](after-dev6.md): what is new since
-  v0.1.0-dev.6 and what it corrects.
+  v0.1.0-dev.6, what it corrects and what to expect when upgrading.
 
 ## Guides
 

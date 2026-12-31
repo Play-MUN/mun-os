@@ -9,6 +9,10 @@ Description=MUN game launcher (game session supervisor)
 Documentation=file:///opt/mun/launchd/README.md
 Requires=run-mun-launch.mount
 After=run-mun-launch.mount mun-cardd.service
+# The games' cache volume (game_cache.py): wanted, never required. A launcher
+# without it starts every game without a cache.
+Wants=var-lib-mun-cache.mount
+After=var-lib-mun-cache.mount
 # If the launcher itself fails, get the shell back regardless.
 OnFailure=mun-shell-restore.service
 # No start limit. With the default one (five starts in ten seconds) a launcher
@@ -51,6 +55,9 @@ DeviceAllow=/dev/dri/card0 rw
 DeviceAllow=char-input r
 PrivateNetwork=yes
 ReadWritePaths=/run/mun
+# The games' cache volume, where the launcher makes each game's directory
+# (game_cache.py). The leading "-": a console without it still starts games.
+ReadWritePaths=-/var/lib/mun/cache
 # The launch record (launch_record.py): the one thing the launcher keeps
 # on permanent storage, so that a launch cut short by a loss of power can
 # still be told from one that ended.

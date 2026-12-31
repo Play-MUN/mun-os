@@ -148,7 +148,7 @@ Off unless the unit names locations (`MUN_CARDD_LIBRARY`, as
   line over the socket's limit, and the launcher is never cut off from a
   game's card by the list of the others.
 - Each package is `{key, location, file, state, id, title, version, kind,
-  runnable, edition, trust, cover, error}`. Identifiers are never
+  runnable, edition, trust, cover, shape, error}`. Identifiers are never
   shortened; they are bounded by the validator and by the file's name. An
   error's `detail`, here and in a card's record, is told within 1,024
   bytes (`ERROR_DETAIL_MAX_BYTES`, cut between characters and ending `…`);
@@ -184,22 +184,31 @@ Off unless the unit names locations (`MUN_CARDD_LIBRARY`, as
   (`invalid`, for instance `edition_changed`) keeps the console until it
   is released, which is what gives the card back. A card the player
   released, or one taken out, is never evaluated again by any of this.
-- Control request `select {key}` (answered `selected`): the package becomes
-  the active card, serial `NPT-lib-` and 16 digits of its key's digest,
-  with `library` = `{key, location, saves: "console"}` in its record. It is
-  staged, saved and released like any card; released, it is removed (its
-  file stays). Before it is `valid`, its edition is read again from the
-  mount it will be played from, and its trust and the place of its saves
-  are decided from that reading, never from the listing. `select` may
-  name the `edition` the player chose (the listed one when absent): a file
-  that is another edition by then is refused as `invalid` with
-  `edition_changed` (`detail` the edition it is now, `title`, `version`),
-  given no place for saves, and read again by the library; choosing it
-  again with that edition opens it, and a package refused a moment ago
-  gives way to the new choice. Its saves are
-  written under `MUN_CARDD_SAVE_STORE`
-  (`/var/lib/mun/saves`), never to the package, with the same files and the
-  same steps as on a card.
+- Control request `select {key}` (answered `selected`): the package
+  becomes the active card, serial `NPT-lib-` and 16 digits of its key's
+  digest, with `library` = `{key, location, medium, saves: "console"}` in
+  its record; `medium` is the serial of the medium in the reader that
+  holds the package, or null. It is staged, saved and released like any
+  card; released, it is removed (its file stays). Before it is `valid`,
+  its edition is read again from the mount it will be played from, and its
+  trust and the place of its saves are decided from that reading, never
+  from the listing. `select` may name the `edition` the player chose (the
+  listed one when absent): a file that is another edition by then is
+  refused as `invalid` with `edition_changed` (`detail` the edition it is
+  now, `title`, `version`), given no place for saves, and read again by
+  the library; choosing it again with that edition opens it, and a package
+  refused a moment ago gives way to the new choice. Its saves are written
+  under `MUN_CARDD_SAVE_STORE` (`/var/lib/mun/saves`), never to the
+  package, with the same files and the same steps as on a card.
+- Control request `world {key}` (answered `world {ok}`): the package's MUN
+  Shape is copied out for the shell to draw without the package becoming a
+  card ([docs/library.md](../../docs/library.md#the-game-shown)). The
+  library's worker, which has one file open at a time, mounts it for the
+  copy (`PackageShape`, the copy of *MUN Shape* below with a mount of its
+  own) and `shape` in its row says how it went. `world_unavailable`: not
+  listed, without a MUN Shape, or on a medium being released. The copy is
+  up to 32 MiB of this service's memory; `stage` deletes it before it copies
+  a game's executable.
 - With the library on, a medium whose first partition (or whole medium) is
   an exFAT volume, told by its boot sector, is mounted
   `ro,nosuid,nodev,noexec,uid=0,gid=0,fmask=0133,dmask=0022` and can only
@@ -243,6 +252,10 @@ the service does with it.
   generation. A result for an insertion that is no longer current, or that
   was cancelled, is deleted, never published. One copy runs at a time; a card
   that becomes valid meanwhile waits in `preparing`.
+- `release` of a medium of packages with one of its games chosen releases
+  that game first, by the path below: its mount is of a file on the medium.
+  If the game cannot be released, neither is the medium, and the caller hears
+  why. The launcher refuses the request while that game is being played.
 - `release` cancels the copy and the reading of the card's edition, then
   proceeds by one path, taken again when a save in flight ends, when a
   copy for the launcher ends and when the console's own reading ends, in
@@ -483,14 +496,19 @@ it ends (`Restart=always`, 2 s apart) and has no start limit: a service that
 ended quickly a few times would otherwise stay failed until the next boot,
 and with it the console's only reader.
 
-The unit bounds the service's memory and tasks (`MemoryHigh=256M`,
-`MemoryMax=384M`, `TasksMax=64`), from the service measured in a QEMU image
+The unit bounds the service's memory and tasks (`MemoryHigh=384M`,
+`MemoryMax=512M`, `TasksMax=64`), from the service measured in a QEMU image
 guest: about 34 MiB idle, 39 MiB with a card dressed in MUN Shape motion or
 eight clients that never read, 156 MiB for the largest valid save the format
 allows (an 8 MiB directory save written over an earlier one) and 170 MiB with
-those eight clients at once, four tasks at most. `MemoryHigh` stays half again
-above that, so a valid save is never slowed; past `MemoryMax` the kernel ends
-the service, which comes back within seconds and reads its cards again. A
+those eight clients at once, four tasks at most. The copy of the running game's
+executable is the service's memory as well, at most 192 MiB, until the session
+ends. With the largest executable and the largest save together, every core
+busy, it reached 362 MiB (334 MiB not reclaimable) and the kernel never slowed
+it. That holds because the copy gives back the page cache of what it reads: the
+same run without it met `MemoryHigh` some two hundred times at each opening.
+`MemoryHigh` leaves 192 MiB beside the largest copy, so a valid save is never
+slowed; past `MemoryMax` the kernel ends the service, which comes back within seconds and reads its cards again. A
 save cut short that way is lost whole: the card keeps its last complete save
 and the one before it (`save.json`, `save.json.prev`), as measured with the
 service killed in the middle of the largest save.

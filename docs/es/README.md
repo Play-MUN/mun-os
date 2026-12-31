@@ -12,8 +12,8 @@ Las páginas que todavía no tienen traducción enlazan a su original, en inglé
   imagen, arranca la consola, juega, guarda y continúa.
 - [Compatibilidad](compatibility.md): dónde funcionan jugar, hacer tarjetas
   y construir imágenes, y cómo se comprobó.
-- [Correcciones posteriores a la v0.1.0-dev.6](../after-dev6.md) (en
-  inglés): lo que este código corrige y la descarga publicada no tiene.
+- [Qué ha cambiado en la v0.1.0-dev.6.1](after-dev6.md): lo nuevo desde la
+  v0.1.0-dev.6, lo que corrige y qué esperar al actualizar.
 
 ## Guías
 
@@ -89,7 +89,8 @@ Los componentes documentan sus propios protocolos, unidades y privilegios:
 ## Lo que sigue en inglés
 
 La versión inglesa es la referencia técnica. La española cubre, por ahora,
-el README, esta página, los primeros pasos, el glosario, la compatibilidad,
+el README, esta página, los primeros pasos, lo que cambia en la
+v0.1.0-dev.6.1, el glosario, la compatibilidad,
 MUN Dev, las guías para crear una tarjeta, traer un juego y vestir la consola con
 MUN Shape, la de ver MUN Shape en acción, cómo contribuir, la seguridad y los
 README de los ejemplos, de MUN Collect y de los paquetes de MUN Shape de
@@ -109,5 +110,5 @@ ejemplo. Sigue solo en inglés:
   `./mun dev`, y los de QEMU. Los mensajes de `./mun card` están en español
   y su ayuda, en inglés.
 
-La consola arranca en inglés y también habla español
+La consola habla inglés y español, y pregunta cuál quieres en su primer arranque
 ([glosario](glossary.md#las-palabras-de-la-consola)).

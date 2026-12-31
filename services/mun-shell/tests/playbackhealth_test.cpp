@@ -87,6 +87,25 @@ int main()
         check("not started: not healthy", f.healthyAt(3.0) < 0);
         check("not started: never played", f.health.advancingSince() < 0);
     }
+    {
+        // The virtual sound card: 20 ms periods, and its own latency of three
+        // of them (2880 frames) told only with the first one it finishes,
+        // when what it holds jumps from 3840 to 6240 frames.
+        PlaybackHealth h(kRate);
+        int problems = 0;
+        long long written = 0;
+        h.opened(0);
+        for (double s = kStep; s <= 3.0 + 1e-9; s += kStep) {
+            const long long finished = (long long)(s / 0.02 + 1e-9) * 960;
+            written = finished + 3840;
+            problems += h.wrote(s, written, 3840 + (finished > 0 ? 2880 : 0)) != PlaybackHealth::Problem::None;
+        }
+        check("a latency told with the first period: no problem", problems == 0, std::to_string(problems));
+        check("a latency told with the first period: healthy, from there", h.healthyFor(3.0) > 2.4, num(h.healthyFor(3.0)));
+        // Told again once it plays, it is one: what is heard is late by it.
+        check("a latency that grows while it plays: going back",
+              h.wrote(3.01, written + 480, 3840 + 4800) == PlaybackHealth::Problem::Backwards && h.healthyFor(3.01) < 0);
+    }
     for (double speed : {0.3, 0.7}) {
         const Fed f = feed(3, [speed](double s) { return atRate(s, speed); });
         check("at " + num(speed) + "x: never healthy", f.healthyAt(3.0) < 0);

@@ -62,6 +62,13 @@ and fetches those sources, checked against their digests, from
 archive with its SHA-256, never in Git
 ([releasing](releasing.md#4-the-corresponding-source)).
 
+An image also carries software compiled from its author's own release and not
+from Debian: Weston (MIT), in every image, and, in the Radxa Dragon Q6A's,
+Mesa's Vulkan driver (MIT and others). Their terms are in the image
+(`/usr/share/doc/mun-compositor/`, `/usr/share/doc/mun-turnip/`);
+`BUILD-INFO.json` names each archive, with its SHA-256 (`pinned_sources`), and
+`./mun dev sources` puts them with the rest, in `archives/`.
+
 The cards of a release carry MUN Collect, and that program is linked
 statically with the GNU C Library (LGPL-2.1-or-later), of the same Debian
 version as the image's own `libc6`, so its source is in that same archive.

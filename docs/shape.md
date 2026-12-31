@@ -1,7 +1,7 @@
 # MUN Shape
 
 MUN Shape (Shape for short) gives a game its own visual identity and
-menu sounds. In v0.1.0-dev.6, open the game in **Games** to see its
+menu sounds. In v0.1.0-dev.6 and later, open the game in **Games** to see its
 world. MUN™ draws the package from data, without running game code.
 
 **Status.** This document describes MUN Shape v1 (`mun-shape/1`) and
@@ -234,9 +234,13 @@ line, the path and the hints sit on a band of MUN's glass.
 
 ### `sounds`
 
-`move`, `enter` and `back` together, or none; `insert`, played once when the
-package is applied, is optional. The game's sounds replace MUN's for those
-actions on the menus only; alerts and system sounds stay MUN's.
+`move`, `enter` and `back` together, or none; `insert` is optional. The
+game's sounds replace MUN's for those actions on the menus only; alerts and
+system sounds stay MUN's.
+
+`insert` is read and checked like the others, but the console's interface
+does not play it: only the interfaces before it do, once, when they apply the
+package (`services/mun-shell/README.md`).
 
 ## Files
 
@@ -561,7 +565,11 @@ The algorithm, exact so that the console and the checker agree:
   shell ending for another reason while it reads has the same effect.
 - On the [stage](../services/mun-shell/README.md#the-stage), the default
   since v0.1.0-dev.6, the shell brings in the game's world when the player
-  opens its pre-screen. The horizon, ground and arc stay in place.
+  opens its pre-screen, where it fills the screen, and draws the world of
+  the game Home stands on behind Home, under the horizon, the ground and the
+  arc. There it comes and goes with a short fade, spends no cue, and the
+  menus keep MUN's sounds. A game of the library is not opened for it: its
+  package is [copied out on request](library.md#the-game-shown).
 - The earlier Home designs (`orbital` and `previous`) dress these elements:
   - the world behind Home;
   - the main arc's entries, the game's panel and the bands of the status

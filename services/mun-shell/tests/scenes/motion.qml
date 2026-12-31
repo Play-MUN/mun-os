@@ -6,7 +6,7 @@ import MUN.Shell
 // its Main.qml (MUN_SHELL_QML_DIR): the shell's MotionScene alone over black,
 // given a package's motion and the inputs of CONFIG's steps at their times
 // (the backend comes from MUN_SHELL_MOTION_BACKEND). It prints a MOTION line
-// on each probe (drawn, failed, things listed, ticks, steps, backend, runs)
+// on each probe (drawn, failed, things listed, ticks, steps, backend, runs, filled)
 // and grabs to PPM. `eventsAt` gives events to apply at simulation steps
 // (MotionScene.eventAt), the same on any machine whatever its frames.
 Window {
@@ -35,7 +35,7 @@ Window {
     function report(label) {
         console.log("MOTION " + JSON.stringify({
             label: label, t: Date.now() - started, drawn: scene.drawn, failed: scene.failed, things: scene.things,
-            ticks: scene.ticks, steps: scene.steps, backend: scene.backend, runs: scene.runs
+            ticks: scene.ticks, steps: scene.steps, backend: scene.backend, runs: scene.runs, filled: scene.filled
         }))
     }
 

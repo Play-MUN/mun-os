@@ -1,8 +1,14 @@
 # Safety net: if the launcher fails while the shell is stopped and no game unit
-# is running, bring the shell back.
+# is left, bring the shell back, once the display is free. The wait has no limit
+# of its own, and systemd gives a oneshot none: it ends when systemd has said
+# that the console is nobody's, or when a launcher is back. Each question in it
+# has one, and what it waits for is in the journal.
 [Unit]
 Description=Restore MUN Shell after a launcher failure
+# No start limit: a launcher that fails again and again asks for this each time.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+ExecStartPre=/usr/local/libexec/mun-launch-cleanup --free-display
 ExecStart=/usr/local/libexec/mun-launch-cleanup --restore-only

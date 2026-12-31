@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import card_link  # noqa: E402
 import directory_saves  # noqa: E402
 import launchd  # noqa: E402
+import runtime_profiles  # noqa: E402
 import save_units  # noqa: E402
 from test_launchd import FakeRunner, Harness, game_card  # noqa: E402
 
@@ -1231,7 +1232,7 @@ class SessionTests(unittest.TestCase):
         replies = []
         h.m.save_request(sid, {"type": "save", "schema": 1, "data": {"x": 1}}, replies.append)
         self.assertEqual(replies[-1]["error"]["code"], "save_invalid")
-        environment = launchd.unit_environment("linux-arm64-gl-v0", sid, h.m.session, h.runner.root / sid)
+        environment = runtime_profiles.unit_environment("linux-arm64-gl-v0", sid, h.m.session, h.runner.root / sid)
         for name in ("MUN_SAVE_FILE", "MUN_SAVE_SOCKET", "NEPTUNE_SAVE_FILE", "NEPTUNE_SAVE_SOCKET"):
             self.assertNotIn(name, environment)
 
@@ -1381,7 +1382,7 @@ class StartupReconcileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "launch"; root.mkdir()
             dest = self.session_dir(root, "sstopped")
-            runner = self.runner(root, {"sstopped": {"active": False, "finished": True, "exit_code": None, "signal": 9}})
+            runner = self.runner(root, {"sstopped": {"active": False, "finished": True, "over": True, "exit_code": None, "signal": 9}})
             store = launchd.ResultStore(None)
             seen_at_removal = []
 
@@ -1400,6 +1401,10 @@ class StartupReconcileTests(unittest.TestCase):
             self.addCleanup(listener.close)
             server = unittest.mock.Mock()
             server.start.return_value = listener
+
+            def run(cmd, **_):
+                # An exec-capable mount, and a systemd that answers and has no unit of ours left.
+                return unittest.mock.Mock(returncode=0, stdout="rw,exec" if cmd[0] == "findmnt" else "", stderr="")
             with unittest.mock.patch.object(launchd, "LAUNCH_ROOT", root), \
                     unittest.mock.patch.object(launchd, "CONTENT_MOUNT", Path(td) / "content"), \
                     unittest.mock.patch.object(launchd, "Runner", return_value=runner), \
@@ -1407,7 +1412,7 @@ class StartupReconcileTests(unittest.TestCase):
                     unittest.mock.patch.object(launchd, "Server", return_value=server), \
                     unittest.mock.patch.object(launchd, "ShellControl", return_value=shell), \
                     unittest.mock.patch.object(launchd.signal, "signal"), \
-                    unittest.mock.patch.object(launchd.subprocess, "run", return_value=unittest.mock.Mock(stdout="rw,exec")):
+                    unittest.mock.patch.object(launchd.subprocess, "run", run):
                 with self.assertRaises(StopBeforeLoop):
                     launchd.main([])
             self.assertFalse(dest.exists())
@@ -1424,7 +1429,7 @@ class StartupReconcileTests(unittest.TestCase):
             root = Path(td) / "launch"; root.mkdir()
             self.session_dir(root, "sfailed")
             self.session_dir(root, "sorphan", saves=False)
-            runner = self.runner(root, {"sfailed": {"active": False, "finished": True, "exit_code": 3, "signal": None}})
+            runner = self.runner(root, {"sfailed": {"active": False, "finished": True, "over": True, "exit_code": 3, "signal": None}})
             runner.remove_dir.side_effect = lambda name: shutil.rmtree(root / name)
             h = Harness(None)
             stored = []

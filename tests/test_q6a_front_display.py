@@ -129,7 +129,7 @@ class Entries(unittest.TestCase):
 
     def test_the_overlay_is_in_the_repository_mounted_under_mun(self):
         # mkosi binds the script separately. The profile directory is not a child of SRCDIR.
-        self.assertIn('SOURCES="$SRC:mun"', (ROOT / "os" / "builder" / "build.sh").read_text())
+        self.assertIn('SOURCES="$SRC:mun,', (ROOT / "os" / "builder" / "build.sh").read_text())
         with tempfile.TemporaryDirectory() as directory:
             srcdir = Path(directory)
             (srcdir / "mun").symlink_to(ROOT, target_is_directory=True)

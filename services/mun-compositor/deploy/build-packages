@@ -1,0 +1,26 @@
+# What deploy/build.sh compiles Weston and the console's module with.
+gcc
+libc6-dev
+meson
+ninja-build
+pkgconf
+binutils
+xz-utils
+python3
+libwayland-dev
+libwayland-bin
+wayland-protocols
+libdrm-dev
+libgbm-dev
+libegl-dev
+libgles-dev
+libinput-dev
+libevdev-dev
+libudev-dev
+libseat-dev
+libpixman-1-dev
+libxkbcommon-dev
+libdisplay-info-dev
+libcairo2-dev
+libpng-dev
+hwdata

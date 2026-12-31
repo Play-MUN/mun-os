@@ -18,9 +18,9 @@ the four together are `make test`:
 | Target | Modules | Checks | About |
 | --- | --- | --- | --- |
 | `make check-card` | 14 | the card tool: manifests, images, editions, MUN Shape packages | 105 s |
-| `make check-services` | 38 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
+| `make check-services` | 47 | the card service, the launcher, saves, the lines between services and the shell, network, Bluetooth, reset, time, the front display | 170 s |
 | `make check-shell` | 4, and the shell's host tests in C++ and JavaScript | what the shell's checks rest on, its display rules and its interface logic | 3 s, its C++ tests once built |
-| `make check-host` | 24, and the documentation check | the image composition, `./mun dev`, the laboratory tool, staging, this repository's own rules | 55 s |
+| `make check-host` | 25, and the documentation check | the image composition, `./mun dev`, the laboratory tool, staging, this repository's own rules | 55 s |
 
 The times are of one ARM64 laptop in December 2026, for comparison with
 each other; the whole `make check` took 6 min there. These are the quick
@@ -39,13 +39,21 @@ by every image build.
 | `test_shape_export.py` | Exporting a MUN Shape package with its sources at one commit: only what Git tracks, every file with its SHA-256, the same identity for the same commit whatever the checkout knows of remotes, refused while something is not committed or a new file is not tracked, a verification that takes nothing but a whole export (its structure, its files, its package, the identity pinned), and a hook's repository never touched |
 | `test_cardd.py` | The card service: eligibility, states, framing, staging, single-object saves and their failures, safe release |
 | `test_cardd_shape.py` | The card service's MUN Shape export: after `valid`, whole or nothing, links and FIFOs, Play and saves during a copy, safe release within a chunk or pending past a stuck read, a release meeting a save and a copy in either order, removal, replacement and late completions, a retry beside a deferred cleanup, failures on the way to publication, start/stop cleanup |
+| `test_cardd_world.py` | The card service's copy of a library game's world for Home: on request, one at a time, given back before a game starts and before its medium leaves |
 | `test_directory_saves.py` | Directory saves: checks, capture rule, carried units, restore, adoption, failure cases |
 | `test_save_gate.py` | Delayed replies across sessions and cleanup after a socket registration failure |
 | `test_launchd.py` | The launcher: launch flow, identity, runtime profiles, environment, results, cleanup, recovery |
 | `test_launch_cleanup.py` | The cleanup helper and unit |
 | `test_launch_record.py` | The durable record of launch stages: order, syncing, bounds, sessions cut short, launches refused before they start |
+| `test_play_time.py` | How long each game has been played: what counts, when it is written, a loss of power, a damaged or unwritable file |
 | `test_system_button.py` | The system button during a game: the hold, devices that come and go, what it ends in each state of a launch |
+| `test_game_cache.py` | A game's cache between sessions: its key, the OS build that drops it, its bounds, links left by a game |
 | `test_first_image.py` | A game's first picture: when the launcher can tell it, the stage it records, the end of a session that shows none |
+| `test_session_compositor.py` | A session's compositor as the launcher sees it: its two reports, read bounded and checked, its opening, its loss, its certain end |
+| `test_wayland_sessions.py` | Whole sessions of `linux-arm64-wayland-v0` with a compositor, a game and a shell that stand in for the real ones: the order of the steps, cancelling at each, what ends first, the return to the shell |
+| `test_game_end.py` | Why a session ended, from what systemd and the kernel say, and what is kept of a GPU's fault |
+| `test_game_stop.py` | A game that has to stop: the request that systemd refuses or does not answer, made again until the game is over, and the one close of its session |
+| `test_source_archives.py` | The upstream archives an image compiles: their declarations, their download, their record |
 | `test_preflight.py` | What refuses a launch before the dashboard stops: no display plugged in, a thermal zone at its limit; the limits read from the kernel's trip points |
 | `test_deploy.py` | The services' staging scripts, run into temporary roots |
 | `test_reset.py` | The console reset: its plan against its README, a reset run twice and cut short after each step, links not followed, a card's files untouched, the mark written whole, the refusals |

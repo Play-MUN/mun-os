@@ -57,21 +57,32 @@ void NetworkControl::run(const QStringList &words, const QByteArray &input,
 
 void NetworkControl::refresh()
 {
-    if (m_reading || m_busy)
+    if (m_busy)
         return;
+    if (m_reading) {
+        m_readAgain = true;
+        return;
+    }
     m_reading = true;
     run({QStringLiteral("state")}, QByteArray(), [this](int code, const QByteArray &out, const QString &) {
         m_reading = false;
-        if (code == 0)
-            readState(out);
+        const bool ok = code == 0 && readState(out);
+        // Asked for again since: what this one read may be older than what
+        // the caller did, so its end is not the answer to that.
+        if (m_readAgain) {
+            m_readAgain = false;
+            refresh();
+            return;
+        }
+        emit refreshed(ok);
     });
 }
 
-void NetworkControl::readState(const QByteArray &json)
+bool NetworkControl::readState(const QByteArray &json)
 {
     const QJsonObject state = QJsonDocument::fromJson(json).object();
     if (state.isEmpty())
-        return;
+        return false;
     QVariantList saved;
     for (const QJsonValue &value : state.value(QStringLiteral("saved")).toArray()) {
         const QJsonObject network = value.toObject();
@@ -90,6 +101,7 @@ void NetworkControl::readState(const QByteArray &json)
     m_name = m_ssid.isEmpty() ? QString() : state.value(QStringLiteral("name")).toString();
     m_saved = saved;
     emit changed();
+    return true;
 }
 
 void NetworkControl::scan()

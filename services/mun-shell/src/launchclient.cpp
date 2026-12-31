@@ -1,6 +1,7 @@
 #include "launchclient.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -78,6 +79,8 @@ void LaunchClient::launch(const QString &slot, const QString &serial, const QStr
     QJsonObject request{{"type", "launch"}, {"slot", slot}, {"serial", serial}, {"version", version}};
     if (!entry.isEmpty())
         request.insert(QStringLiteral("entry"), entry);
+    if (!m_language.isEmpty())
+        request.insert(QStringLiteral("language"), m_language);
     send(request);
 }
 
@@ -105,6 +108,12 @@ void LaunchClient::select(const QString &key, const QString &edition)
     m_selectPending = true;
     emit changed();
     send({{"type", "select"}, {"key", key}, {"edition", edition}});
+}
+
+void LaunchClient::showWorld(const QString &key)
+{
+    if (m_socket.state() == QLocalSocket::ConnectedState)
+        send({{"type", "world"}, {"key", key}});
 }
 
 void LaunchClient::send(const QJsonObject &message)
@@ -147,6 +156,9 @@ void LaunchClient::handleMessage(const QJsonObject &message)
         m_snapshotSeen = true;
         m_state = message.value("state").toString(QStringLiteral("idle"));
         m_session = message.value("session").toObject().toVariantMap();
+        // The snapshot has it; the messages of a session's course do not.
+        if (message.value("played").isArray())
+            m_played = message.value("played").toArray().toVariantList();
         if (message.value("last_result").isObject()) {
             QVariantMap incoming = message.value("last_result").toObject().toVariantMap();
             // The launcher may have restarted before it persisted our acknowledgement;

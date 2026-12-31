@@ -15,7 +15,7 @@ class PowerControl : public QObject {
 
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
-    // What the last request was, "poweroff" or "reset", and the helper's exit
+    // What the last request was, "poweroff", "restart" or "reset", and the helper's exit
     // status when it failed (mun-reset's refusals: services/mun-reset).
     Q_PROPERTY(QString lastAction READ lastAction NOTIFY lastErrorChanged)
     Q_PROPERTY(int lastStatus READ lastStatus NOTIFY lastErrorChanged)
@@ -28,6 +28,8 @@ public:
     // lastError is technical detail in English (the helper's own output); the
     // interface words the failure itself.
     Q_INVOKABLE void powerOff();
+    // The same, and the console starts again.
+    Q_INVOKABLE void restart();
     // Asks for a console reset (mun-reset request): on success the console
     // restarts and the reset happens at boot; a refusal (a Game Card in the
     // slot, a game running) or a failure is reported like powerOff()'s.

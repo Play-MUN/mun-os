@@ -30,7 +30,8 @@ set, reads as the default.
 `display/reduce-motion`, `audio/system-sounds`, `audio/game-sounds`,
 `shape/mode`, `power/auto-off-hours`; and what Home remembers of the last
 game played: `home/last-title`, `home/last-version`, `home/last-edition`,
-`home/last-where`, `home/last-storage`, `home/last-key`, and `home/last-session`, the session that game was noted for.
+`home/last-where`, `home/last-serial`, `home/last-storage`, `home/last-key`,
+and `home/last-session`, the session that game was noted for.
 
 Known Wi-Fi networks are the network service's
 (`/var/lib/mun-wifi`), saved Bluetooth pairings BlueZ's. Console reset
@@ -56,10 +57,11 @@ in a component's source is a defect.
 | `MUN_DISPLAY_WAIT_SECONDS` | shell | how long to wait for a display at start | 30 s |
 | `MUN_SHELL_SOUND_WAIT` | shell | seconds a late sound device is expected within, 0 to 60 | none |
 | `MUN_SHELL_SOUND_READY` | shell | file whose presence says the board's audio route is set | not waited for |
-| `MUN_SHELL_SOUND_BUFFER` | shell | milliseconds of sound kept ahead in the device, 20 to 500 ([after v0.1.0-dev.6](../after-dev6.md)) | 40 ms |
-| `MUN_SHELL_SOUND_WARM` | shell | milliseconds the device plays well before the start-up's sound, 0 to 5000 (after v0.1.0-dev.6) | 2000 ms |
+| `MUN_SHELL_SOUND_BUFFER` | shell | milliseconds of sound kept ahead in the device, 20 to 500 (from v0.1.0-dev.6.1 on) | 40 ms |
+| `MUN_SHELL_SOUND_WARM` | shell | milliseconds the device plays well before the start-up's sound, 0 to 5000 (from v0.1.0-dev.6.1 on) | 2000 ms |
 | `MUN_SHELL_SOUND_OUTPUT` | shell | what the output is called in Settings (`hdmi`, `virtual`) | not named |
 | `MUN_SHELL_STARTUP_SOUND` | shell | the start-up's sound (16-bit 48 kHz stereo PCM, at most 4 MiB); none there, no intro | `/usr/share/mun-shell/startup.wav` |
+| `MUN_COMPOSITOR_RENDERER` | the compositor of a game's session, in its unit | what it draws with: `gl`, or `pixman` on a machine without a GPU | `gl`, which the unit itself sets |
 
 The Qt platform variables (`QT_QPA_PLATFORM` and the rest) are also the
 profile's: the unit carries the framebuffer default, a board with a GPU
@@ -111,7 +113,8 @@ against a stand-in service in `services/mun-shell/tests/behaviour.py`
 
 What a game sees (`MUN_SAVE_SOCKET`, `MUN_CONTENT_DIR` and the others the
 launcher sets for it) is the runtime contract of [runtime](../runtime.md),
-not a setting.
+not a setting. Nor is `MUN_SESSION`, the session's identifier, which the
+compositor's unit gives to its module as the launcher gives it to the game.
 
 ## Safety
 
@@ -152,6 +155,12 @@ hardware. Their defaults are the product's layout:
 | `MUN_CARDD_SAVE_STORE`, `MUN_CARDD_CATALOGUE` | `/var/lib/mun/saves`, `/usr/lib/mun/catalogue.json` |
 | `MUN_LAUNCH_ROOT`, `MUN_CONTENT_MOUNT`, `MUN_SHAPE_ROOT` | `/run/mun/launch`, `/run/mun/card`, `/run/mun/shape` |
 | `MUN_LAUNCH_RECORD` | `/var/lib/mun/launchd/launches.jsonl` |
+| `MUN_PLAY_TIME` | `/var/lib/mun/launchd/play-time.json` |
+| `MUN_GAME_CACHE`, `MUN_RELEASE_FILE` (the image's identity, whose build drops a game's cache) | `/var/lib/mun/cache`, `/usr/lib/mun/release` |
+| `MUN_COMPOSITOR_PREFIX`, `MUN_COMPOSITOR_RUN` (where the compositor is installed and where each session's writes) | `/usr/lib/mun/weston`, `/run/mun-compositor` |
+| `MUN_COMPOSITOR_BUILT` (where `services/mun-compositor/deploy/stage.sh` takes the built one from) | `/usr/lib/mun/weston` |
+| `MUN_DRI_DIR` | `/dev/dri` |
+| `MUN_GPU_FAULTS` | `/var/lib/mun/launchd/gpu-faults` |
 | `MUN_NETWORK_CTRL_DIR`, `MUN_NETWORK_SYS_NET`, `MUN_NETWORK_STATE_DIR`, `MUN_NETWORK_DEFAULT_CONFIG` | `/run/wpa_supplicant`, `/sys/class/net`, `/var/lib/mun-wifi`, `/usr/lib/mun/wifi-default.conf` |
 | `MUN_NETWORK_SYSTEMCTL`, `MUN_NETWORK_WPA_SUPPLICANT` | `/usr/bin/systemctl`, `/usr/sbin/wpa_supplicant` |
 | `MUN_NETWORK_INTERNET_DIR`, `MUN_NETWORK_NETWORKD_RUN`, `MUN_NETWORK_NETWORKCTL` | `/var/lib/mun-internet`, `/run/systemd/network`, `/usr/bin/networkctl` |

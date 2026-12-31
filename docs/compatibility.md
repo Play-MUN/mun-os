@@ -28,7 +28,9 @@ MUN Collect, plays and exits it, ejects the card and powers off, and again
 with the card dressed in Reef, whose motion the shell must play. It runs on
 each preview's own files, from a draft of the release, before they are
 published, and that preview's release notes give the result: v0.1.0-dev.6
-passed on all five ([its run](https://github.com/Play-MUN/mun-os/actions/runs/50836996392)). On Windows it also checks the
+passed on all five ([its run](https://github.com/Play-MUN/mun-os/actions/runs/50836996392)).
+**v0.1.0-dev.6.1 is pending** on every computer of the table until the
+workflow has run on its files; no earlier result is carried over to it. On Windows it also checks the
 console's control channel: its tests, three starts in a row, and another
 account refused while the console's own user connects; and a profile
 folder whose name has accents and spaces, which was refused on both, with

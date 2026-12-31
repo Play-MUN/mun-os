@@ -41,6 +41,9 @@ def console(root: Path) -> None:
         "var/lib/mun/display/preferences.json.part": "{\"v\": 1",
         "var/lib/mun/launchd/launches.jsonl": "{\"stage\": \"accepted\"}\n",
         "var/lib/mun/launchd/launches.jsonl.1": "{\"event\": \"refused\"}\n",
+        "var/lib/mun/launchd/play-time.json": "{\"v\": 1, \"games\": {}}",
+        "var/lib/mun/launchd/play-time.tmp": "{\"v\"",
+        "var/lib/mun/launchd/play-time.damaged": "?",
         # Kept:
         "var/lib/mun/library/mycollect.mun": "a game package",
         "var/lib/mun/saves/0123abcd/save.json": "{\"collected\": 5}",
@@ -76,6 +79,7 @@ EXPECTED_GONE = {
     "var/lib/mun/display/language", "var/lib/mun/display/language.part", "var/lib/mun/display/preferences.json",
     "var/lib/mun/display/preferences.json.part",
     "var/lib/mun/launchd/launches.jsonl", "var/lib/mun/launchd/launches.jsonl.1",
+    "var/lib/mun/launchd/play-time.json", "var/lib/mun/launchd/play-time.tmp", "var/lib/mun/launchd/play-time.damaged",
 }
 EXPECTED_EMPTIED = {"var/log/wtmp", "var/log/btmp", "var/log/lastlog"}
 
@@ -96,7 +100,7 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_stays_in_var_and_never_names_a_card(self):
         for pattern, how in reset.PLAN:
-            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/lib/mun-wifi", "var/lib/mun-internet", "var/lib/bluetooth", "var/cache/mun-shell", "var/log/", "var/lib/mun/display/", "var/lib/mun/launchd/")), pattern)
+            self.assertTrue(pattern.startswith(("var/lib/mun-shell/", "var/lib/mun-wifi", "var/lib/mun-internet", "var/lib/bluetooth", "var/cache/mun-shell", "var/log/", "var/lib/mun/display/", "var/lib/mun/launchd/", "var/lib/mun/cache")), pattern)
             # The console's library and its saves are the player's games: never in the plan.
             self.assertFalse(pattern.startswith(("var/lib/mun/library", "var/lib/mun/saves")), pattern)
             self.assertNotIn("*", pattern.split("var/lib/mun/", 1)[-1] if pattern.startswith("var/lib/mun/") else "",

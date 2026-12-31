@@ -9,23 +9,28 @@ for it, and nothing else.
 
 ## What a MUN game is
 
-An **AArch64 Linux program** for one of the console's two runtime profiles,
+An **AArch64 Linux program** for one of the console's runtime profiles,
 started by the console in a sandbox, offline, with the card's content and
 saves as the contracts describe ([running a game](../runtime.md)):
 
-| | `linux-arm64-v0` | `linux-arm64-gl-v0` (provisional) |
-| --- | --- | --- |
-| For | a game that draws on the framebuffer and reads evdev input | a game on SDL2, OpenGL and OpenAL |
-| Links against | nothing, or only the system's own C libraries (static is simplest) | the libraries the image provides: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, OpenGL ES, GBM), udev, ALSA, libstdc++ |
-| Display | the framebuffer, at the size the kernel set at boot | the console's resolution, current when the game starts (`MUN_DISPLAY_MODE`) |
-| Card | `./mun card create … --variant game` | `./mun card create … --variant game-gl` |
+| | `linux-arm64-v0` | `linux-arm64-gl-v0` (provisional) | `linux-arm64-wayland-v0` (beta) |
+| --- | --- | --- | --- |
+| For | a game that draws on the framebuffer and reads evdev input | a game on SDL2, OpenGL and OpenAL | a game that draws with Vulkan 1.3 in a Wayland window |
+| Links against | nothing, or only the system's own C libraries (static is simplest) | the libraries the image provides: SDL2, OpenAL Soft, tinyxml2, Mesa (GL, EGL, OpenGL ES, GBM), udev, ALSA, libstdc++ | the libraries the image provides: the Vulkan loader, Wayland (client, cursor), xkbcommon, SDL2, OpenAL Soft, udev, ALSA, the C and C++ runtimes; no OpenGL |
+| Display | the framebuffer, at the size the kernel set at boot | the console's resolution, current when the game starts (`MUN_DISPLAY_MODE`) | a window as large as the display, at the console's resolution |
+| Card | `./mun card create … --variant game` | `./mun card create … --variant game-gl` | `./mun card create … --variant game-wayland` |
+
+The third is in beta: it is in this source, in no published image yet, and it
+may change ([running a game](../runtime.md#runtime-profiles)). Its games keep
+their shader caches between sessions, and must start without them too
+([cache](../runtime.md#cache)).
 
 A Windows or macOS program, or an x86_64 Linux one, is not a MUN game, on a
 card or anywhere else: it has to be built again. Engines and libraries the
 image does not provide must be linked into the game statically: the card's
 `content/` is mounted `noexec`, so nothing there runs or loads as code; it
 holds data only. In the development
-image OpenGL is rendered in software: it costs CPU, and a game must pace
+image OpenGL and Vulkan are rendered in software: it costs CPU, and a game must pace
 itself.
 
 ## Who needs what

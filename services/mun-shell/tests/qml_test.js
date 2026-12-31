@@ -49,6 +49,15 @@ function handlerText(source, name, indent, from = 0) {
     return "function () " + source.slice(at + 1 + pad.length + name.length + 2, end + pad.length + 2);
 }
 
+// What a property written `readonly property var name: ...` at `indent`
+// spaces comes to, on one line or in a block, as a function.
+function valueText(source, name, indent) {
+    const start = "\n" + " ".repeat(indent) + "readonly property var " + name + ": ";
+    const at = source.indexOf(start);
+    const line = at < 0 ? "{" : source.slice(at + start.length, source.indexOf("\n", at + 1));
+    return line === "{" ? handlerText(source, "readonly property var " + name, indent) : "function () { return " + line + " }";
+}
+
 // QML resolves a bare name on the object the code belongs to; here, on
 // `scope`, and on nothing else but JavaScript's own globals.
 function bind(scope, text) {
@@ -309,9 +318,10 @@ function awakeChecks() {
 // I18n.qml's own functions, in one of the interface's two languages.
 function i18n(spanish) {
     const source = qml("I18n.qml");
-    const object = { spanish: spanish, notAvailable: spanish ? "No disponible todavía" : "Not available yet" };
+    const object = { spanish: spanish, notAvailable: spanish ? "No disponible todavía" : "Not available yet",
+                     ShellSettings: { clockFormat: "24h" } };
     for (const name of ["t", "clock", "errorTexts", "errorText", "cardError", "packageError", "launchError", "busyTexts", "releaseError",
-                        "sessionTitle", "sessionText", "saveNote", "savesText", "platformText"])
+                        "sessionTitle", "sessionText", "saveNote", "savesText", "platformText", "endedWell", "duration", "dayAndTime"])
         object[name] = bind(object, functionText(source, name, 4));
     return object;
 }
@@ -496,9 +506,14 @@ function releaseChecks() {
     const main = qml("Main.qml"), stage = qml("stage/GamesScreen.qml");
     // One console: the card on screen (CardClient's record), and the two
     // interfaces' own functions as they are written, with what they show.
-    const console_ = (spanish, card, { library = false } = {}) => {
+    // `carrier`: the medium in the reader that holds the package of the game
+    // on screen, being ejected from that game's page on the stage.
+    const console_ = (spanish, card, { library = false, carrier = null } = {}) => {
         const I18n = i18n(spanish);
-        const CardClient = { card: Object.assign({ insertion: "i2", state: "valid" }, card) };
+        const CardClient = { card: Object.assign({ insertion: "i2", state: "valid" }, card), carrier: carrier || {},
+                             inserted(insertion) {
+                                 return [this.card, this.carrier].find((record) => insertion && record.insertion === insertion) || {};
+                             } };
         const window = { leavingGame: library, fromLibrary: library, feedback: "", sounds: [], releaseWait: null,
                          CardClient: CardClient, I18n: I18n, sound(name) { this.sounds.push(name); } };
         window.settleRelease = bind(window, functionText(main, "settleRelease", 4));
@@ -506,10 +521,10 @@ function releaseChecks() {
         const homeAnswer = bind(homeScope, functionText(main, "onReleaseFinished", 8));
         const homeChanged = bind(homeScope, functionText(main, "onChanged", 8, main.indexOf("target: CardClient")));
         const host = { modal: null, opened: [], openModal(m) { this.modal = m; this.opened.push(m); }, closeModal() { this.modal = null; } };
-        const root = { ejecting: !library, releasedSerial: "NPT-game", fromLibrary: library, sounds: [], releaseWait: null,
+        const root = { ejecting: !library || !!carrier, ejectCarried: !!carrier, ejectInsertion: CardClient.carrier.insertion || "", releasedSerial: "NPT-game", fromLibrary: library, sounds: [], releaseWait: null,
                        host: host, I18n: I18n, CardClient: CardClient, sound(name) { this.sounds.push(name); },
                        follow() {}, returnToWorld() {}, noteSession() {}, giveBack() {} };
-        for (const name of ["explain", "releaseRefused", "settleRelease"])
+        for (const name of ["explain", "releaseRefused", "settleRelease", "sayRemovable"])
             root[name] = bind(root, functionText(stage, name, 4));
         const stageScope = { root: root, I18n: I18n, CardClient: CardClient, Qt: { callLater() {} } };
         const stageAnswer = bind(stageScope, functionText(stage, "onReleaseFinished", 8));
@@ -520,6 +535,8 @@ function releaseChecks() {
             answer(...args) { homeAnswer(...args); stageAnswer(...args); return this; },
             // The card service's record of the card on screen changes.
             record(card) { CardClient.card = card; homeChanged(); stageChanged(); return this; },
+            // And that of the medium its package is on.
+            recordCarrier(card) { CardClient.carrier = card; stageChanged(); return this; },
             // What each shows now: Home's line, and the stage's open dialog.
             home() { return window.feedback; },
             dialog() { return host.modal || {}; }
@@ -643,6 +660,23 @@ function releaseChecks() {
         check(language + ": failed before the wait was said: no wait, the failure on both",
               at.home() === told.close_failed[column] && at.dialog().text === told.close_failed[column] && at.host.opened.length === 1,
               at.home() + " | " + JSON.stringify(at.host.opened));
+        // The medium that holds the game's package, ejected from the game's
+        // page: its insertion is not the one on screen, and what is said is
+        // of the medium, never that the game is still open.
+        const carried = () => console_(spanish, {}, { library: true, carrier: { insertion: "i9", state: "valid" } });
+        const said = (at) => at.dialog().title + " | " + at.dialog().text + " | " + at.root.sounds.join();
+        at = carried().answer(true, "", "", "", false, "i9", 1);
+        check(language + ": the medium of a game's package let go: it can be removed, said once",
+              said(at) === [removable.title, removable.text, "eject"].join(" | ") && at.host.opened.length === 1, said(at));
+        at = carried().answer(false, "card_busy", words, "close_failed", false, "i9", 1);
+        check(language + ": one that could not be closed: not ejected",
+              said(at) === [notEjected, told.close_failed[column], "warning"].join(" | "), said(at));
+        at = carried().answer(false, "card_busy", words, "reading", true, "i9", 1);
+        check(language + ": one still being read: a wait", at.dialog().title === wait(spanish).title && at.dialog().text === told.reading[column], said(at));
+        at.recordCarrier({ insertion: "i9", state: "released" });
+        check(language + ": and then released: it can be removed", at.dialog().title === removable.title && at.host.opened.length === 2, said(at));
+        at = carried().answer(false, "card_busy", words, "reading", true, "i9", 1).recordCarrier({});
+        check(language + ": or taken out during the wait: its notice goes", at.host.modal === null && at.root.releaseWait === null, said(at));
         // The wait no longer shown: a confirmation only where it was; a
         // failure where nothing else is said; never in another's place.
         at = waiting();
@@ -758,8 +792,12 @@ function savesChecks() {
         // the one is not saved, the other is not known. Two lines.
         const both = say.savesText({ ok: false, where: "card", notes: [{ code: "not_saved", error: "no_space" }, { code: "earlier_unconfirmed" }] });
         check(language + ": the last save refused and an earlier one unanswered are said apart",
-              both === (spanish ? "La última partida no se guardó en la tarjeta.\nNo se pudo confirmar un guardado anterior de esta sesión."
-                                : "The latest progress was not saved on the card.\nThe console could not confirm an earlier save of this session."), both);
+              both === (spanish ? "La última partida no se guardó: no queda espacio en la tarjeta.\nNo se pudo confirmar un guardado anterior de esta sesión."
+                                : "The latest progress was not saved: there is no space left on the card.\nThe console could not confirm an earlier save of this session."), both);
+        const full = say.savesText({ ok: false, where: "console", notes: [{ code: "not_saved", error: "no_space" }] });
+        check(language + ": a console with no space left is said as such, never as the card's",
+              full === (spanish ? "La última partida no se guardó: no queda espacio en la consola."
+                                : "The latest progress was not saved: there is no space left on this console."), full);
         // A result recorded by a launcher that sent no notes.
         check(language + ": no notes, saved: the plain line",
               say.savesText({ ok: true, message: words, synced_at: held }) === (spanish ? "Partida guardada." : "Progress saved."));
@@ -925,23 +963,30 @@ releaseChecks();
 savesChecks();
 copiesChecks();
 
-// Home's game (stage/HomeScreen.qml): the edition remembered, where it
-// saves (`where`, as the launcher said of the session). A game of the
-// library saves on the console; a whole card saves on itself. With both
-// at hand Home takes the one that saves where the game did, whatever
-// their order; with only the other, none: the player chooses in Games,
-// and Home never moves a game to another save.
+// Home's game (stage/HomeGame.qml): the edition remembered, where it saves
+// (`where`, as the launcher said of the session). A game of the library saves
+// on the console; a whole card saves on itself, and is known by its serial.
+// With both at hand Home takes the one that saves where the game did, whatever
+// their order; with only the other, it is another copy, whose save is its own.
 function homeChecks() {
-    const source = qml("stage/HomeScreen.qml");
+    const source = qml("stage/HomeGame.qml");
     const edition = "e".repeat(64);
-    const card = { card: true, key: "card:7", edition: edition, title: "Tower", places: ["removable"] };
-    const packaged = { key: "console/tower.mun", edition: edition, title: "Tower", places: ["console"] };
-    const renamed = { key: "removable/TOWER.mun", edition: edition, title: "Tower", places: ["removable"] };
-    const another = { key: "console/fir.mun", edition: "f".repeat(64), title: "Tower", places: ["console"] };
-    const pick = (last, all) => bind({ last: last, remembered: !!last.title, library: { all: all } },
-                                     handlerText(source, "readonly property var game", 4))();
+    const id = "studio.tower";
+    const card = { card: true, id: id, key: "card:7", edition: edition, title: "Tower", places: ["removable"] };
+    const packaged = { id: id, key: "console/tower.mun", edition: edition, title: "Tower", places: ["console"] };
+    const renamed = { id: id, key: "removable/TOWER.mun", edition: edition, title: "Tower", places: ["removable"] };
+    const another = { id: id, key: "console/fir.mun", edition: "f".repeat(64), title: "Tower", places: ["console"] };
+    // What HomeGame.qml comes to, each value from the ones it reads.
+    const home = (last, games, played = []) => {
+        const scope = { last: last, games: games, played: played, copies: null };
+        const value = (name) => bind(scope, valueText(source, name, 4))();
+        scope.isCopy = bind(scope, functionText(source, "isCopy", 4));
+        scope.copies = value("copies");
+        return { lastHere: value("lastHere"), recent: value("recent"), unplayed: value("unplayed"), several: value("several") };
+    };
+    const pick = (last, games) => home(last, games).lastHere;
     const fromLibrary = { title: "Tower", edition: edition, where: "console" };
-    const fromCard = { title: "Tower", edition: edition, where: "card" };
+    const fromCard = { title: "Tower", edition: edition, where: "card", serial: "7" };
     for (const all of [[card, packaged], [packaged, card]]) {
         check("Home: a game of the library is taken from the library, the card at hand too", pick(fromLibrary, all) === packaged);
         check("Home: a whole card is taken from the card, the library's copy at hand too", pick(fromCard, all) === card);
@@ -949,16 +994,67 @@ function homeChecks() {
     check("Home: a game of the library is not taken from a whole card", pick(fromLibrary, [card]) === null);
     check("Home: a whole card is not taken from the library", pick(fromCard, [packaged]) === null);
     check("Home: the library's file elsewhere or renamed saves on the console all the same", pick(fromLibrary, [renamed]) === renamed);
-    // A card is remembered by its edition, not as one physical card: another
-    // card of the same edition is the same game, and its saves are its own.
-    const otherCard = { card: true, key: "card:9", edition: edition, title: "Tower", places: ["removable"] };
-    check("Home: another whole card of the same edition is taken for it", pick(fromCard, [otherCard]) === otherCard);
+    // Another card of the same edition is the same game and another copy: its
+    // saves are its own. A card is not named by its serial alone either: what
+    // is on it may have changed; nor by none, as a file written before the
+    // serial was kept says it.
+    const otherCard = Object.assign({}, card, { key: "card:9" }), changedCard = Object.assign({}, card, { edition: "f".repeat(64) });
+    const unnamed = { title: "Tower", edition: edition, where: "card", serial: "" };
+    check("Home: another whole card of the same edition is not taken for it", pick(fromCard, [otherCard]) === null
+          && pick(fromCard, [otherCard, packaged]) === null);
+    check("Home: nor is that card with another edition on it", pick(fromCard, [changedCard]) === null);
+    check("Home: a whole card remembered without its serial is no card at hand",
+          pick(unnamed, [card]) === null && pick(unnamed, [Object.assign({}, card, { key: "card:" })]) === null);
     check("Home: the same title of another edition is another game", pick(fromLibrary, [another]) === null);
     check("Home: a game remembered without its edition is asked for", pick({ title: "Tower", edition: "", where: "console" }, [card, packaged]) === null);
     check("Home: a game remembered without its place is asked for", pick({ title: "Tower", edition: edition, where: "" }, [card, packaged]) === null);
     check("Home: nothing remembered, nothing taken", pick({}, [card, packaged]) === null);
+    // Without it, the one played last among those here, as the launcher
+    // orders them; not one that is here twice, which is two saves.
+    const tower = { id: "studio.tower", key: "a", places: ["console"] }, fir = { id: "studio.fir", key: "b", places: ["console"] };
+    const twice = { id: "studio.fir", key: "c", places: ["removable"] }, nameless = { id: "", key: "d", places: ["console"] };
+    const ids = (...names) => names.map((name) => ({ id: name }));
+    check("Home: the one played last among those here", home({}, [tower, fir], ids("studio.away", "studio.fir", "studio.tower")).recent === fir);
+    check("Home: a game here twice is not chosen for the player", home({}, [fir, tower, twice], ids("studio.fir", "studio.tower")).recent === tower);
+    check("Home: a game without an identifier is not taken for one that was played",
+          home({}, [nameless], ids("", "studio.away")).recent === null);
+    check("Home: nor is one here twice offered as new, though one of them is on a microSD",
+          home({}, [fir, twice, tower]).unplayed === tower && home({}, [fir, twice]).unplayed === null);
+    check("Home: games without an identifier are each their own", home({}, [nameless, Object.assign({}, nameless, { key: "f" })]).unplayed === nameless);
+    const both = [Object.assign({}, tower, { key: "e" }), tower, fir, twice];
+    check("Home: the copies to choose from are of the one played last, or of the first",
+          home({}, both, ids("studio.fir")).several.map((g) => g.key).join() === "b,c" && home({}, both).several.map((g) => g.key).join() === "e,a");
+    check("Home: with no game there are none to choose from", home({}, [], ids("studio.fir")).several.length === 0);
 }
 homeChecks();
+
+// What is said of a game played (I18n.qml): on Home, and as it is left.
+function playedChecks() {
+    const now = new Date(2026, 11, 25, 9, 30, 0), at = (...when) => new Date(...when).getTime() / 1000;
+    for (const [spanish, today, yesterday] of [[false, "today, 08:05", "yesterday"], [true, "hoy a las 08:05", "ayer"]]) {
+        const language = spanish ? "Spanish" : "English", say = i18n(spanish);
+        check(language + ": how long: hours and minutes, and nothing under one minute",
+              [0, 59, 60, 2539.6, 3600, 12300, undefined].map((s) => say.duration(s)).join("|")
+              === "||1 min|42 min|1 h|3 h 25 min|", [0, 59, 60, 2539.6, 3600, 12300].map((s) => say.duration(s)).join("|"));
+        check(language + ": today with its time, from midnight on", say.dayAndTime(at(2026, 11, 25, 8, 5), now) === today
+              && say.dayAndTime(at(2026, 11, 25, 0, 0), now) !== yesterday, say.dayAndTime(at(2026, 11, 25, 8, 5), now));
+        check(language + ": the day before is yesterday", say.dayAndTime(at(2026, 11, 24, 23, 59), now) === yesterday
+              && say.dayAndTime(at(2026, 11, 24, 0, 0), now) === yesterday);
+        check(language + ": a time to come, or none, is not said",
+              say.dayAndTime(at(2026, 11, 25, 9, 31), now) === "" && say.dayAndTime(0, now) === "" && say.dayAndTime(undefined, now) === "");
+    }
+    // Which sessions need no answer: a notice, and no question.
+    const say = i18n(false), ok = { title: "Tower", reason: "exited", code: 0 };
+    const well = (more) => say.endedWell(Object.assign({}, ok, more));
+    check("a session that ended as the player meant needs no answer",
+          well({}) && well({ reason: "closed_by_player", code: 143 })
+          && well({ saves: { ok: true, notes: [{ code: "saved" }, { code: "no_save_asked" }] } }));
+    for (const more of [{ code: 1 }, { reason: "card_removed" }, { reason: "a_reason_of_tomorrow" }, { title: "" },
+                        { saves: { ok: false, notes: [] } }, { saves: { ok: true, notes: [{ code: "save_unconfirmed" }] } },
+                        { saves: { ok: true, notes: [{ code: "a_note_of_tomorrow" }] } }, { platform: { ok: false, code: "timeout", message: "words" } }])
+        check("a session with something to tell is asked about: " + JSON.stringify(more), !well(more));
+}
+playedChecks();
 
 // What a session leaves for Home and for the return to a world
 // (stage/GamesScreen.qml): the place and the edition the launcher says of
@@ -982,13 +1078,18 @@ function sessionChecks() {
         }
         return JSON.stringify(kept);
     };
-    const kept = (edition, where, storage) => JSON.stringify([["Tower", "1.0.0", edition, where, storage || "", "s1"]]);
+    const kept = (edition, where, storage, serial) => JSON.stringify([[
+        { title: "Tower", version: "1.0.0", edition: edition, where: where, serial: serial || "", storage: storage || "" }, "s1"]]);
     let told = note(ended({ where: "console", edition: a }));
     check("noteSession: a game of the library is kept as the launcher says: the console, its edition", told === kept(a, "console"), told);
     told = note(ended({ where: "console", storage: "removable", edition: a }));
     check("noteSession: what held its package is kept as the launcher says", told === kept(a, "console", "removable"), told);
+    told = note(ended({ where: "card", serial: "NPT-game", edition: b }));
+    check("noteSession: a whole card is kept as the launcher says: which card, its edition", told === kept(b, "card", "", "NPT-game"), told);
     told = note(ended({ where: "card", edition: b }));
-    check("noteSession: a whole card is kept as the launcher says: the card, its edition", told === kept(b, "card"), told);
+    check("noteSession: a whole card the launcher does not name is kept without a serial", told === kept(b, "card"), told);
+    told = note(ended({ where: "console", serial: "NPT-game", edition: a }));
+    check("noteSession: a game of the library is on no card", told === kept(a, "console"), told);
     told = note(ended({ edition: a }));
     check("noteSession: a result that does not say where keeps the title and no edition", told === kept("", ""), told);
     told = note(ended({ where: "elsewhere", edition: a }));
@@ -1005,18 +1106,24 @@ function sessionChecks() {
     const back = (result, held) => {
         const scope = { LaunchClient: { lastResult: result, hasUnacknowledgedResult: true }, returnedSession: "",
                         cardMode: "valid", cardIsGame: true, cardWorld: false,
-                        CardClient: { info: { id: held.id, version: held.version }, card: { edition: held.edition } } };
+                        CardClient: { info: { id: held.id, version: held.version }, card: { edition: held.edition, serial: held.serial } } };
         bind(scope, functionText(source, "returnToWorld", 4))();
         return scope.cardWorld;
     };
-    const cardA = { id: "studio.tower", version: "1.0.0", edition: a };
-    check("returnToWorld: back from a whole card, that card held: its world", back(ended({ where: "card", edition: a }), cardA) === true);
+    const cardA = { id: "studio.tower", version: "1.0.0", edition: a, serial: "NPT-game" };
+    check("returnToWorld: back from a whole card, that card held: its world",
+          back(ended({ where: "card", serial: "NPT-game", edition: a }), cardA) === true);
+    check("returnToWorld: back from a whole card, another card of the same edition held: not its world",
+          back(ended({ where: "card", serial: "NPT-other", edition: a }), cardA) === false);
+    check("returnToWorld: a result that does not say which card: no world is taken for it",
+          back(ended({ where: "card", edition: a }), cardA) === false
+          && back(ended({ where: "card", edition: a }), Object.assign({}, cardA, { serial: undefined })) === false);
     check("returnToWorld: back from the library, a whole card of the same edition held: not its world",
           back(ended({ where: "console", edition: a }), cardA) === false);
     check("returnToWorld: back from a whole card, another edition of its version held: not its world",
-          back(ended({ where: "card", edition: b }), cardA) === false);
+          back(ended({ where: "card", serial: "NPT-game", edition: b }), cardA) === false);
     check("returnToWorld: a result that does not say its edition: no world is taken for it",
-          back(ended({ where: "card" }), cardA) === false);
+          back(ended({ where: "card", serial: "NPT-game" }), cardA) === false);
     check("returnToWorld: a result that does not say where: no world", back(ended({ edition: a }), cardA) === false);
 }
 sessionChecks();

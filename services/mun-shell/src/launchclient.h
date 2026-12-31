@@ -23,6 +23,9 @@ class LaunchClient : public QObject {
     Q_PROPERTY(QVariantMap session READ session NOTIFY changed)
     Q_PROPERTY(QVariantMap lastResult READ lastResult NOTIFY changed)
     Q_PROPERTY(bool hasUnacknowledgedResult READ hasUnacknowledgedResult NOTIFY changed)
+    // The games played last, the last one first, as the launcher counts them
+    // (docs/runtime.md, "Time played"): { id, seconds, sessions, last, saved }.
+    Q_PROPERTY(QVariantList played READ played NOTIFY changed)
     Q_PROPERTY(QString lastError READ lastError NOTIFY changed)
     Q_PROPERTY(bool releasePending READ releasePending NOTIFY changed)   // safe removal asked, no answer yet
     Q_PROPERTY(bool selectPending READ selectPending NOTIFY changed)     // a game of the library asked for, no answer yet
@@ -35,6 +38,9 @@ public:
     Q_INVOKABLE void launch(const QString &slot, const QString &serial, const QString &version,
                             const QString &entry = QString());
     Q_INVOKABLE void acknowledge();
+    // The console's language ("en", "es"), sent with every launch for the game to read
+    // (docs/runtime.md, Environment); set from the shell's settings and kept current (main.cpp).
+    void setLanguage(const QString &language) { m_language = language; }
     // Safe removal (docs/saves.md): the launcher refuses while a session uses the
     // card, otherwise the card service flushes and unmounts; the card then
     // shows as released and may be pulled. `insertion` is the insertion on
@@ -47,6 +53,10 @@ public:
     // `edition`: the edition the player confirmed after being told the file
     // had changed; empty for the edition listed.
     Q_INVOKABLE void select(const QString &key, const QString &edition = QString());
+    // Ask for the world of a game of the library to be copied out, to be
+    // drawn without the game being opened. No answer comes: the game's row
+    // (CardClient.library, `shape`) says what became of it.
+    Q_INVOKABLE void showWorld(const QString &key);
     // Read the persisted result synchronously (startup decision: splash or not).
     static QVariantMap readPersistedResult();
 
@@ -55,6 +65,7 @@ public:
     bool requestPending() const { return m_requestPending; }
     QVariantMap session() const { return m_session; }
     QVariantMap lastResult() const { return m_lastResult; }
+    QVariantList played() const { return m_played; }
     bool hasUnacknowledgedResult() const { return !m_lastResult.isEmpty() && !m_lastResult.value("acknowledged").toBool(); }
     QString lastError() const { return m_lastError; }
     bool releasePending() const { return m_releasePending; }
@@ -101,5 +112,7 @@ private:
     QString m_state = QStringLiteral("idle");
     QVariantMap m_session;
     QVariantMap m_lastResult;
+    QVariantList m_played;
     QString m_lastError;
+    QString m_language;
 };

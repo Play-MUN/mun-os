@@ -133,8 +133,19 @@ void FrameWatch::mark(const QString &what)
     log(QStringLiteral("mark %1").arg(what));
 }
 
+void FrameWatch::tellShown(const QString &what)
+{
+    m_toTell.emplace_back(m_clock.nsecsElapsed(), what);
+}
+
 void FrameWatch::onFrame(qint64 now, qint64 syncNs)
 {
+    std::erase_if(m_toTell, [&](const std::pair<qint64, QString> &told) {
+        if (syncNs < told.first)
+            return false;
+        qInfo("mun-shell: on screen: %s, at %.3f s", qPrintable(told.second), (m_clock.msecsSinceReference() + now) / 1000.0);
+        return true;
+    });
     if (m_lastFrame >= 0 && now - m_lastFrame < kIdleMs) {
         // A transition's frames, keys pressed during it included, are timed
         // apart: never judged.

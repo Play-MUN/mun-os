@@ -111,15 +111,17 @@ says why each of these is there.
 
 ## What has been checked
 
-We ran these checks on one Q6A with a person at the display. Each
-build's `BUILD-INFO.json` identifies its commit. The November checks
-refer to earlier builds. The 20 December results below cover the system
-in v0.1.0-dev.6.
+We ran these checks on one Q6A, with a person at the display unless a row
+says otherwise. Each build's `BUILD-INFO.json` identifies its commit, and a
+result belongs to the build it was obtained with. The November checks refer
+to earlier builds, and the 20 December results cover the system in
+v0.1.0-dev.6. What came after is in
+[a table of its own](#builds-on-the-way-to-v010-dev61).
 
 | What | State |
 | --- | --- |
 | Arrival of a card, navigation, playing MUN Collect and coming back, a save written to the physical card, safe and abrupt removal | Checked on 13 November 2026, with an earlier image installed on the eMMC |
-| Reef behind the menus (MUN Shape's motion), dimming after ten minutes, *Reduce motion* | Checked the same day: left running for 33.6 minutes with no restart of the shell or of the services, the display dimming after ten. Frame times were not recorded in that run and it says nothing about a frame rate: [where the motion stands](shape-motion.md#where-it-stands) has what was measured on this board, where the motion does not hold 60 frames a second |
+| Reef behind the menus (MUN Shape's motion), dimming after ten minutes, *Reduce motion* | Checked the same day: left running for 33.6 minutes with no restart of the shell or of the services, the display dimming after ten. Frame times were not recorded in that run and it says nothing about a frame rate: [where the motion stands](shape-motion.md#where-it-stands) has what was measured on this board then, when the motion did not hold 60 frames a second |
 | Start-up: one change of picture after the firmware's, standby picture, sound from its first note | Checked on 14 November 2026 on three kinds of start (after unplugging, after a power cut, power button), with a television; with the November candidate's shell and board files on the earlier installation |
 | An earlier candidate's image installed whole, and a walk on it | Checked on 16 November 2026: build `20261115T203329Z-4fcdda77249c` (commit `4fcdda7`) installed whole on the eMMC and read back; start-up (picture and sound), Reef on Home, a card put in and pulled while running, safe removal, playing MUN Collect and coming back, a save written to the card, power-off from the menu. A change of resolution and a save read back after a new insertion were not part of that walk |
 | Installation on 20 December 2026 | We installed `20261220T125618Z-3be61b834089` on the NVMe SSD and verified it by reading it back. The build used the same source tree as `75ec2bd`. The only changes for v0.1.0-dev.6 after that commit were documentation and host tools. |
@@ -127,10 +129,32 @@ in v0.1.0-dev.6.
 | Controller and network | The controller reconnected after every start. We also paired it again in Settings › Controllers. Ethernet and network time worked. |
 | Game and saves | On the first launch of a Godot 3.6.3 test game (`linux-arm64-gl-v0`), the launcher recorded the first picture after 1.75 s. The game restored its save after each power cycle and after *Reset settings*. Holding the system button during play closed the game. |
 | Front display | The display service logged 57 frames sent and 0 dropped in the test game. It also reported no drops during the console's own scenes. |
-| Outside the December tests | Starting without the front display, 20 launches in a row, holding the system button during loading, *Reset console*, both ends of the volume range and disconnecting the television while running. |
+| Outside the 20 December tests | Starting without the front display, 20 launches in a row, holding the system button during loading, *Reset console*, both ends of the volume range and disconnecting the television while running. Launches in a row and the television were tried with later builds, below. |
 | A start with no sound device | Pending on the board; the shell's own checks cover it |
 | Displays | A 1080p monitor, a 3440x1440 monitor (the shell at 1080p) and a television, all on HDMI |
 | Controllers | One pad, a GameSir Nova Lite over Bluetooth, drove the menus on this board with an earlier laboratory image, Bluetooth set up by hand. From v0.1.0-dev.6 on, Settings › Controllers pairs them ([`services/mun-bluetooth`](../services/mun-bluetooth/README.md)): in December 2026 a DualShock 4-type pad, paired there on build `20261213T193241Z-a1478649703b` with Bluetooth files installed by hand, came back by itself about 14 s after a cold power-on and sent a report every 9 ms (median; 26 ms at most over 150 s). One pad of one kind, on one board |
+
+### Builds on the way to v0.1.0-dev.6.1
+
+These are the last four builds we wrote to the NVMe SSD, from 26 to 28
+December 2026, each read back against its image. **None of them is
+v0.1.0-dev.6.1 itself.** After the last one the interface changed in three
+things that have not been on the board: the layout of the start-up's first
+screen, what is said on coming back from a game, and the sound of *Play*,
+which is gone. The games were our own small samples, except the large one
+that two rows name.
+
+| Build | How | Results |
+| --- | --- | --- |
+| `20261226T210209Z-7433ce1bcbbe`, 26 December | A simulated controller, nobody at the display | 77 games opened and closed, 30 of them in a row. The Vulkan sample ran for 30 minutes at 60 pictures a second, with no reading over 43.6 °C; it is small and says nothing about a large game. A large game in Vulkan drew about 40 a second at 1080p, used 1,060 MiB at most and could be played 21 s after it was opened with its cache empty, 5 s with it filled. An executable of exactly 192 MiB was accepted in each of the three profiles, and one byte more was refused. A save of 8 MiB came back exact ten times out of ten with the processor and the memory loaded. The picture came back after the kernel was told, for 5 s, that the display was unplugged. **Reef behind Home missed too many refreshes**: up to 45 of the 540 in 9 s with a controller, and from 136 to 169 without one. The next build corrects it |
+| `20261227T152509Z-2bbd9b5758e9`, 27 December | A simulated controller | Reef behind Home, in seven windows of 9 s: at most 1 refresh missed of 540. Without a controller its world holds still, as intended. Its first picture came between 1.30 and 1.52 s after the interface started. The three samples that save, in C, Godot 3 and Godot 4, saved, found their progress and ended with code 0, twice each |
+| `20261227T192121Z-e4c23d337a5d`, 27 December | The windows with a simulated controller, the start with a person | Seven more windows: at most 3 refreshes missed of 540. One start after the power had been cut with the console off: the questions of a first start, a controller paired there, and the large game with its cache empty, which could be played 18.8 s after it started and ended with code 0 |
+| `20261228T134950Z-10d0c2b99499`, 28 December | A person, with a DualShock 4-type controller over Bluetooth | Three starts, the last two from the console switched off, with no failed service and no late picture in the start-up. The questions of a first start are not asked again; the language and the controller stay, and internet, turned off in Settings, is still off at the next start. The samples in C and Godot 4 found their progress after a power-off. Inside the Vulkan sample the controller switched itself off after 10 minutes and came back 3 min 47 s later: the game obeyed it again and ended with code 0. The console says nothing while it is away. With the television unplugged for 8 s inside the Godot 4 sample, the picture came back and the game went on; the kernel logged an audio timeout, and sound was heard again in the menus. A test game drew 304 frames on the front display, with none dropped |
+
+Not checked on the board with any of the four: joining a Wi-Fi network,
+starting without the front display, changing between two microSD cards with
+the same game, a card that cannot be read, and the sound inside a game after
+the television comes back.
 
 ## Known limits
 

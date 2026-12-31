@@ -1,0 +1,25 @@
+#!/bin/sh
+# q6a-dev's own build step, after the common one: Turnip, Mesa's Vulkan driver
+# for the board's Adreno GPU, from the pinned release (pinned-sources.json).
+# Vulkan on Wayland and nothing else of Mesa: OpenGL is Debian's.
+set -eu
+BUILD="$BUILDDIR/turnip"
+rm -rf "$BUILD"
+mkdir -p "$BUILD/mesa"
+tar -xf "$SRCDIR/sources/mesa.tar.xz" -C "$BUILD/mesa" --strip-components=1
+echo "== Turnip, Mesa $(cat "$BUILD/mesa/VERSION")"
+meson setup "$BUILD/build" "$BUILD/mesa" --prefix=/usr --libdir=lib/aarch64-linux-gnu --wrap-mode=nodownload \
+    -Dbuildtype=release -Db_ndebug=true -Dplatforms=wayland \
+    -Dvulkan-drivers=freedreno -Dfreedreno-kmds=msm -Dvulkan-layers= -Dgallium-drivers= \
+    -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dgbm=disabled \
+    -Dllvm=disabled -Dvideo-codecs= -Dtools= -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \
+    -Dbuild-tests=false -Dzstd=enabled -Ddisplay-info=enabled > "$BUILD/setup.log" \
+    || { tail -n 40 "$BUILD/setup.log" >&2; exit 1; }
+ninja -C "$BUILD/build" > "$BUILD/ninja.log" || { tail -n 40 "$BUILD/ninja.log" >&2; exit 1; }
+DESTDIR="$BUILD/root" meson install -C "$BUILD/build" --quiet
+# The driver, how the loader finds it, and its terms.
+LIBRARY=usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so
+ICD="$(cd "$BUILD/root" && ls usr/share/vulkan/icd.d/freedreno_icd.*.json)"
+install -D -m 0644 -s "$BUILD/root/$LIBRARY" "$DESTDIR/$LIBRARY"
+install -D -m 0644 "$BUILD/root/$ICD" "$DESTDIR/$ICD"
+install -D -m 0644 "$BUILD/mesa/docs/license.rst" "$DESTDIR/usr/share/doc/mun-turnip/license.rst"

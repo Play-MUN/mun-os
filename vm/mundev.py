@@ -43,6 +43,7 @@ import munvm as vm  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "os" / "builder"))
 import profiles as build_profiles  # noqa: E402
 import recipes as game_recipes  # noqa: E402
+import source_archives  # noqa: E402
 
 REPO_ROOT = vm.REPO_ROOT
 MUN_ROOT = REPO_ROOT / ".local" / "mun"
@@ -569,6 +570,7 @@ def cmd_build(args: argparse.Namespace) -> None:
     try:
         profile_format = build_profiles.image_format(PROFILES_ROOT / args.profile)
         build_profiles.pinned(PROFILES_ROOT / args.profile)
+        source_archives.declared(PROFILES_ROOT / args.profile)
     except (build_profiles.ProfileError, OSError) as exc:
         raise vm.LabError(str(exc)) from exc
     name = args.name or time.strftime("b%m%d-%H%M%S")
@@ -1005,7 +1007,8 @@ def cmd_bundle(args: argparse.Namespace) -> None:
 
 
 def cmd_sources(args: argparse.Namespace) -> None:
-    """The corresponding source of a build's Debian packages (vm/sources.py)."""
+    """The corresponding source of a build: its Debian packages'
+    (vm/sources.py) and the upstream archives it compiled."""
     build = BUILDS_ROOT / args.build
     if build not in builds():
         raise vm.LabError(f"no finished build {args.build} in {BUILDS_ROOT}")
@@ -1017,12 +1020,17 @@ def cmd_sources(args: argparse.Namespace) -> None:
                           "repositories BUILD-INFO names (pinned_packages)")
     out = Path(args.out) if args.out else SOURCES_ROOT / info["build_id"]
     try:
+        if not args.list:
+            # Under archives/, a name no Debian source directory has: those
+            # are NAME_VERSION.
+            source_archives.fetch(source_archives.recorded(info), out / "archives")
         manifest = package_sources.collect(info, out, fetch_files=not args.list, report=log)
-    except package_sources.SourcesError as exc:
+    except (package_sources.SourcesError, build_profiles.ProfileError) as exc:
         raise vm.LabError(f"{exc}; run the same command again to resume") from exc
     size = sum(int(f["size"]) for s in manifest["sources"] for f in s["files"])
     log(f"{'listed' if args.list else 'sources in'} {out}: {len(manifest['sources'])} source packages, "
-        f"{size / 1e6:.0f} MB; archive the directory and publish it beside the release (docs/releasing.md)")
+        f"{size / 1e6:.0f} MB, and {len(manifest['archives'])} upstream archives; archive the directory and publish it "
+        "beside the release (docs/releasing.md)")
 
 
 def install(source: str, name: Optional[str] = None) -> Path:
@@ -1225,7 +1233,7 @@ def shell_plays_motion(timeout: float) -> str:
 SHELL_WELCOMED = "grep -qx 'welcomed=on' /var/lib/mun-shell/settings.ini"
 # What this boot's shell says as the welcome ends (qml/stage/Welcome.qml).
 WELCOME_ENDED = ("journalctl -u mun-shell -b --no-pager -o cat | "
-                 "grep -c 'mun-shell: welcome: internet .*; welcomed'")
+                 "grep -c 'mun-shell: welcome: over; welcomed'")
 # When this boot's start-up began (qml/BootLayer.qml) on the guest's
 # monotonic clock, then that clock now: "BEGAN NOW", or only "NOW" before.
 START_UP_BEGAN = ("journalctl -u mun-shell -b --no-pager -o short-monotonic | "
@@ -1248,11 +1256,11 @@ def enter_card_world(guest: str, serial: str, timeout: float) -> None:
     """Take guest `guest`'s shell to the world of the inserted card with
     serial `serial` as a player goes there: through the welcome, which a
     console shows until it is answered, each question with the choice it
-    shows selected (A); then to Games, the arc's first destination, and A
-    on its first tile, the card's (a smoke guest holds no other game). The
-    shell shows a game's MUN Shape identity and motion in its world only
-    (services/mun-shell/qml/stage/GameWorld.qml); whether it plays the
-    motion there is shell_plays_motion's to say. A LabError if the card is
+    shows selected and then its last screen (A); then to Games, the arc's
+    first destination, and A on its first tile, the card's (a smoke guest
+    holds no other game). The shell shows a game's MUN Shape identity and
+    motion in its world only (services/mun-shell/qml/stage/GameWorld.qml);
+    whether it plays the motion there is shell_plays_motion's to say. A LabError if the card is
     not listed, or the welcome not over, within `timeout` seconds."""
     deadline = time.monotonic() + timeout
     listed = vm.guest_command(GUEST_CARD_VALID.replace("SECONDS", str(timeout)).replace("SERIAL", serial),
@@ -1261,7 +1269,7 @@ def enter_card_world(guest: str, serial: str, timeout: float) -> None:
         raise vm.LabError(f"the card is not listed as a game: {listed.stdout.strip()[-300:]}")
     if vm.guest_command(SHELL_WELCOMED, timeout=60).returncode != 0:
         # Until the start-up hands the screen over, A does nothing or ends
-        # it; then each A answers one question. One at a time, the journal
+        # it; then each A answers one screen. One at a time, the journal
         # read after each, so that no A goes on to Home's action.
         while vm.guest_command(WELCOME_ENDED, timeout=60).stdout.strip() in ("", "0"):
             if time.monotonic() >= deadline:

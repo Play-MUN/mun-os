@@ -229,12 +229,16 @@ player is told. Directory-save games get neither `MUN_SAVE_FILE` nor
 ### What the player is told
 
 The session result carries the outcome as notes, each a stable code, and
-the shell words them under the result line in the console's language:
+the shell words them under the result line in the console's language. A
+session that ended as the player meant, with no note but `saved` or
+`no_save_asked`, needs no answer: a notice says how long the game was
+played, from a minute on. That a game saved is for the game to say. Any
+other session is told in a dialog:
 
 | Note | When | In English |
 | --- | --- | --- |
 | `saved` (`saved_at`) | the last save was written | "Progress saved on the card (HH:MM)." |
-| `not_saved` (`error`, when a write failed) | the last attempt was refused, never left the console, or could not be checked whole | "The latest progress was not saved on the card." |
+| `not_saved` (`error`, when a write failed) | the last attempt was refused, never left the console, or could not be checked whole | "The latest progress was not saved on the card."; with `no_space`, "The latest progress was not saved: there is no space left on the card." |
 | `lost_after` (`held_at`) | the card was removed, or the reader lost, with unsaved changes and no write of them on its way; `held_at` is the time of the save the card holds | "Progress after HH:MM was not saved on the card." |
 | `not_delivered` | the same, when the card holds no save | "This session's progress was not saved on the card." |
 | `save_unverified` | the console could not take a read lease at all: it cannot tell whether the game is writing, and nothing is copied while the game runs | "The console could not check whether the game was writing its saves, and did not copy them during play." |
@@ -405,7 +409,8 @@ progress may not have been saved on the card.").
   console refuses it until it is repaired elsewhere (`e2fsck`); the console
   has no in-place repair.
 - A card full of data fails the write with `no_space`; the previous envelope
-  stays.
+  stays. So does the console's disk for a game of the library, its first save
+  included.
 - In the laboratory a card image is never attached to two running guests at
   once; moving a card between guests is detach, then attach.
 

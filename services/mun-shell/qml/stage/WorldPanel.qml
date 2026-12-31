@@ -29,13 +29,20 @@ Item {
         x: Tokens.px(168)
         y: Tokens.px(360)
         spacing: Tokens.px(14)
+        // Large when it goes in its room; otherwise smaller, in two lines at
+        // most, as on Home.
         Label {
             objectName: "stageWorldTitle"
+            readonly property real room: Tokens.px(root.cover !== "" && !root.overWorld ? 760 : 1200)
+            readonly property bool large: measure.width <= room
             visible: text !== ""
-            width: Math.min(implicitWidth, Tokens.px(root.cover !== "" && !root.overWorld ? 760 : 1200))
+            width: large ? Math.min(implicitWidth, room) : room
+            wrapMode: large ? Text.NoWrap : Text.WordWrap
+            maximumLineCount: large ? 1 : 2
             elide: Text.ElideRight
+            lineHeight: large ? 1 : 0.9
             text: root.title
-            size: 84
+            size: large ? 84 : 64
             weight: Tokens.semibold
         }
         Label {
@@ -92,6 +99,13 @@ Item {
                 }
             }
         }
+    }
+    TextMetrics {
+        id: measure
+        font.family: Tokens.family
+        font.pixelSize: Tokens.px(84)
+        font.variableAxes: ({ "wght": Tokens.semibold })
+        text: root.title
     }
     // A game without a world of its own: its cover, large, on the stage.
     Image {

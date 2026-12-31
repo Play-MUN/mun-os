@@ -9,7 +9,8 @@ import MUN.Shell
 // before it (black), whether it has an intro and draws it (`drawn`: -1 once
 // the layer's drawing is gone), may be skipped
 // and shows its hint (-1: the layer's drawing is gone), whether Home is
-// powered and whether the memory has settled (src/memory.h). CONFIG's steps
+// powered and whether the memory has settled (src/memory.h). One DRAWN line
+// says when the interface's first frame was shown. CONFIG's steps
 // press a key at a time ({"at": ms, "key": "A"}: the key goes through Main's
 // own handling) or end the scene.
 Item {
@@ -51,6 +52,11 @@ Item {
         console.log("BOOT " + JSON.stringify(Object.assign({ at: now() }, state())))
     }
 
+    function drawn() {
+        main.frameSwapped.disconnect(drawn)
+        console.log("DRAWN " + JSON.stringify({ at: now() }))
+    }
+
     // A key as a player presses it, through Main's own handling of keys.
     function press(name) {
         const key = { "A": Qt.Key_A, "B": Qt.Key_B, "Enter": Qt.Key_Return, "Down": Qt.Key_Down }[name]
@@ -89,6 +95,7 @@ Item {
             return
         }
         main = component.createObject(null)
+        main.frameSwapped.connect(drawn)
         canvas = find(main.contentItem, it => it.width === Theme.canvasWidth && it.height === Theme.canvasHeight && it.focus === true)
         boot = find(canvas, it => it.canSkip !== undefined && it.waiting !== undefined)
         report()

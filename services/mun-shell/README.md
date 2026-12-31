@@ -1,10 +1,10 @@
 # MUN Shell
 
 The console's interface: the start-up, the stage (Home, and an arc at the
-foot with Games, Universe, Home, Settings and Power off), a game's
+foot with Games, Universe, Home, Settings, Power off and Restart), a game's
 pre-screen with its own row of options, playing and the session result,
 safe eject, settings (language, clock, resolution, colour range, safe area,
-interface sounds, automatic power off), the menus' sounds, information about the console and a confirmed clean power-off, in
+interface sounds, automatic power off), the menus' sounds, information about the console and a clean power-off or restart, asked first, in
 English or Spanish. What the console cannot do yet is shown in its place as
 "Not available yet", never imitated. Launch contract:
 [docs/runtime.md](../../docs/runtime.md).
@@ -43,7 +43,7 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `src/pngchunks.h`, `src/decodingmarker.h` | What guards the reading of a card's images, in standard C++, checked on the host: the scan of a PNG's chunk headers before any image reader opens the file, and the marker that names the insertion being decoded, with the insertion a start skips for it |
 | `src/soundcards.h` | The name of the system's first sound card, read from `/proc/asound/cards` for Settings › Sound › Output; in standard C++, checked on the host |
 | `src/shapeworld.*`, `src/shapefront.h` | The package's world, prepared and painted on its own thread, and the fronts of its transitions |
-| `src/motionscene.*`, `shaders/sprite.*` | The motion of a `mun-shape/1.1` package (draft, [docs/shape-motion.md](../../docs/shape-motion.md)): its images decoded off the GUI thread, one simulation drawn as one composed image or as scene graph nodes (on a graphics API, every run of things from one image as one node of quads), its reactions to the console's events |
+| `src/motionscene.*`, `src/spritetrim.h`, `shaders/sprite.*` | The motion of a `mun-shape/1.1` package (draft, [docs/shape-motion.md](../../docs/shape-motion.md)): its images decoded off the GUI thread, one simulation drawn as one composed image or as scene graph nodes (on a graphics API, every run of things from one image as one node of quads), its reactions to the console's events |
 | `src/framewatch.*` | The interface's frame and key timings while a world is drawn; the step down when navigation suffers |
 | `src/renderinfo.*` | How the window is drawn: the software renderer or a graphics API, whether that API is accelerated, the renderer and render loop, in the journal |
 | `src/memory.*` | Once the start-up is over, most of the memory the shell frees goes back to the system (glibc's thresholds fixed, then a trim) |
@@ -63,12 +63,12 @@ draws the parts that depend on it accordingly (*How it is drawn*).
 | `qml/KeyboardLayer.qml` | Text the console asks for (a Wi-Fi passphrase): a field and a keyboard on screen over everything; a controller moves over the keys, a keyboard types straight in (*The network*) |
 | `qml/OrbitalMenu.qml`, `OrbitalNode`, `OrbitalIcon`, `OrbitalFocus`, `src/orbitalcard.*` | The orbital design's menus: the entries as nodes on the orbit's ring with their pills, their icons (each part painted once and moved by a transform), and the entry in focus large at the orbit's centre, the card object among them |
 | `qml/ArcMenu.qml`, `ArcNode`, `DetailPanel`, `OptionRow`, `StatusBar`, `MoonPhase`, `ModalLayer`, `BootLayer`, `UiText`, `MarkText`, `Shadow`, `Material`, `Logo.js` | Components: the arcs and their entries, the panel and its options, the status line, dialogs, the start-up and power-off screen, text and shadows; the MUN logo |
-| `tests/behaviour.py`, `tests/scenes/` | Behaviour regressions run on the compiled binary: offscreen with the software renderer, Home also through OpenGL on Xvfb (*A game's identity*), and the two drawing paths side by side (*On a graphics API*) |
+| `tests/behaviour.py`, `tests/home_games.py` (which copy Home stands on), `tests/scenes/` | Behaviour regressions run on the compiled binary: offscreen with the software renderer, Home also through OpenGL on Xvfb (*A game's identity*), and the two drawing paths side by side (*On a graphics API*) |
 | `tests/displaydevice_test.cpp`, `tests/startupclock_test.cpp`, `tests/playbackhealth_test.cpp`, `tests/pngchunks_test.cpp`, `tests/decodingmarker_test.cpp`, `tests/Makefile` | The display rules on fake sysfs trees and mode lists, the start-up's clock against sounds that stall, crawl, race, go back or recover, the device's health against devices that do, the chunk scan against PNGs that carry too much besides their pixels, and the decoding marker across starts; compiled and run on the host by `make check` |
 | `tests/qml_test.js`, `tests/sources_test.py` | The logic the interface keeps in its QML files (the start-up's wait for the sound, the hand-overs of the screen, turning off, the options that need the launcher, the session's result in English), its own functions run under node against stand-ins, where node is installed; and what the sources and the units promise each other (the unit's memory ceiling, the board's sound file, the quiet retries of the sound device); both run by `make check` |
 | `qml/stage/`, `src/stageimages.*`, `src/arcline.*`, `icons/`, `images/stage/`, `tools/icon_atlas.py` | The stage, the interface the shell starts (*The stage*): its design values, text, icons, top bar, navigation arc and hints, Home, Games, Universe, Settings and the dialogs; the pictures it is given; the icons' SVG sources, the atlas made from them and the tool that makes it |
 | `fonts/` | Archivo, Michroma and Outfit, compiled in, with their licences |
-| `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`launch.wav`, `game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`); the start-up's sound is not among them: the image carries it (`/usr/share/mun-shell/startup.wav`, `MUN_SHELL_STARTUP_SOUND`) |
+| `sounds/` | The interface's sounds, compiled in: the menus' `move.wav`, `enter.wav`, `back.wav`, the console's events' (`game_return.wav`, `shape_exit.wav`, `eject.wav`, `shutdown.wav`, `success.wav`, `warning.wav`, `error.wav`, `controller_connect.wav`, `controller_disconnect.wav`); the start-up's sound is not among them: the image carries it (`/usr/share/mun-shell/startup.wav`, `MUN_SHELL_STARTUP_SOUND`) |
 | `startup.wav` | The start-up's sound (16-bit 48 kHz stereo PCM), not compiled in: the image build installs it as `/usr/share/mun-shell/startup.wav`, under its own terms (`NAME-AND-LOGO.txt`) |
 | `deploy/mun-shell.service` | systemd unit on tty1 as user `mun-shell` with the display (DRM) and evdev environment and the state directory |
 | `deploy/mun-shell.sudoers` | Allows that user exactly the words of five root helpers: `mun-power`, `mun-reset`, `mun-time`, `mun-network` and `mun-bluetooth` |
@@ -173,8 +173,9 @@ a function of the sound's time, so that it plays the same on a board's GPU
 and on a virtual console's software renderer, at 60 frames a second (the
 design's 30, in twice the steps). A frame takes up to about 14 ms on the
 Q6A's fast cores, longer beside the copy to the screen, so two threads of
-the intro's own draw the frames in turn, up to two ahead of the one shown,
-from the moment it is shown; from 2.75 s nothing changes and nothing is
+the intro's own draw the frames in turn, up to eight ahead of the one shown
+(133 ms, so that one held up by the services that start meanwhile is still in
+time), from the moment it is shown; from 2.75 s nothing changes and nothing is
 drawn again. Its last line in the journal says how many frames it drew,
 how long the slowest took and how many the screen came to before they were
 drawn. The system loads meanwhile: once the card
@@ -431,9 +432,11 @@ The shell starts the stage, the interface that replaces both of Home's
 designs: the night sky and the horizon, the top bar
 (the console's name; each pad connected, numbered, with its battery when
 the system knows it; the network's state, tonight's moon, the time), the
-navigation arc with its five destinations (Games, Universe, Home, Settings,
-Power off) and the buttons' hints. Of its screens it has Home, Games,
-Universe, Settings and the question before turning off. The start-up plays
+navigation arc with its destinations (Games, Universe, Home, Settings,
+Power off and, smaller beside it and out of sight until the controller
+comes near, Restart) and the buttons' hints. Of its
+screens it has Home, Games, Universe, Settings and the questions before
+turning off and restarting. The start-up plays
 over it at the first start of a boot, as over Home.
 `MUN_SHELL_DESIGN=orbital` starts the interface before it, and
 `MUN_SHELL_DESIGN=previous` that interface's previous design.
@@ -441,20 +444,49 @@ over it at the first start of a boot, as over Home.
 **The welcome** (`qml/stage/Welcome.qml`) comes after the start-up at the
 console's first start and after a console reset, which removes the
 settings file it is noted in (`interface/welcomed`; Settings' own reset
-keeps it): with nothing to drive the console a controller is paired first,
-in both languages, then the language is chosen (left and right, A), then
+keeps it), over the stage's own landscape, with nothing else on it. It is
+told as a landing on the moon, MUN's name and that landscape's ground: with
+nothing to drive the console, MUN's name large and "You've landed.", and
+the one small step to take, a controller connected by cable or by
+Bluetooth, in both languages; then the language is chosen (left and
+right, A; the languages are the list in `qml/I18n.qml`), then
 whether the console may go online, Yes or No, No in focus first since MUN
-needs no connection to play (B goes back to the language). Nothing
+needs no connection to play; then the giant leap, a last screen that asks
+nothing, where A ends the welcome. B goes back one screen. Nothing
 connects, cable or Wi-Fi, until the answer is Yes (*The network*).
+
+The answer is asked of the console once, by that last A, and the welcome is
+over when the console has kept it: an answer changed with B before then
+never leaves the screen, and one changed while the console is still busy
+with the one before goes after it, the last one holding. More than 0.4 s of
+waiting is said (*One moment…*); B still goes back, and any other key does
+nothing. If the console refuses, or has not answered in 15 s, the screen
+says so and offers to try again or, after a Yes, to play without a
+connection, which withdraws whatever was allowed. A refused No ends the
+welcome only if the console, asked, says that it may not connect. Otherwise
+the screen says that the earlier permission may still be in force, and the
+other way on is *Go to Home without saving*: it waits for nothing, and the
+welcome is not over, so the next boot asks again. Until then a marker in
+the runtime directory (`welcome-deferred`) keeps it off the screen when the
+shell starts anew, as it does after every game. A console whose network
+service is broken still plays. A withdrawal still under way is followed to
+its end, and ends the welcome if it is kept. The power going while an
+answer is being kept has the same end as leaving without saving: the
+welcome starts over.
 
 The controller is in one of two places: on the arc, or in the screen above
 it. On the arc, left and right move the controller's place only: the screen
 shown stays, a short beam of the accent under the line follows the place,
 and every icon is ivory. A, or up, opens the destination the controller is
 on and goes into its screen, whose icon and name turn to the accent while
-the beam goes. Power off opens no screen: A on it asks the question, as a
-moment of its own rather than a box (the power icon large in a ring of the
-accent, «Turn off MUN?», and Turn off and Cancel side by side as pills). Home
+the beam goes. Power off and Restart open no screen: A on either asks the
+question, as a moment of its own rather than a box (its icon in the accent,
+«Turn the console off?» or «Restart the console?», and the two answers side
+by side as pills, the one chosen filled with the accent). Restart stands
+right beside Power off, smaller, and is not drawn until the controller comes
+near: at 30 % from Settings, at 60 % from Power off and whole, with its name,
+only under the controller, each a fade of 260 ms (none with reduced motion).
+Its question starts on Cancel. Home
 holds no controller: the A that opens it shows it, the next one is its
 action. B from the screen's first level, or down past its last row, comes
 back to the arc, on the destination open. In Settings the option in focus
@@ -467,17 +499,58 @@ Settings (`Panels`): the stage draws it and runs it, with
 its own dialogs (`StageDialog`). Storage and Privacy are listed and say
 "Not available yet". The on-screen keyboard is still Home's.
 
-Home (`HomeScreen`) shows the last game that got to start, and one thing
-to do: A on the arc, with Home chosen. With that game at hand it is Play,
-which starts it again, through its world. With the card it was played from
-out, Home names the game, asks for that card and offers Games; any other
-game not at hand (a game of the library, or one whose edition or place is
-not known) it names, says is not available and offers Games. With no game
-played yet it offers Games, and with no game on the console at all,
-Discover games, which opens Universe. It says Play and not Continue, since starting the game again
-is all it does. Play is for that game alone: if the way to it ends (it has
-changed and the player cancels, it cannot be opened), nothing is played
-when another game is entered next.
+Home shows one game and its first action, which A on the arc does with Home
+chosen. `HomeGame` decides which game and what is known of it; `HomeScreen`
+draws it. It is the last game that got to start, when it is at hand; if not,
+the one played last among those at hand, by the launcher's count
+([docs/runtime.md](../../docs/runtime.md#time-played)); if none of them was
+ever played, a new one, one on a microSD before the console's own. A game at
+hand twice (two editions, or in the library and on a card) is two saves, and
+Home never chooses between them: only the last game itself is shown then. When
+every game at hand is one of those, the action is Choose in Games, which opens
+none of them.
+
+Under the title are where the game is, when it was played last and for how
+long in all, whichever copy it was. The action is Continue only when the
+launcher knows of a save of the copy shown: of its edition, kept where that
+copy saves, which is the console for a game of the library and, for a whole
+card, that card, by its serial. Otherwise it is Play: for another edition,
+for the same one on another card, and on a console updated from one that did
+not tell its saves apart, until the next is kept. The two start the game the
+same way, through its world, and a save that is there is handed to it either
+way. A new game has a second action, all the games at hand: up from the arc
+goes to the two, left and right between them.
+
+When the last game is not at hand a line at the foot says so and, when that is
+certain, that it is on a microSD that is not inserted. With another copy of it
+shown, the line speaks of the copy played last. With no game at all Home says
+that the console is ready to play and what to do about it, with Universe's
+covers and the way into it. Until the console's services have answered and the
+packages of a medium have been read (or 1.2 s, for a service that does not
+answer), Home says nothing.
+
+A game with a world of its own has it behind Home, darkened to the left as
+far as the words come, under the horizon's light and the ground
+(`GameWorld.qml`, shown and not entered: a short fade in and out, MUN's
+sounds, no cue). A medium that is the game has it from its own record; for a
+game of the library Home asks for it when its row says there is one
+([docs/library.md](../../docs/library.md#the-game-shown)). It is there only
+while Home is, and with *MUN Shape* in full. Behind the bar's time and
+network it is darkened too, unless its package's own words are light. Once it
+is whole, what darkens it does not change, and is kept as one picture of its
+own (`Stage.qml`), so that a moving world is drawn under one layer the size of
+the screen instead of three. While Home asks for a controller the world holds
+its last picture, and goes on from there when one is back.
+
+Any other game has its cover at the right and, blurred over the sky and
+dimmed, behind everything (`image://stage/room/...`, `src/stageimages.cpp`).
+The blurred cover is also what stands behind while a world comes, and the
+cover takes its place back when one has not come in 2.5 s. A game without a
+cover has the sky.
+
+Play is for that game alone: if the way to it ends (it has changed and the
+player cancels, it cannot be opened), nothing is played when another game
+is entered next.
 
 The game is kept once a session ended by the game itself (exited, crashed,
 failed) or by the player with the system button (`closed_by_player`), which
@@ -486,24 +559,26 @@ reason, a launch the player cancelled included, may never have started, and
 a launch over while the shell was still running did not. What is kept is its
 title, its version, and where its saves are kept and its edition as the
 launcher's result says them of the session (`where`, `console` for a game
-of the library and `card` for a whole card, `storage` and `edition`), never as the
-medium found when the result is read, which may by then be another copy;
-a result that does not say where keeps no edition. They are under `[home]`
-in the player's settings file (`last-where`; a file written before it says
-a game of the library by its `last-key`), so that a console reset takes
-them too. Home takes a game at hand for the one remembered only by its
-edition, and only where it saves: a game of the library on the console,
-from whichever place its file is in and under whichever name; a whole card
-on itself. The same edition the other way is another save, chosen in
-Games. A game of the same title is another game, and one remembered
-without an edition or a place is asked for, never guessed. With that game
-not at hand, Home names what to put in only when that is certain: its card
-for a whole card; for a game of the library, the removable storage it was
-opened from (`last-storage`), while the reader holds no storage of the
-library. Otherwise it says that the game is not available. Back from a
-session of a whole card, the stage opens that card's world only when the
-result names the card it holds, by its edition. What is read back from the
-file is one line of bounded length or nothing.
+of the library and `card` for a whole card, with that card's `serial`;
+`storage` and `edition`), never as the medium found when the result is read,
+which may by then be another copy; a result that does not say where keeps no
+edition. They are under `[home]` in the player's settings file (`last-where`
+and `last-serial`; a file written before the first says a game of the library
+by its `last-key`), so that a console reset takes them too. Home takes a game
+at hand for the one remembered only by its edition, and only where it saves: a
+game of the library on the console, from whichever place its file is in and
+under whichever name; a whole card on itself, and no other card with the same
+game. The same edition elsewhere is another save, chosen in Games. A game of
+the same title is another game, and one remembered without an edition or a
+place, or on a whole card without its serial (a file written before it was
+kept), is never guessed. That game not at hand is said to be on a microSD only
+when that is certain: a whole card, unless the one in the reader may be it,
+its edition not read yet or its serial never kept; a game of the library
+opened from one (`last-storage`), while the reader holds none. Otherwise it is
+said not to be available, or nothing is said of a card that may be it. Back
+from a session of a whole card, the stage opens that card's world only when
+the result names the card it holds, by its serial and its edition. What is
+read back from the file is one line of bounded length or nothing.
 
 The landscape and the arc are the stage and never move. What is read and
 used (the title, the screens, the top bar and the hints) is drawn within
@@ -519,33 +594,37 @@ Games (`GamesScreen`) shows every game at hand as a grid of covers, three to
 a row and two rows at a time: the library's valid packages, one for each
 edition with the console's copy first, and before them the medium in the
 reader when it is itself a game. Above the grid are a search by title and a
-filter by place (All, Console, Removable: the library names a medium by
-its slot, which does not say whether it is a microSD or a USB one, so the
-two are not told apart). A on a cover enters that game's world: its title, where it is kept, and
+filter by place (All, Console, microSD: every medium of the library but
+the console's own storage). A on a cover enters that game's world: its title, where it is kept, and
 Play. A game of the library is selected at the launcher for it, which makes
 it the card the console holds; the medium in the reader, when it is itself
 a game, is held already, and its world also offers Eject safely. Play
 starts the game. When its session is over the player is back in its world
-(the game is still held, and how the session ended is said in a dialog, as
-on Home), and B returns to the grid, on the same cover, the game given
+(the game is still held), and B returns to the grid, on the same cover, the game given
 back to the library. After the last game the grid always has one more
 tile, More games, where the next game would be: A on it opens Universe.
 With no game at all it is the grid's only tile, and nothing says the
 console is empty; a filter or a search that leaves no game says so beside
 it.
 
-Universe (`UniverseScreen`) says what the section is and what its four
-parts will be: Store, Games, Create and Community, each a card marked
-Coming soon. None exists yet: left and right go over the cards, A opens
-nothing (its hint is not shown), and down or B return to the arc.
+Universe (`UniverseScreen`) says beside its title that it is under
+construction. It has four parts, Store, Catalog, Create and Community, each
+a cover: the one in focus says at the left what it is and whether it is here
+yet, and its picture opens at the right with the light of its colour over
+the sky (`UniverseLight`). Create is the one there already is, the MUN
+Devkit, and says where to find it. Left and right go over the covers and are
+what the hints offer; A opens nothing, and down or B return to the arc. The
+pictures (`images/stage/universe/`, 1024 pixels a side) are still: moving to
+another part turns one into the other, at once with Reduce motion. The
+four are decoded while the screen is shown, so that moving decodes nothing.
 
 In a game's world its MUN Shape identity comes in, with the package's
 transition, and leaves as the world is left (`GameWorld`): a medium in the
 reader does not dress the stage by itself. The game's world is drawn over
 the sky; the stage's horizon, its ground and the arc stay where they are,
 over it (`image://stage/ground/...`), and the words stand on a plate of
-the night's colour. A game without an identity shows its cover on the
-landscape instead. The game's motion is told what happens there, as on
+the night's colour. A game without an identity shows its cover instead,
+and behind it the same cover blurred, as on Home. The game's motion is told what happens there, as on
 Home: its coming in after an insertion or after a game, Play in focus and
 out of it, a launch, a launch refused or over before the game started, and
 its leaving. Its menu sounds play there too, MUN's under a dialog.
@@ -558,6 +637,29 @@ text needs it to keep 4.5:1 over any world (`Shape.wordsOpacity`,
 [docs/shape.md](../../docs/shape.md), "Contrast"). Nothing is measured on
 screen, so nothing changes while the world moves. A name too long for its
 room beside the time ends in an ellipsis.
+
+What needs no answer is said in a notice (`Notices.qml`): a plate that
+comes down from the top, under the time in a game's world, stays 4.2 s and
+goes, with the controller left where it is. There are four:
+
+- a session that ended as the player meant, by the game itself or with the
+  system button, after a minute of play or more: the game's title and for how
+  long it was played. A shorter one is acknowledged with nothing shown. The
+  launcher is told that it was seen once the notice has gone. That a game
+  saved is for the game to say. A session that ended in any other way, or
+  with a problem in its saves, is told in a dialog
+  ([what the player is told](../../docs/saves.md#what-the-player-is-told));
+- a microSD put in, once its packages have been read, with how many games
+  it brings. One that was in as the shell started is not news, and one
+  that brings none is not announced;
+- the connection lost, when it is still lost 5 s later and it was not the
+  player who turned it off or was changing it;
+- a controller at 15 % of its battery or less, by its number, once until
+  it is charged.
+
+Nothing is said over the start-up, the welcome or a starting game. The
+newest notice takes the place of the one shown, but for a controller's,
+which waits for it to go.
 
 A launch the launcher refuses, and an ejection or a giving back it
 refuses, are said in a dialog with the reason; the world stays as it was,
@@ -579,8 +681,7 @@ refused keeps its own explanation in Games.
 Under a place's filter a game kept in several places is that place's copy,
 the one shown and the one played. When the games themselves change under
 the player (a medium comes in or goes), the focus stays on the game it was
-on, not on its position. How a session ended is said in a dialog, as on
-Home. Only the tiles on screen exist; each cover is decoded off the
+on, not on its position. Only the tiles on screen exist; each cover is decoded off the
 interface's thread at the size of its tile, with its corners rounded
 (`image://stage/cover/...`). A cover is examined as every image of a
 package is before a decoder sees it, read as PNG and nothing else, and not
@@ -693,7 +794,11 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
     (`MUN_SHELL_MOTION_BACKEND`, laboratory only): `cpu` composes each frame
     into one image at the look's resolution on a worker thread; `graph`
     (the default) puts one scene graph node per thing (on a graphics API,
-    one node per run of things from one image). The journal says the way,
+    one node per run of things from one image). The graph draws of each
+    plane only the parts that are not empty, and a plane that hides what is
+    behind it without blending (`src/spritetrim.h`): what a frame costs the
+    graphics follows what is seen of it, not how many planes a look stacks.
+    The journal says the way,
     the look and the images decoded, and every 10 s the ticks, the frames
     composed, the ticks skipped and the composition times. With
     `MUN_SHELL_MOTION_TRACE` set (laboratory only) it also logs, each second
@@ -848,7 +953,12 @@ code (`src/shape.*`, `src/shapeworld.*`, `src/shapefront.h`):
 - **The journal** says what was applied, once per identity (`shape for
   insertion …: shape; dressed: entries glass 0.722, …; focus #F2B85C; window
   512x512; sounds back/enter/insert/move; world; arrival tide/tide 3.2 s;
-  cue due`), when it comes in and leaves, and the world's detail level.
+  cue due`), when it comes in and leaves, and the world's detail level. It
+  also says when the world was given to the display: `on screen: the world's
+  first picture, at S s` for the faintest picture of its fade, and `on
+  screen: the world whole` when it has come in. `S` is the kernel's monotonic
+  clock, the one of `journalctl -o short-monotonic`; the picture is lit at
+  the display's next refresh.
   With `MUN_SHELL_TIMING=FILE` (laboratory only), the interface's frame and
   key timings go to that file, with the long frames while the interface
   moves (100 ms or more between two frames of the same motion: stutters,
@@ -1209,16 +1319,22 @@ the controllers paired are read every 5 s.
 
 **Without menus** (the stage, `qml/stage/Pairing.qml`): while neither a
 gamepad nor a keyboard is connected (`src/controllers.h`, counted by
-`src/gamepads.*`: a keyboard has letter keys and Enter), the stage covers
-everything but the start-up and looks for controllers in pairing mode, again
-and again, 10 s at a time. Only a device that says it is a controller
+`src/gamepads.*`: a keyboard has letter keys and Enter), the stage takes
+every key and looks for controllers in pairing mode, again and again, 10 s
+at a time. Only a device that says it is a controller
 (the helper's `kind`) is paired; the console then asks for A and B
 held together on it, for 0.3 s, within 30 s, and keeps it; without them it
 forgets it and looks again. A controller disconnected by hand is let back
 here, since nothing else can drive the console: when it comes back it is
 asked for A and B in the same way, and without them it is disconnected
 again, not forgotten. A controller or keyboard on a cable makes the
-layer go at once. Without Bluetooth, the layer says to plug one in. The
+layer go at once. At the first start it takes the whole screen, in both
+languages, and shows the two ways, the cable and the controller's pairing
+button. From then on it is a plate at the top, as a notice is, over what
+the player left, dimmed (a game's moving world holds still under it), and comes 1.2 s later, so that a controller that connects
+by itself is not asked for: with one paired it asks for that one back
+(its center button) and says how to connect a new one; with none, only
+how to connect one. Without Bluetooth it names only the cable. The
 interface before the stage (`MUN_SHELL_DESIGN=orbital`) has only
 Settings › Controllers.
 
@@ -1238,7 +1354,7 @@ Settings › Controllers.
 ## Sounds
 
 Moving the focus or changing a choice plays `move`, going in or running an
-action `enter` (Play plays `launch` instead, and Reset settings `success`),
+action `enter` (Reset settings plays `success` instead, and Play nothing),
 going back or closing a dialog `back`: only when a key or the pointer
 changed something. The console's own events have theirs: `game_return`
 when a game's result is first shown, `shape_exit` as Shape leaves, `eject`
@@ -1247,8 +1363,8 @@ as the console turns off (it goes down once the sound has played, 3.5 s,
 the screen dark; at once when no sound device is open to play it, as with
 System sounds off), `error` when launching, turning off or saving a choice
 fails, and `controller_connect` and `controller_disconnect` when a
-controller comes or goes while the shell runs. A card arriving is greeted
-by the game's own cue (*MUN Shape*), not by these. All of them follow
+controller comes or goes while the shell runs. Only the earlier designs play
+the game's insertion cue (*MUN Shape*). All of them follow
 Settings › Sound › System sounds. The start-up sound, `startup` (5 s),
 plays once per boot with the start-up (*Motion*), at the level it was
 mastered at rather than the others' 3/4; skipping the start-up fades it
@@ -1264,7 +1380,8 @@ console's sound device, and physical outputs are tested on the chosen board.
 
 While a card with its own sounds is active and *Game sounds on the
 menus* is on, the menus play the game's `move`, `enter` and `back` instead,
-and its `insert` once when the card arrives (*A game's identity*).
+and, in the earlier designs only, its `insert` once when the card arrives
+(*A game's identity*).
 
 `src/systemsounds.*` plays them through ALSA's default device, the one the
 games use: the unit adds the `audio` group. A worker thread mixes up to
@@ -1337,6 +1454,10 @@ in front of it: today the card in the slot. The console itself holds
 no games, and says so ("Nothing here yet.").
 
 ## Playing
+
+For the default stage see [the stage](#the-stage) and
+[what the player is told](../../docs/saves.md#what-the-player-is-told).
+The dialog on every return described below belongs to the earlier designs.
 
 *Play* sends one request; the hand-over screen ("Starting MUN Collect…")
 covers Home and input waits. The launcher stops the shell, runs the game as

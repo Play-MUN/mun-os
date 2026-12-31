@@ -12,6 +12,10 @@ import MUN.Shell
 // own words only when it has nothing better.
 QtObject {
     readonly property bool spanish: ShellSettings.language === "es"
+    // The languages offered, in this order, each by its own name; the
+    // settings file takes no other (src/shellsettings.cpp, kLanguages).
+    readonly property var languages: [{ key: "en", name: "English" }, { key: "es", name: "Español" }]
+    readonly property int languageIndex: Math.max(0, languages.findIndex(language => language.key === ShellSettings.language))
 
     function t(en, es) { return spanish ? es : en }
 
@@ -161,7 +165,9 @@ QtObject {
                            "No hay ninguna pantalla conectada. Conecta la consola a una pantalla y vuelve a intentarlo."],
             "too_hot": ["The console is too hot to start a game. Let it cool down and try again.",
                         "La consola está demasiado caliente para arrancar un juego. Déjala enfriar y vuelve a intentarlo."],
-            "no_session": ["The session has already ended.", "La sesión ya terminó."]
+            "no_session": ["The session has already ended.", "La sesión ya terminó."],
+            "profile_unavailable": ["This console cannot start this game yet.",
+                                    "Esta consola todavía no puede arrancar este juego."]
         }
     }
 
@@ -242,6 +248,8 @@ QtObject {
         case "closed_by_player": return t("Game closed", "Juego cerrado")
         case "cancelled": return t("Start canceled", "Arranque cancelado")
         case "no_image": return t("The game showed nothing", "El juego no mostró nada")
+        case "display_lost": return t("The game's screen was lost", "Se perdió la pantalla del juego")
+        case "gpu_lost": return t("The graphics stopped responding", "Los gráficos dejaron de responder")
         case "entry_not_executable": return t("The game has no valid program", "El juego no contiene un ejecutable válido")
         case "prepare_failed":
         case "entry_not_file":
@@ -252,6 +260,38 @@ QtObject {
                         ? t("The game could not be prepared", "No se pudo preparar el juego")
                         : t("Session finished", "Sesión finalizada")
         }
+    }
+
+    // A session that ended as the player meant it to, with nothing to tell
+    // of it but how long it was played: it needs no answer. That a game
+    // saved is the game's to say.
+    function endedWell(result) {
+        const saves = result.saves, notes = saves && saves.notes && typeof saves.notes.length === "number" ? saves.notes : []
+        for (let n = 0; n < notes.length; ++n)
+            if (notes[n].code !== "saved" && notes[n].code !== "no_save_asked")
+                return false
+        return (result.reason === "closed_by_player" || result.reason === "exited" && !result.code)
+            && !!result.title && (!saves || saves.ok === true) && platformText(result.platform) === ""
+    }
+    // When something was, in seconds since 1970, as said on `now`: "today,
+    // 18:40", "yesterday", or the day. "" for a day to come: a console
+    // without a battery-backed clock may have had it wrong, or has it now.
+    function dayAndTime(seconds, now) {
+        const at = new Date(seconds * 1000), midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+        if (!(seconds > 0) || at > now)
+            return ""
+        if (at >= midnight)
+            return t("today, ", "hoy a las ") + clock(at, ShellSettings.clockFormat)
+        midnight.setDate(midnight.getDate() - 1)
+        if (at >= midnight)
+            return t("yesterday", "ayer")
+        const day = at.toLocaleDateString(locale, t("MMMM d", "d 'de' MMMM"))
+        return at.getFullYear() === now.getFullYear() ? day : day + t(", ", " de ") + at.getFullYear()
+    }
+    // "42 min", "3 h 25 min"; "" under a minute.
+    function duration(seconds) {
+        const minutes = Math.floor((seconds || 0) / 60), hours = Math.floor(minutes / 60), rest = minutes % 60
+        return minutes === 0 ? "" : hours === 0 ? minutes + " min" : hours + " h" + (rest ? " " + rest + " min" : "")
     }
 
     // What happened, by the launcher's reason; its own sentence stays in
@@ -279,6 +319,8 @@ QtObject {
         case "closed_by_player": return title + t("You closed the game with the system button.", "Cerraste el juego con el botón de sistema.")
         case "cancelled": return title + t("You canceled the start with the system button.", "Cancelaste el arranque con el botón de sistema.")
         case "no_image": return title + t("It ran without showing a picture, and the console closed it.", "Estuvo en marcha sin mostrar ninguna imagen, y la consola lo cerró.")
+        case "display_lost": return title + t("The console could not keep the game's screen open, and closed the game.", "La consola no pudo mantener abierta la pantalla del juego, y lo cerró.")
+        case "gpu_lost": return title + t("The graphics chip failed during the game, and it closed. You can start it again.", "El chip gráfico falló durante el juego, y se cerró. Puedes volver a abrirlo.")
         case "entry_not_executable": return title + t("Its program is not one this console can run.", "Su programa no es uno que esta consola pueda ejecutar.")
         case "prepare_failed":
         case "entry_not_file":
@@ -337,7 +379,12 @@ QtObject {
                                              "No se pudo confirmar un guardado anterior de esta sesión.")
         // The game asked for no save: there is nothing to say of one.
         case "no_save_asked": return ""
-        case "not_saved": return t("The latest progress was not saved" + on + ".", "La última partida no se guardó" + on + ".")
+        case "not_saved":
+            // The one reason the player can do something about.
+            return note.error === "no_space"
+                 ? t("The latest progress was not saved: there is no space left" + on + ".",
+                     "La última partida no se guardó: no queda espacio" + on + ".")
+                 : t("The latest progress was not saved" + on + ".", "La última partida no se guardó" + on + ".")
         case "unchecked": return t("The console could not check whether the latest progress " + reached + ".",
                                    "No se pudo comprobar si la última partida " + reached + ".")
         case "save_unverified": return t("The console could not check whether the game was writing its saves, and did not copy them during play.",

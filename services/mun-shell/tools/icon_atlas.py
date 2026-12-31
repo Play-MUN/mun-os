@@ -24,7 +24,8 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = HERE / "icons"
 ATLAS = HERE / "images" / "stage" / "icons.png"
 INDEX = HERE / "images" / "stage" / "icons.json"
-# Twice the largest size an icon is drawn at on a 1080p screen.
+# Twice the size the icons are drawn at on a 1080p screen; the two of the
+# first start, the largest, are drawn at 84.
 HEIGHT = 96
 WIDTH = 1024
 GAP = 2

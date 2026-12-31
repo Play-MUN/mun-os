@@ -19,6 +19,7 @@
 #include "frontdisplay.h"
 #include "controllers.h"
 #include "gamepads.h"
+#include "launchclient.h"
 #include "shellsettings.h"
 #include "systemsounds.h"
 #include "stageimages.h"
@@ -282,6 +283,13 @@ int main(int argc, char *argv[])
         frontDisplay->setLanguage(settings->language());
         QObject::connect(settings, &ShellSettings::changed, frontDisplay,
                          [frontDisplay, settings] { frontDisplay->setLanguage(settings->language()); });
+    }
+    // The same language goes with every launch, for the game (src/launchclient.h).
+    auto *launcher = engine.singletonInstance<LaunchClient *>("MUN.Shell", "LaunchClient");
+    if (launcher && settings) {
+        launcher->setLanguage(settings->language());
+        QObject::connect(settings, &ShellSettings::changed, launcher,
+                         [launcher, settings] { launcher->setLanguage(settings->language()); });
     }
     // Gamepads drive the menus as the keyboard does (src/gamepads.h); one
     // that comes or goes sounds, with the interface sounds on. What can drive

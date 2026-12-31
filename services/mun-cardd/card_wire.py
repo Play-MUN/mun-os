@@ -85,6 +85,8 @@ class Requests(Protocol):
 
     def select(self, request: dict, reply: Callable[[dict], None]) -> None: ...
 
+    def world(self, request: dict, reply: Callable[[dict], None]) -> None: ...
+
     def release_abandoned(self, reply: Callable[[dict], None]) -> None: ...
 
 
@@ -382,7 +384,8 @@ class Server:
 class ControlServer:
     """Root-only request socket (mode 0600). One JSON request per line, one reply."""
 
-    REPLIES = {"stage": "staged", "save": "saved", "save_state": "save_state", "release": "released", "select": "selected"}
+    REPLIES = {"stage": "staged", "save": "saved", "save_state": "save_state", "release": "released", "select": "selected",
+               "world": "world"}
 
     def __init__(self, path: Path, manager: Requests, *, log: Callable[[str], None]):
         self.path = path
@@ -486,6 +489,8 @@ class ControlServer:
                     self.manager.release(request, reply)
                 elif kind == "select":
                     self.manager.select(request, reply)
+                elif kind == "world":
+                    self.manager.world(request, reply)
                 else:
                     self._reply(conn, {"type": "error", "error": {"code": "bad_request", "message": "Petición desconocida"}})
             except Exception as exc:  # noqa: BLE001 - this request's failure, said to who asked; not the service's
